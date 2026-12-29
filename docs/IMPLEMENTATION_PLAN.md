@@ -1,6 +1,6 @@
 # Implementation plan
 
-**[M10](FILE_SELECTION.md) is the file selection preview.** The [M8 record](RELEASE_QUALIFICATION.md) distinguishes the tested Linux preview from the remaining native release gates. The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [M7 record](REMOTE_MANAGEMENT.md) covers reviewed file operations and server preferences. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
+**[M11](TRACKERS_AND_LIMITS.md) is the current preview.** [M10](FILE_SELECTION.md) covers file selection before upload. [M9](DAILY_USE.md) covers sign-in, keychain integration and destinations. The [M8 record](RELEASE_QUALIFICATION.md) distinguishes the tested Linux preview from the remaining native release gates. The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [M7 record](REMOTE_MANAGEMENT.md) covers reviewed file operations and server preferences. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
 
 ## Decisions for review
 
@@ -116,7 +116,17 @@ The order reflects technical dependencies. M3 and M4 can be developed independen
 
 **Depends on** M9 and version-specific Web API metadata support. The [M10 record](FILE_SELECTION.md) covers the implemented workflow, compatibility boundaries and test results. Verify which stock versions can accept metadata, return stable file indices and apply priorities before starting. Check private torrents, v1, v2, hybrid metadata, cache expiry, duplicate torrents, selection changes and disconnects between requests. Never start automatically following an uncertain response. Preserve the stopped-first route on older servers.
 
-**Exit.** A user can choose files before payload transfer on each claimed server version. Test that the server acknowledges the intended priorities for the intended torrent, and that failures leave the torrent stopped or absent. Track further parity work on per-torrent limits, tracker management and richer server preferences separately.
+**Exit.** A user can choose files before payload transfer on each claimed server version. Test that the server acknowledges the intended priorities for the intended torrent, and that failures leave the torrent stopped or absent.
+
+### M11 · Tracker management, speed limits and queueing
+
+**Depends on** M5 selection and detail reads, M6 control consent and command dispatch, M7 preflight checks and preference patches, and M8 launch overrides.
+
+- Review download and upload limits for up to 100 selected torrents. Show mixed values without silently applying zero. Refuse stale batches and verify the resulting rates through sync.
+- Add, replace or remove one tracker for one selected torrent. Preserve host-only display, protect discovery rows and validate both versions of the edit API. Treat uncertain replies as unconfirmed.
+- Extend the server settings allowlist with bandwidth options, queue limits and slow-torrent thresholds. Test strict JSON types, missing values, conflicts and local isolation.
+
+**Exit.** Stock servers retain the expected tracker set, rate and preference values. A stale selection or changed baseline prevents dispatch. Lost replies never cause a second write. See [M11 verification](TRACKERS_AND_LIMITS.md#verification).
 
 ## Test matrix and proposed performance gates
 

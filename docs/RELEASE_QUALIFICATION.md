@@ -29,10 +29,10 @@ Quit all preview instances. Set `QBITRELAY_DISABLE_REMOTE` for one launch. The d
 | --- | --- |
 | `all` | Stay on Local and skip loading saved servers. |
 | `controls` | Keep remote viewing and prevent writes, adds, management and preference changes. |
-| `details` | Disable selection detail reads and file-priority changes. |
+| `details` | Disable selection detail reads, file-priority changes and tracker edits. |
 | `adds` | Prevent magnet and torrent uploads. |
-| `management` | Prevent removal, relocation, category assignment and automatic management changes. |
-| `preferences` | Disable the server limits editor and its requests. |
+| `management` | Prevent removal, relocation, category assignment, automatic management changes and tracker edits. |
+| `preferences` | Disable the server speed and queueing editor and its requests. |
 | `browsing` | Disable server directory lookup. Server paths remain server-side strings. |
 
 ```sh

@@ -1,6 +1,6 @@
 # M6 · Remote controls and adding torrents
 
-See [M10 file selection](FILE_SELECTION.md) for selective stopped uploads on supported servers. The direct add protocol below describes M6.
+See [M10 file selection](FILE_SELECTION.md) for selective stopped uploads on supported servers. See [M11](TRACKERS_AND_LIMITS.md) for rate checks, trackers and server preferences. The direct add protocol below describes M6.
 
 ## Using the preview
 

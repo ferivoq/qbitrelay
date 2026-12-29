@@ -1,5 +1,7 @@
 # M7 · Server files and preferences
 
+For the expanded server editor and tracker changes, see [M11](TRACKERS_AND_LIMITS.md). The settings below describe the initial M7 scope.
+
 ## Using the preview
 
 Start on **Local**, [connect to a saved server](REMOTE_DESKTOP.md#try-the-preview) and check its name. Every connection starts read-only. Check **Enable controls** to allow changes on a [tested Web API version](REMOTE_CONTROLS.md#dispatch-and-results). Switching, replacing the view or reconnecting clears that permission. The local engine keeps running.
