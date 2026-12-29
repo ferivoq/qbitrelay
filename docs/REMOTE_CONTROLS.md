@@ -2,12 +2,12 @@
 
 ## Using the preview
 
-1. Start on **Local** and select a saved server as in the [M5 setup guide](REMOTE_DESKTOP.md). Check its name and connection status. Each connection opens read-only.
-2. Check **Enable controls** to allow changes to that server. The checkbox resets when you switch, reconnect or replace the remote view. Your local session continues running.
+1. Start on **Local** and select a saved server as in the [M5 setup guide](REMOTE_DESKTOP.md). Check its name and connection status. Connections default to read-only. [M9](DAILY_USE.md) can remember your explicit choice per server.
+2. Check **Enable controls** to allow changes to that server. This temporary grant resets when you switch, reconnect or replace the remote view. Your local session continues running.
 3. Select up to 100 torrents. Use **Start** or **Stop** on the toolbar, Ctrl+S or Ctrl+P, or the right-click menu. The menu also provides queue moves, a recheck confirmation, reannounce, per-torrent upload and download limits in KiB/s (zero clears a limit), and single-tag changes. Queue moves require queueing on the server.
 4. To change file priority, select a torrent and open **Files**. Select up to 100 files and right-click. The choices are **Do not download**, **Normal**, **High** and **Maximum**. The server controls how skipped files are stored. No server file opens on this computer.
 5. Use **Open URL** for one magnet or **Open** to choose one local `.torrent` file. Check the server in the dialog before submitting. Leave **Server save path** empty for server defaults or enter a path as the server sees it. A supplied path requests manual management for the new torrent. **Add stopped** is checked initially. The file stays on this computer. The upload includes its metadata, which may contain private tracker information.
-6. Read the result below the session selector. The drop-down keeps the last 100 operations in memory, including results for earlier sessions. If the result is uncertain, check the server before submitting again.
+6. Read the brief result beside the session selector. **History** keeps the last 100 operations in memory, including results for earlier sessions. If the result is uncertain, check the server before submitting again.
 
 **Pause Session** and **Resume Session** affect every transfer on that server. Each requires explicit confirmation. They are available only with Web API 2.16.2 and a reported session state. Stopping selected torrents has a separate endpoint. [M7](REMOTE_MANAGEMENT.md) adds reviewed removal, deletion, moves, category and automatic management changes and a limited server preferences editor. Server shutdown remains unavailable.
 

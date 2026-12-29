@@ -1,6 +1,6 @@
 # Implementation plan
 
-**M8 is in release qualification.** The [M8 record](RELEASE_QUALIFICATION.md) distinguishes the tested Linux preview from the remaining native release gates. The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [M7 record](REMOTE_MANAGEMENT.md) covers reviewed file operations and server preferences. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
+**[M9](DAILY_USE.md) is the daily-use preview.** The [M8 record](RELEASE_QUALIFICATION.md) distinguishes the tested Linux preview from the remaining native release gates. The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [M7 record](REMOTE_MANAGEMENT.md) covers reviewed file operations and server preferences. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
 
 ## Decisions for review
 
@@ -101,6 +101,22 @@ The order reflects technical dependencies. M3 and M4 can be developed independen
 - Run a prolonged reconnect and switching test, sanitizer builds where supported, and compare CPU, memory and model latency with M1. Keep remote features individually disableable without breaking local startup or deleting profiles.
 
 **Exit.** All claimed OS/server combinations pass the required gates. No open wrong-target, data-loss, secret-disclosure, local-regression or shutdown defects. Every excluded capability is visibly unavailable. Record residual limitations and rollback instructions for the release.
+
+### M9 · Daily use
+
+**Depends on** the M3 account lifecycle, M5 session binding, M6 add commands and M7 remote paths. Keep the M8 release checks open.
+
+- Combine sign-in and profile creation. Remember control access only on request and scope it to an account. Test an unlocked and an unavailable keychain and a build without the library.
+- Route interactive torrent files through the native add dialog. Test local and remote choices, a rejected upload, duplicate detection, changed metadata, retained input files and isolated local resume.
+- Use one form for server add options and one session row for activity. Exercise the stock server matrix and both local resume formats.
+
+**Exit.** One explicit sign-in can activate controls on a supported endpoint. Remote submissions require a named destination and an explicit upload. No password reaches the profile files. See the [M9 verification record](DAILY_USE.md#verification).
+
+### Proposed M10 · File selection before starting
+
+**Depends on** M9 and version-specific Web API metadata support. Verify which stock versions can accept metadata, return stable file indices and apply priorities before starting. Check private torrents, v1, v2, hybrid metadata, cache expiry, duplicate torrents, selection changes and disconnects between requests. Never start automatically following an uncertain response. Preserve the stopped-first route on older servers.
+
+**Exit.** A user can choose files before payload transfer on each claimed server version. Test that the server acknowledges the intended priorities for the intended torrent, and that failures leave the torrent stopped or absent. Track further parity work on per-torrent limits, tracker management and richer server preferences separately.
 
 ## Test matrix and proposed performance gates
 

@@ -22,9 +22,7 @@ The [desktop library](../src/desktop/CMakeLists.txt) builds under `GUI` with Qt 
 
 ### Persistent storage decision
 
-Defer persistent passwords. [QtKeychain](https://github.com/frankosterfeld/qtkeychain) offers a modified BSD-licensed Qt integration for Linux Secret Service or KWallet, Windows Credential Store and macOS Keychain. Adoption would add a library to package and license notices to preserve. Linux packaging needs backend availability checks, Windows needs deployment tests, and macOS needs signed builds with stable keychain access.
-
-Before offering persistence, disable insecure fallback, scope entries to the local profile and remote account, and extend the provider to report asynchronous write and deletion failures. Test locked, unavailable and denied stores, account changes, removal and upgrades on each platform. Keep one-time entry available even when the store fails.
+M3 shipped with memory-only storage. [M9](DAILY_USE.md) implements the optional [QtKeychain](https://github.com/frankosterfeld/qtkeychain) provider for HTTPS accounts. The desktop keeps one-time entry and memory storage available without this dependency. Include the library notice when distributing it. Verify the actual keyring on each target desktop before claiming support.
 
 ## Protocol and recovery
 

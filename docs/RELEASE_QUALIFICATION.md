@@ -11,6 +11,8 @@
 
 ## Using the preview
 
+These instructions describe M8. See [M9 daily use](DAILY_USE.md) for updated sign-in, password storage, controls and upload destinations. The native release checks still apply.
+
 Quit the previous preview first. The Linux preview launcher keeps the existing `$XDG_DATA_HOME/qbitrelay-m5` profile, normally `~/.local/share/qbitrelay-m5`. Installed desktop builds use their own [qBitRelay defaults](REMOTE_DESKTOP.md#desktop-identity-and-profiles). Explicit and portable profiles retain their layout. Never share a live profile between processes.
 
 - **Local** is always the startup target. Open a [saved server](REMOTE_DESKTOP.md#try-the-preview) to see its name, access mode and connection state in the title. Hover over the session status for the application and API versions.
