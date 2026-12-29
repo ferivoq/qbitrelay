@@ -9,7 +9,7 @@
 5. Use **Open URL** for one magnet or **Open** to choose one local `.torrent` file. Check the server in the dialog before submitting. Leave **Server save path** empty for server defaults or enter a path as the server sees it. A supplied path requests manual management for the new torrent. **Add stopped** is checked initially. The file stays on this computer. The upload includes its metadata, which may contain private tracker information.
 6. Read the result below the session selector. The drop-down keeps the last 100 operations in memory, including results for earlier sessions. If the result is uncertain, check the server before submitting again.
 
-**Pause Session** and **Resume Session** affect every transfer on that server. Each requires explicit confirmation. They are available only with Web API 2.16.2 and a reported session state. Stopping selected torrents has a separate endpoint. No remote removal, content deletion, relocation, category change, preference edit or server shutdown is available.
+**Pause Session** and **Resume Session** affect every transfer on that server. Each requires explicit confirmation. They are available only with Web API 2.16.2 and a reported session state. Stopping selected torrents has a separate endpoint. [M7](REMOTE_MANAGEMENT.md) adds reviewed removal, deletion, moves, category and automatic management changes and a limited server preferences editor. Server shutdown remains unavailable.
 
 The Linux M6 AppImage uses the M5 preview profile directory. Quit M5 before running M6. To return to read-only access, uncheck **Enable controls**. To roll back the desktop, quit M6 and launch the earlier preview. Switching or closing the client cannot undo an operation that reached the server.
 

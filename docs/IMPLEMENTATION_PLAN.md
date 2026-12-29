@@ -1,6 +1,6 @@
 # Implementation plan
 
-**M6 is implemented and tested on Linux.** The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
+**M7 is implemented and tested on Linux.** The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [M7 record](REMOTE_MANAGEMENT.md) covers reviewed file operations and server preferences. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
 
 ## Decisions for review
 
@@ -84,7 +84,7 @@ The order reflects technical dependencies. M3 and M4 can be developed independen
 
 ### M7 · Destructive actions, locations and server preferences
 
-**Depends on** M6, the safety test matrix and a review of the affected server contracts.
+**Depends on** M6, the safety test matrix and a review of the affected server contracts. See [M7 behavior and verification](REMOTE_MANAGEMENT.md).
 
 - Deliver remove-only first, then a separate delete-content option with additional confirmation. Freeze selection and profile, validate row incarnation and paths, never send `all`, and handle missing or partially processed targets. Test only with expendable files inside an isolated server data root.
 - Offer server path entry and capability-gated server browsing. Validate Windows/UNC and POSIX strings from a different client OS. Explain relocation, automatic management and category side effects before dispatch.
@@ -128,4 +128,4 @@ The order reflects technical dependencies. M3 and M4 can be developed independen
 | Server or desktop overload | Poll overlap, backlog, repeated full updates, growing object count | Apply backpressure, bound details, slow polling, profile decode and batch notifications. |
 | Upstream merge cost | Growing changes in application lifecycle, session headers or copied forms | Keep integration points narrow. Recheck the GUI inventory and replay the local and protocol suites at each stable update. |
 
-**Next review.** Review [M5 switching and read-only safety](REMOTE_DESKTOP.md) before M6. Require per-action capability tests and handling of uncertain results before enabling any write. Verify the current revision on Windows and macOS when native builders are available.
+**Next review.** Start M8 with native Windows and macOS builds of the same revision, repeat the isolated server checks and rehearse a stable upstream merge. Keep unverified Web API versions read-only.
