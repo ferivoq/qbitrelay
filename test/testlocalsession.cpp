@@ -46,6 +46,9 @@
 #include <QTest>
 #ifndef DISABLE_GUI
 #include <QAbstractItemModelTester>
+#include <QApplication>
+#include <QTimer>
+#include <QTreeView>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -54,6 +57,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QSpinBox>
 #include <QTabBar>
@@ -75,6 +79,7 @@
 #include "base/settingsstorage.h"
 #ifndef DISABLE_GUI
 #include "desktop/connection.h"
+#include "gui/addnewtorrentdialog.h"
 #include "gui/localtransferfeed.h"
 #include "gui/remotedetails.h"
 #include "gui/sessionpanel.h"
@@ -469,7 +474,7 @@ namespace
         selector->activated(1);
         QTRY_COMPARE(switches.size(), 4);
         auto *controls = panel.findChild<QCheckBox *>(u"remoteControls"_s);
-        auto *history = panel.findChild<QComboBox *>(u"commandHistory"_s);
+        auto *history = panel.findChild<QMenu *>(u"commandHistory"_s);
         QVERIFY(controls && history);
         QVERIFY(!controls->isChecked());
         auto *list = panel.remoteList();
@@ -539,16 +544,14 @@ namespace
         list->startSelectedTorrents();
         QVERIFY(!list->feed().supports(TransferAction::Stop));
         QTRY_COMPARE(a.requests.size(), startIndex + 3);
-        QTRY_VERIFY(history->currentText().contains(u"Confirmed"));
+        QTRY_VERIFY(!history->actions().isEmpty() && history->actions().first()->text().contains(u"Confirmed"));
         QCOMPARE(a.requests.at(startIndex).line, "POST /prefix/api/v2/torrents/start HTTP/1.1");
         QCOMPARE(a.requests.at(startIndex).body, "hashes=" + key);
         auto *toggle = panel.findChild<QToolButton *>(u"toggleHistory"_s);
-        QVERIFY(toggle && toggle->isChecked());
-        toggle->click();
+        QVERIFY(toggle && toggle->isVisible() && (toggle->menu() == history));
         QVERIFY(!history->isVisible());
-        toggle->click();
-        QVERIFY(history->isVisible());
-        QCOMPARE(history->count(), 1);
+        QVERIFY(panel.findChild<QLabel *>(u"remoteActivity"_s)->isVisible());
+        QCOMPARE(history->actions().size(), 1);
         QCOMPARE(list->feed().counts().statuses[TorrentFilter::Stopped], 0);
         const auto editorIndex = a.requests.size();
         const auto localLimit = Session::instance()->globalUploadSpeedLimit();
@@ -568,7 +571,7 @@ namespace
         QVERIFY(save->isEnabled());
         save->click();
         QTRY_COMPARE(a.requests.size(), editorIndex + 4);
-        QTRY_VERIFY(history->currentText().contains(u"Confirmed"));
+        QTRY_VERIFY(!history->actions().isEmpty() && history->actions().first()->text().contains(u"Confirmed"));
         QCOMPARE(a.requests.at(editorIndex + 2).line, "POST /prefix/api/v2/app/setPreferences HTTP/1.1");
         QCOMPARE(a.requests.at(editorIndex + 2).body, "json=%7B%22up_limit%22%3A1024%7D");
         QCOMPARE(Session::instance()->globalUploadSpeedLimit(), localLimit);
@@ -591,7 +594,7 @@ namespace
             if (warning->buttonRole(button) == QMessageBox::DestructiveRole)
                 button->click();
         }
-        QTRY_VERIFY(history->currentText().contains(u"rejected"));
+        QTRY_VERIFY(!history->actions().isEmpty() && history->actions().first()->text().contains(u"rejected"));
         QCOMPARE(a.requests.size(), removalIndex + 2);
         QCOMPARE(a.requests.at(removalIndex).line, "GET /prefix/api/v2/torrents/info?hashes=" + key + " HTTP/1.1");
         QCOMPARE(a.requests.last().body, "hashes=" + key + "&deleteFiles=true");
@@ -602,8 +605,8 @@ namespace
         QCOMPARE(a.requests.last().line, "POST /prefix/api/v2/torrents/stop HTTP/1.1");
         QCOMPARE(a.requests.last().body, "hashes=" + key);
         selector->activated(0);
-        QTRY_VERIFY(history->currentText().contains(u"unknown"));
-        QCOMPARE(history->count(), 4);
+        QTRY_VERIFY(!history->actions().isEmpty() && history->actions().first()->text().contains(u"unknown"));
+        QCOMPARE(history->actions().size(), 4);
         QCOMPARE(switches.size(), 5);
         QVERIFY(!controls->isChecked());
         QVERIFY(torrent->isRunning());
@@ -632,6 +635,112 @@ namespace
             QTRY_VERIFY(panel.findChildren<Remote::Connection *>().isEmpty());
             QVERIFY(local->isVisible() && torrent->isRunning());
         }
+        // A file-manager open must never fall back to a local add on Enter, cancellation or a failed upload.
+        QTemporaryDir external;
+        QVERIFY(external.isValid());
+        QFile file(external.filePath(u"external.torrent"_s));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const auto metadata = makeTorrent("external.bin");
+        QCOMPARE(file.write(metadata), metadata.size());
+        file.close();
+        const auto descriptor = TorrentDescriptor::load(metadata);
+        QVERIFY(descriptor);
+        a.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("Upload")}, {409}};
+        const auto previousRequests = a.requests.size();
+        AddNewTorrentDialog picker(descriptor.value(), {}, nullptr);
+        picker.setDestinations(&panel, file.fileName());
+        QSignalSpy localAdds(&picker, &AddNewTorrentDialog::torrentAccepted);
+        QSignalSpy remoteChoice(&picker, &AddNewTorrentDialog::remoteDestinationSelected);
+        picker.show();
+        auto *destination = picker.findChild<QComboBox *>(u"addDestination"_s);
+        QVERIFY(destination && (destination->count() == 5));
+        QCOMPARE(destination->currentIndex(), 0);
+        destination->setCurrentIndex(1);
+        picker.accept();
+        QVERIFY(picker.isVisible() && localAdds.isEmpty());
+        QTRY_VERIFY(panel.uploadFeed(destination->currentData().toUuid()));
+        QVERIFY(!controls->isChecked());
+        QVERIFY(a.requests.size() >= previousRequests + 3);
+        QVERIFY(!picker.findChild<QLineEdit *>(u"remoteSource"_s));
+        controls->click();
+        auto *source = picker.findChild<QLineEdit *>(u"remoteSource"_s);
+        QVERIFY(source && source->isReadOnly() && source->isVisible());
+        QCOMPARE(source->text(), file.fileName());
+        auto *preview = picker.findChild<QTreeView *>(u"uploadFiles"_s);
+        QVERIFY(preview && (preview->model()->rowCount() == 1));
+        QCOMPARE(preview->model()->index(0, 0).data().toString(), u"external.bin"_s);
+        destination->setCurrentIndex(0);
+        QVERIFY(picker.isVisible() && !picker.findChild<QLineEdit *>(u"remoteSource"_s));
+        destination->setCurrentIndex(1);
+        QCOMPARE(remoteChoice.size(), 2);
+        auto *rename = picker.findChild<QLineEdit *>(u"remoteName"_s);
+        QVERIFY(rename);
+        rename->setText(u"Custom name"_s);
+        auto *form = qobject_cast<QDialog *>(rename->parentWidget());
+        QVERIFY(form);
+        form->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        const auto uploadRequest = [&]
+        {
+            for (auto i = previousRequests; i < a.requests.size(); ++i)
+            {
+                if (a.requests.at(i).line == "POST /prefix/api/v2/torrents/add HTTP/1.1")
+                    return a.requests.at(i).body;
+            }
+            return QByteArray();
+        };
+        QTRY_VERIFY(!uploadRequest().isEmpty());
+        QVERIFY(uploadRequest().contains("Custom name"));
+        QVERIFY(uploadRequest().contains(metadata));
+        QVERIFY(!uploadRequest().contains("external.torrent"));
+        QVERIFY(!picker.isVisible() && localAdds.isEmpty() && file.exists());
+        QTRY_VERIFY(history->actions().first()->text().contains(u"rejected"));
+        selector->activated(0);
+        QTRY_VERIFY(panel.findChildren<Remote::Connection *>().isEmpty());
+        QVERIFY(local->isVisible() && torrent->isRunning());
+
+        // Save and connect submits the password once, from the profile form.
+        RemoteHttpServer login;
+        QVERIFY(login.listen(QHostAddress::LocalHost));
+        login.responses = {{204, {}, "Set-Cookie: SID=fixture; Path=/; HttpOnly\r\n"},
+                {200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("Connected")}};
+        auto *manage = panel.findChild<QPushButton *>(u"manageServers"_s);
+        QVERIFY(manage && manage->menu());
+        bool submitted = false;
+        QTimer::singleShot(0, &panel, [&]
+        {
+            auto *editor = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(editor);
+            QTimer::singleShot(1000, editor, &QDialog::reject);
+            auto *password = editor->findChild<QLineEdit *>(u"serverPassword"_s);
+            auto *storage = editor->findChild<QComboBox *>(u"passwordStorage"_s);
+            auto *consent = editor->findChild<QCheckBox *>(u"controlsOnConnect"_s);
+            QVERIFY(password && storage && consent);
+            QCOMPARE(password->echoMode(), QLineEdit::Password);
+            QVERIFY(!consent->isChecked());
+            editor->findChild<QLineEdit *>(u"serverName"_s)->setText(u"New server"_s);
+            auto *url = editor->findChild<QLineEdit *>(u"serverUrl"_s);
+            url->setText(u"https://example.invalid"_s);
+            QVERIFY(storage->isEnabled());
+            url->setText(login.endpoint(u"prefix/"_s).toString());
+            QVERIFY(!storage->isEnabled());
+            editor->findChild<QLineEdit *>(u"serverUser"_s)->setText(u"fixture"_s);
+            password->setText(QUuid::createUuid().toString());
+            consent->click();
+            editor->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+            submitted = true;
+        });
+        manage->menu()->actions().first()->trigger();
+        QVERIFY(submitted);
+        QTRY_VERIFY(controls->isChecked());
+        QCOMPARE(selector->currentText(), u"New server"_s);
+        QCOMPARE(login.requests.first().line, "POST /prefix/api/v2/auth/login HTTP/1.1");
+        Remote::DesktopSecrets access(specialFolderLocation(SpecialFolder::Config).data());
+        QVERIFY(access.controlsOnConnect(panel.profiles().last()));
+        controls->click();
+        QVERIFY(!access.controlsOnConnect(panel.profiles().last()));
+        selector->activated(0);
+        QTRY_VERIFY(panel.findChildren<Remote::Connection *>().isEmpty());
+
         const auto beforeClose = switches.size();
         late.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("Late"), {}, 1500}};
         selector->activated(4);

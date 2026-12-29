@@ -44,6 +44,7 @@
 #include <QStackedWidget>
 #include <QStyle>
 #include <QTime>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -69,6 +70,17 @@ namespace
         label->setTextFormat(Qt::PlainText);
         label->setWordWrap(true);
         return label;
+    }
+
+    QComboBox *storageChoices(QWidget *parent)
+    {
+        auto *choice = new QComboBox(parent);
+        choice->setObjectName(u"passwordStorage"_s);
+        choice->addItem(SessionPanel::tr("Ask every time"));
+        choice->addItem(SessionPanel::tr("Remember until I quit"));
+        if (DesktopSecrets::supportsKeychain())
+            choice->addItem(SessionPanel::tr("Save in system keychain"));
+        return choice;
     }
 
     QString failureText(const Failure reason)
@@ -239,11 +251,14 @@ private:
 SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent)
     : QWidget(parent)
     , m_app {app}
+    , m_secrets {specialFolderLocation(SpecialFolder::Config).data()}
     , m_profiles {specialFolderLocation(SpecialFolder::Config).data(), m_secrets}
     , m_selector {new QComboBox(this)}
     , m_controls {new QCheckBox(tr("Enable controls"), this)}
     , m_preferences {new QPushButton(tr("Server preferences…"), this)}
-    , m_results {new QComboBox(this)}
+    , m_results {new QMenu(this)}
+    , m_activity {plainLabel(this)}
+    , m_clearActivity {new QTimer(this)}
     , m_history {new QToolButton(this)}
     , m_status {plainLabel(this)}
     , m_notice {plainLabel(this)}
@@ -261,16 +276,32 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
     sessionLabel->setBuddy(m_selector);
     bar->addWidget(sessionLabel);
     bar->addWidget(m_selector);
+    m_manage->setObjectName(u"manageServers"_s);
     bar->addWidget(m_manage);
+    m_status->setWordWrap(false);
+    m_status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     bar->addWidget(m_status, 1);
     m_history->setObjectName(u"toggleHistory"_s);
-    m_history->setCheckable(true);
+    m_activity->setWordWrap(false);
+    m_activity->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_activity->setObjectName(u"remoteActivity"_s);
+    m_activity->hide();
+    bar->addWidget(m_activity, 1);
+    m_clearActivity->setSingleShot(true);
+    connect(m_clearActivity, &QTimer::timeout, m_activity, &QWidget::hide);
+    m_history->setMenu(m_results);
+    m_history->setPopupMode(QToolButton::InstantPopup);
+    m_results->setToolTipsVisible(true);
     m_history->setText(tr("History"));
-    m_history->setToolTip(tr("Show or hide recent remote actions"));
+    m_history->setToolTip(tr("Show recent remote actions"));
     m_history->setAccessibleName(tr("Show recent remote actions"));
     m_history->hide();
     bar->addWidget(m_history);
-    connect(m_history, &QToolButton::toggled, m_results, &QWidget::setVisible);
+    connect(m_results, &QMenu::aboutToShow, this, [this]
+    {
+        m_activity->hide();
+        m_history->setIcon({});
+    });
     bar->addWidget(m_preferences);
     bar->addWidget(m_controls);
     m_preferences->setObjectName(u"serverPreferences"_s);
@@ -282,17 +313,25 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
     bar->addWidget(m_retry);
     bar->addWidget(m_cancel);
     layout->addWidget(m_notice);
-    layout->addWidget(m_results);
     m_results->setObjectName(u"commandHistory"_s);
     m_results->setAccessibleName(tr("Recent remote actions"));
-    m_results->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_results->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    m_results->hide();
+    connect(&m_profiles, &ProfileStore::invalidated, &m_secrets, &DesktopSecrets::clearControls);
+    connect(&m_secrets, &DesktopSecrets::storageError, this, [this](const QString &message)
+    {
+        m_activity->setText(message);
+        m_activity->setToolTip(message);
+        m_activity->show();
+        m_clearActivity->start(15000);
+    });
     m_controls->setObjectName(u"remoteControls"_s);
     connect(m_controls, &QCheckBox::clicked, this, [this](const bool enabled)
     {
         if (m_active && !m_candidate)
+        {
             m_active->setControlsEnabled(enabled);
+            if (!enabled)
+                m_secrets.setControlsOnConnect(*m_profiles.find(m_active->status().profileId), false);
+        }
         refresh();
     });
     layout->addWidget(m_stack, 1);
@@ -352,7 +391,7 @@ void SessionPanel::rebuildSelector()
         m_selector->addItem(profile.label, profile.id);
         auto *entry = menu->addMenu(QString(profile.label).replace(u'&', u"&&"_s));
         entry->addAction(tr("Edit…"), this, [this, profile] { editProfile(profile); });
-        entry->addAction(tr("Forget password"), this, [this, profile] { m_profiles.forget(profile.id); });
+        entry->addAction(tr("Forget password and control preference"), this, [this, profile] { m_profiles.forget(profile.id); });
         entry->addAction(tr("Remove…"), this, [this, profile]
         {
             if (QMessageBox::question(this, tr("Remove server"), tr("Remove this saved connection from this computer?"),
@@ -378,6 +417,20 @@ void SessionPanel::editProfile(ServerProfile profile)
     auto *name = new QLineEdit(profile.label, &dialog);
     auto *url = new QLineEdit(profile.endpoint.toString(QUrl::FullyEncoded), &dialog);
     auto *user = new QLineEdit(profile.username, &dialog);
+    auto *password = new QLineEdit(&dialog);
+    password->setEchoMode(QLineEdit::Password);
+    name->setObjectName(u"serverName"_s);
+    url->setObjectName(u"serverUrl"_s);
+    user->setObjectName(u"serverUser"_s);
+    password->setObjectName(u"serverPassword"_s);
+    auto *storage = storageChoices(&dialog);
+    const bool saved = m_secrets.saved(profile);
+    if (saved)
+        password->setPlaceholderText(tr("Leave empty to use the saved password"));
+    auto *controls = new QCheckBox(tr("Enable controls when I connect to this server"), &dialog);
+    controls->setObjectName(u"controlsOnConnect"_s);
+    controls->setChecked(m_secrets.controlsOnConnect(profile));
+    controls->setEnabled(Remote::isEnabled(Feature::Controls));
     auto *anonymous = new QCheckBox(tr("Connect without a password"), &dialog);
     auto *http = new QCheckBox(tr("Allow unencrypted HTTP to this host"), &dialog);
     name->setPlaceholderText(tr("e.g. Home server"));
@@ -388,28 +441,60 @@ void SessionPanel::editProfile(ServerProfile profile)
     form->addRow(tr("Name"), name);
     form->addRow(tr("Web UI URL"), url);
     form->addRow(tr("Username"), user);
+    form->addRow(tr("Password"), password);
+    form->addRow(tr("Remember"), storage);
     form->addRow(anonymous);
+    form->addRow(controls);
     form->addRow(http);
     auto *warning = plainLabel(&dialog);
     dialog.setMinimumWidth(420);
-    const auto updateTransport = [url, warning, http]
+    const auto updateTransport = [url, warning, http, storage, anonymous, password, saved]
     {
         const bool unencrypted = url->text().trimmed().startsWith(u"http://", Qt::CaseInsensitive);
+        const bool secure = url->text().trimmed().startsWith(u"https://", Qt::CaseInsensitive);
+        password->setEnabled(!anonymous->isChecked());
+        storage->setEnabled(secure && !anonymous->isChecked() && (!saved || !password->text().isEmpty()));
+        if (!secure || anonymous->isChecked())
+            storage->setCurrentIndex(0);
+        else if (saved && password->text().isEmpty() && DesktopSecrets::supportsKeychain())
+            storage->setCurrentIndex(static_cast<int>(DesktopSecrets::Storage::Keychain));
         http->setVisible(unencrypted);
         warning->setText(unencrypted
-                ? tr("HTTP exposes credentials and transfer data. Use HTTPS outside loopback.")
+                ? tr("HTTP exposes credentials and transfer data. Use HTTPS to remember a password.")
                 : tr("Enter the base address of the server Web UI, including any proxy prefix."));
     };
     connect(url, &QLineEdit::textChanged, &dialog, updateTransport);
+    connect(password, &QLineEdit::textChanged, &dialog, updateTransport);
+    connect(anonymous, &QCheckBox::toggled, &dialog, updateTransport);
+    const auto resetConsent = [controls, password]
+    {
+        controls->setChecked(false);
+        password->clear();
+        password->setPlaceholderText({});
+    };
+    connect(url, &QLineEdit::textEdited, &dialog, resetConsent);
+    connect(user, &QLineEdit::textEdited, &dialog, resetConsent);
+    connect(anonymous, &QCheckBox::clicked, &dialog, resetConsent);
     updateTransport();
     form->addRow(warning);
     connect(anonymous, &QCheckBox::toggled, user, &QWidget::setDisabled);
     anonymous->setChecked(profile.authentication == Authentication::Anonymous);
     http->setChecked(profile.allowInsecureHttp);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Save)->setText(tr("Save && connect"));
+    QPushButton *saveOnly = nullptr;
+    if (!profile.id.isNull())
+    {
+        saveOnly = buttons->addButton(tr("Save only"), QDialogButtonBox::ActionRole);
+        connect(password, &QLineEdit::textChanged, saveOnly, [saveOnly](const QString &value)
+        {
+            saveOnly->setEnabled(value.isEmpty());
+        });
+    }
     form->addRow(buttons);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&]
+    bool openNow = false;
+    const auto save = [&](const bool login)
     {
         if (profile.id.isNull())
             profile.id = QUuid::createUuid();
@@ -431,20 +516,38 @@ void SessionPanel::editProfile(ServerProfile profile)
                 return;
             }
         }
+        if (login && !anonymous->isChecked() && password->text().isEmpty() && !m_secrets.saved(profile))
+        {
+            warning->setText(tr("Enter the password to connect."));
+            password->setFocus();
+            return;
+        }
         if (!m_profiles.save(profile))
         {
             warning->setText(tr("Could not save server profiles."));
             return;
         }
+        if (controls->isEnabled())
+            m_secrets.setControlsOnConnect(profile, controls->isChecked());
+        openNow = login;
         dialog.accept();
-    });
-    if (dialog.exec() == QDialog::Accepted)
-        rebuildSelector();
+    };
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] { save(true); });
+    if (saveOnly)
+        connect(saveOnly, &QPushButton::clicked, &dialog, [&] { save(false); });
+
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    rebuildSelector();
+    if (openNow)
+        select(profile.id, anonymous->isChecked() ? QString() : password->text(),
+                static_cast<DesktopSecrets::Storage>(storage->currentIndex()));
 }
 
 void SessionPanel::promptPassword(Connection *connection, const ServerProfile &profile)
 {
-    auto *dialog = new QDialog(this);
+    auto *dialog = new QDialog(m_addHost ? static_cast<QWidget *>(m_addHost.data()) : this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(tr("Connect to server"));
     auto *form = new QFormLayout(dialog);
@@ -454,11 +557,21 @@ void SessionPanel::promptPassword(Connection *connection, const ServerProfile &p
     auto *password = new QLineEdit(dialog);
     password->setEchoMode(QLineEdit::Password);
     form->addRow(tr("Password"), password);
-    auto *remember = new QCheckBox(tr("Remember until the application exits"), dialog);
-    remember->setEnabled(profile.endpoint.scheme() == u"https");
-    if (!remember->isEnabled())
-        remember->setToolTip(tr("Remembering a password requires HTTPS."));
-    form->addRow(remember);
+    auto *remember = storageChoices(dialog);
+    if (profile.endpoint.scheme() == u"https")
+        form->addRow(tr("Remember"), remember);
+    else
+    {
+        remember->hide();
+        form->addRow(new QLabel(tr("Use HTTPS to remember a password."), dialog));
+    }
+    if (connection->status().failure == Failure::VaultDenied)
+        form->addRow(new QLabel(tr("The system keychain is unavailable. Enter the password to continue."), dialog));
+    auto *controls = new QCheckBox(tr("Enable controls when I connect to this server"), dialog);
+    controls->setObjectName(u"controlsOnConnect"_s);
+    controls->setChecked(m_secrets.controlsOnConnect(profile));
+    controls->setEnabled(Remote::isEnabled(Feature::Controls));
+    form->addRow(controls);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
     form->addRow(buttons);
     buttons->button(QDialogButtonBox::Ok)->setEnabled(false);
@@ -468,15 +581,17 @@ void SessionPanel::promptPassword(Connection *connection, const ServerProfile &p
     });
     connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-    connect(dialog, &QDialog::finished, connection, [this, connection, profile, remember, password](const int result)
+    connect(dialog, &QDialog::finished, connection, [this, connection, profile, remember, password, controls](const int result)
     {
         if (connection != m_candidate)
             return;
         if (result == QDialog::Accepted)
         {
-            if (remember->isChecked())
-                m_secrets.remember(profile, password->text());
-            connection->open(profile.id, password->text());
+            if (controls->isEnabled())
+                m_secrets.setControlsOnConnect(profile, controls->isChecked());
+            m_password = password->text();
+            m_storage = static_cast<DesktopSecrets::Storage>(remember->currentIndex());
+            connection->open(profile.id, m_password);
             password->clear();
         }
         else
@@ -485,17 +600,17 @@ void SessionPanel::promptPassword(Connection *connection, const ServerProfile &p
     dialog->open();
 }
 
-bool SessionPanel::dialogOpen() const
+bool SessionPanel::dialogOpen(const QDialog *except) const
 {
     for (const auto *widget : QApplication::topLevelWidgets())
     {
-        if (widget->isVisible() && qobject_cast<const QDialog *>(widget))
+        if ((widget != except) && widget->isVisible() && qobject_cast<const QDialog *>(widget))
             return true;
     }
     return false;
 }
 
-void SessionPanel::select(const QUuid &id)
+void SessionPanel::select(const QUuid &id, const QString &password, const DesktopSecrets::Storage storage, QDialog *host)
 {
     refresh();
     if (m_closing || (m_candidate && (m_candidate->status().profileId == id)))
@@ -503,7 +618,7 @@ void SessionPanel::select(const QUuid &id)
 
     stop(m_candidate);
     m_notice->hide();
-    if (dialogOpen())
+    if (dialogOpen(host))
     {
         m_notice->setText(tr("Close open dialogs before changing sessions."));
         m_notice->show();
@@ -526,14 +641,21 @@ void SessionPanel::select(const QUuid &id)
     }
     auto *connection = new Connection(m_profiles, this);
     m_candidate = connection;
+    m_addHost = host;
     ++m_connections;
     connect(connection, &Connection::commandChanged, this, [this, label = profile->label](const CommandResult &result)
     {
         const QString message = tr("%1 · %2 — %3 — %4").arg(QTime::currentTime().toString(), label,
                 RemoteControls::actionName(result.action), RemoteControls::describe(result));
-        const int index = m_results->findData(result.id);
-        if (index >= 0)
-            m_results->removeItem(index);
+        for (auto *entry : m_results->actions())
+        {
+            if (entry->data().toUuid() == result.id)
+            {
+                m_results->removeAction(entry);
+                entry->deleteLater();
+                break;
+            }
+        }
         QStyle::StandardPixmap icon = QStyle::SP_MessageBoxInformation;
         switch (result.outcome)
         {
@@ -551,14 +673,21 @@ void SessionPanel::select(const QUuid &id)
         default:
             break;
         }
-        m_results->insertItem(0, style()->standardIcon(icon), message, result.id);
-        if (!result.unconfirmed.isEmpty())
-            m_results->setItemData(0, tr("Unconfirmed items — %1").arg(result.unconfirmed.join(u", "_s)), Qt::ToolTipRole);
-        if (m_results->count() > 100)
-            m_results->removeItem(100);
-        m_results->setCurrentIndex(0);
+        auto *entry = new QAction(style()->standardIcon(icon), QString(message).replace(u'&', u"&&"_s), m_results);
+        entry->setData(result.id);
+        entry->setToolTip(result.unconfirmed.isEmpty() ? message
+                : tr("Unconfirmed items — %1").arg(result.unconfirmed.join(u", "_s)));
+        m_results->insertAction(m_results->actions().value(0), entry);
+        if (m_results->actions().size() > 100)
+            delete m_results->actions().last();
         m_history->show();
-        m_history->setChecked(true);
+        const bool warning = (icon == QStyle::SP_MessageBoxWarning) || (result.outcome == Outcome::Pending);
+        if (warning)
+            m_history->setIcon(style()->standardIcon(QStyle::SP_MessageBoxWarning));
+        m_activity->setText(tr("%1 · %2 — %3").arg(label, RemoteControls::actionName(result.action), RemoteControls::describe(result)));
+        m_activity->setToolTip(message);
+        m_activity->show();
+        m_clearActivity->start(warning ? 12000 : 3500);
         refresh();
     });
     connect(connection, &Connection::drained, this, [this, connection]
@@ -614,21 +743,30 @@ void SessionPanel::select(const QUuid &id)
         page->apply(token, update);
     });
     connection->setBackground(!isVisible());
-    connection->open(id);
+    m_password = password;
+    m_storage = storage;
+    connection->open(id, password);
     refresh();
 }
 
 void SessionPanel::stateChanged(Connection *connection, const ConnectionStatus &status)
 {
     if (status.state == State::Negotiated)
+    {
+        if ((connection == m_candidate) && !m_password.isEmpty())
+        {
+            m_secrets.remember(*m_profiles.find(status.profileId), m_password, m_storage);
+            m_password.clear();
+        }
         connection->startSync();
+    }
     if (connection == m_candidate)
     {
         if (status.state == State::PasswordRequired)
             promptPassword(connection, *m_profiles.find(status.profileId));
         else if (status.state == State::Failed)
         {
-            if (status.failure == Failure::InvalidCredentials)
+            if ((status.failure == Failure::InvalidCredentials) && m_password.isEmpty())
                 m_secrets.forget(status.profileId);
             stop(connection);
             m_notice->setText(failureText(status.failure));
@@ -642,7 +780,7 @@ void SessionPanel::stateChanged(Connection *connection, const ConnectionStatus &
 
 void SessionPanel::install(Connection *connection, RemotePage *page)
 {
-    if (connection && (connection != m_active) && dialogOpen())
+    if (connection && (connection != m_active) && dialogOpen(m_addHost))
     {
         stop(connection);
         m_notice->setText(tr("Close open dialogs before changing sessions."));
@@ -662,10 +800,14 @@ void SessionPanel::install(Connection *connection, RemotePage *page)
     m_page = page;
     m_active = connection;
     if (connection)
-        connection->setControlsEnabled(false);
+    {
+        const auto profile = m_profiles.find(connection->status().profileId);
+        connection->setControlsEnabled((connection == m_candidate) && profile && m_secrets.controlsOnConnect(*profile));
+    }
     if (m_candidate == connection)
     {
         m_candidate = nullptr;
+        m_addHost.clear();
         m_notice->hide();
     }
     m_local->setEnabled(!page);
@@ -686,7 +828,11 @@ void SessionPanel::stop(Connection *connection)
     if (!connection)
         return;
     if (connection == m_candidate)
+    {
+        m_password.clear();
         m_candidate = nullptr;
+        m_addHost.clear();
+    }
     if (connection == m_active)
         m_active = nullptr;
     connection->shutdown();
@@ -725,8 +871,7 @@ void SessionPanel::refresh()
         const auto &status = m_active->status();
         const auto state = (status.state == State::Ready) ? tr("Connected")
                 : ((status.state == State::Failed) ? tr("Stale — %1").arg(failureText(status.failure)) : tr("Stale — reconnecting"));
-        m_status->setText(tr("%1 · %2 · Updated %3").arg(m_active->controlsEnabled() ? tr("Controls enabled") : tr("Read only"),
-                state, m_page->lastUpdate()));
+        m_status->setText(tr("%1 · Updated %2").arg(state, m_page->lastUpdate()));
         m_status->setToolTip(status.state == State::Ready
                 ? tr("qBittorrent %1 · Web API %2\nLocal transfers continue running. Select Local to manage saved servers.")
                         .arg(status.server.applicationVersion.toHtmlEscaped(), status.server.apiVersion.toString())
@@ -746,6 +891,38 @@ void SessionPanel::refresh()
 RemoteTransferFeed *SessionPanel::remoteFeed() const
 {
     return m_page ? &m_page->feed() : nullptr;
+}
+
+RemoteTransferFeed *SessionPanel::uploadFeed(const QUuid &id) const
+{
+    if (!m_active || m_candidate || (m_active->status().profileId != id) || (m_active->status().state != State::Ready))
+        return nullptr;
+    return remoteFeed();
+}
+
+QString SessionPanel::connectionNotice() const
+{
+    return m_notice->isHidden() ? QString() : m_notice->text();
+}
+
+void SessionPanel::selectForUpload(QDialog *host, const QUuid &id)
+{
+    if (!host || id.isNull() || m_closing || !isEnabled() || !Remote::isEnabled(Feature::Adds))
+        return;
+    if (auto *feed = uploadFeed(id))
+    {
+        if (!feed->connection()->controlsEnabled())
+            m_controls->click();
+        return;
+    }
+    if (!m_candidate)
+        select(id, {}, DesktopSecrets::Storage::Once, host);
+}
+
+void SessionPanel::cancelUploadSelection(QDialog *host)
+{
+    if (host && (host == m_addHost))
+        m_cancel->click();
 }
 
 void SessionPanel::addRemote(const bool upload)

@@ -51,6 +51,8 @@ namespace Ui
     class AddNewTorrentDialog;
 }
 
+class SessionPanel;
+
 class AddNewTorrentDialog final : public QDialog
 {
     Q_OBJECT
@@ -61,10 +63,12 @@ public:
             , const BitTorrent::AddTorrentParams &inParams, QWidget *parent);
     ~AddNewTorrentDialog() override;
 
+    void setDestinations(SessionPanel *panel, const QString &inputFile);
     bool isDoNotDeleteTorrentChecked() const;
     void updateMetadata(const BitTorrent::TorrentInfo &metadata);
 
 signals:
+    void remoteDestinationSelected();
     void torrentAccepted(const BitTorrent::TorrentDescriptor &torrentDescriptor, const BitTorrent::AddTorrentParams &addTorrentParams);
     void torrentRejected(const BitTorrent::TorrentDescriptor &torrentDescriptor);
 
@@ -107,6 +111,8 @@ private:
     LineEdit *m_filterLine = nullptr;
 
     std::shared_ptr<Context> m_currentContext;
+    bool m_remoteDestination = false;
+    QDialog *m_upload = nullptr;
 
     SettingValue<QSize> m_storeDialogSize;
     SettingValue<QString> m_storeDefaultCategory;

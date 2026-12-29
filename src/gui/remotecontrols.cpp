@@ -28,10 +28,12 @@
 #include "remotecontrols.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QCursor>
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
@@ -215,26 +217,40 @@ void RemoteControls::menu(TransferListWidget &list, RemoteTransferFeed &feed)
     menu->popup(QCursor::pos());
 }
 
-void RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QString &server, const bool upload)
+QDialog *RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QString &server, const bool upload,
+        const UploadPreview &preview)
 {
     const auto action = upload ? Action::UploadTorrent : Action::AddMagnet;
     if (!feed.canSubmit(action))
-        return;
+        return nullptr;
 
     auto *dialog = new QDialog(parent);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    if (preview.path.isEmpty())
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+    else
+        dialog->setWindowFlags(Qt::Widget);
     dialog->setWindowTitle(tr("%1 — %2").arg(actionName(action), server));
     QObject::connect(&feed, &RemoteTransferFeed::retired, dialog, &QDialog::reject);
     QObject::connect(feed.connection(), &Remote::Connection::controlsRevoked, dialog, &QDialog::reject);
     auto *form = new QFormLayout(dialog);
-    auto *target = new QLabel(dialog);
-    target->setTextFormat(Qt::PlainText);
-    target->setText(tr("Server — %1").arg(server));
-    form->addRow(target);
+    if (preview.path.isEmpty())
+    {
+        auto *target = new QLabel(dialog);
+        target->setTextFormat(Qt::PlainText);
+        target->setText(tr("Server — %1").arg(server));
+        form->addRow(target);
+    }
     auto *source = new QLineEdit(dialog);
     source->setObjectName(u"remoteSource"_s);
     source->setMinimumWidth(360);
-    if (upload)
+    if (!preview.path.isEmpty())
+    {
+        source->setReadOnly(true);
+        source->setText(preview.path);
+        source->setCursorPosition(source->text().size());
+        form->addRow(tr("Torrent file"), source);
+    }
+    else if (upload)
     {
         auto *choose = new QPushButton(tr("Choose .torrent…"), dialog);
         source->setReadOnly(true);
@@ -247,41 +263,114 @@ void RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QStrin
             QObject::connect(picker, &QFileDialog::fileSelected, source, &QLineEdit::setText);
             picker->open();
         });
-        form->addRow(new QLabel(tr("Only the torrent metadata is uploaded. The original file stays on this computer."), dialog));
     }
     else
     {
         source->setPlaceholderText(u"magnet:?xt=urn:btih:…"_s);
         form->addRow(tr("Magnet link"), source);
     }
-    auto *path = serverPath(dialog, form, feed);
+    auto *name = new QLineEdit(dialog);
+    name->setObjectName(u"remoteName"_s);
+    name->setPlaceholderText(tr("Use the original name"));
+    name->setMaxLength(255);
+    form->addRow(tr("Name"), name);
+    auto *category = new QComboBox(dialog);
+    category->setObjectName(u"remoteCategory"_s);
+    category->addItem(tr("Uncategorized"));
+    auto categories = feed.serverCategories();
+    categories.sort(Qt::CaseInsensitive);
+    for (const auto &item : categories)
+        category->addItem(item, item);
+    form->addRow(tr("Category"), category);
+    auto *tags = new QLineEdit(dialog);
+    tags->setObjectName(u"remoteTags"_s);
+    tags->setPlaceholderText(tr("Separate tags with commas"));
+    form->addRow(tr("Tags"), tags);
+
+    auto *automatic = new QCheckBox(tr("Let the server manage the save location automatically"), dialog);
+    automatic->setObjectName(u"remoteAutomatic"_s);
+    form->addRow(automatic);
+    auto *location = new QWidget(dialog);
+    auto *folders = new QFormLayout(location);
+    folders->setContentsMargins(0, 0, 0, 0);
+    auto *path = serverPath(dialog, folders, feed);
     path->setPlaceholderText(tr("Leave empty for server defaults"));
+    form->addRow(location);
+    QObject::connect(automatic, &QCheckBox::toggled, location, &QWidget::setHidden);
+
+    auto *layout = new QComboBox(dialog);
+    layout->addItem(tr("Server default"));
+    layout->addItem(tr("Original"), u"Original"_s);
+    layout->addItem(tr("Create subfolder"), u"Subfolder"_s);
+    layout->addItem(tr("Do not create subfolder"), u"NoSubfolder"_s);
+    form->addRow(tr("Content layout"), layout);
+    auto *order = new QHBoxLayout;
+    auto *sequential = new QCheckBox(tr("Sequential download"), dialog);
+    auto *firstLast = new QCheckBox(tr("First and last pieces first"), dialog);
+    order->addWidget(sequential);
+    order->addWidget(firstLast);
+    form->addRow(order);
+    auto *start = new QHBoxLayout;
     auto *stopped = new QCheckBox(tr("Add stopped"), dialog);
     stopped->setChecked(true);
-    form->addRow(stopped);
+    start->addWidget(stopped);
+    auto *top = new QCheckBox(tr("Add to top of queue"), dialog);
+    top->setVisible(feed.statistics().queueing.value_or(false));
+    start->addWidget(top);
+    form->addRow(start);
+    if (upload)
+    {
+        if (preview.files)
+            form->addRow(preview.files);
+        auto *hint = new QLabel(tr("Only the .torrent is uploaded. To select files, add stopped and change priorities in Files before starting."), dialog);
+        hint->setWordWrap(true);
+        form->addRow(hint);
+    }
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
     form->addRow(buttons);
     auto *send = buttons->button(QDialogButtonBox::Ok);
     send->setText(upload ? tr("Upload to server") : tr("Add to server"));
-    send->setEnabled(false);
-    const auto validate = [send, source, path, upload]
+    const auto validate = [send, source, path, automatic, upload]
     {
         const auto text = source->text();
         send->setEnabled((upload ? !text.isEmpty() : text.trimmed().startsWith(u"magnet:?"))
-                && (path->text().isEmpty() || Remote::ServerPath {path->text()}.valid()));
+                && (automatic->isChecked() || path->text().isEmpty() || Remote::ServerPath {path->text()}.valid()));
     };
     QObject::connect(source, &QLineEdit::textChanged, dialog, validate);
     QObject::connect(path, &QLineEdit::textChanged, dialog, validate);
+    QObject::connect(automatic, &QCheckBox::toggled, dialog, validate);
+    validate();
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-    QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [&feed, action, source, path, stopped, dialog]
+    QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=, &feed]
     {
-        const auto input = (action == Action::UploadTorrent) ? source->text() : source->text().trimmed();
-        if (feed.submit({action, {}, 0, input, {}, path->text(), stopped->isChecked()}))
+        Remote::Command command {action};
+        command.text = upload ? source->text() : source->text().trimmed();
+        command.stopped = stopped->isChecked();
+        if (!automatic->isChecked())
+            command.serverPath = path->text();
+        auto &options = command.add;
+        options.previewId = preview.torrentId;
+        options.name = name->text().trimmed();
+        options.category = category->currentData().toString();
+        for (const auto &tag : tags->text().split(u',', Qt::SkipEmptyParts))
+        {
+            if (!tag.trimmed().isEmpty())
+                options.tags.append(tag.trimmed());
+        }
+        options.tags.removeDuplicates();
+        options.layout = layout->currentData().toString();
+        options.automatic = automatic->isChecked();
+        options.sequential = sequential->isChecked();
+        options.firstLast = firstLast->isChecked();
+        options.top = top->isChecked();
+        if (feed.submit(command))
             dialog->accept();
         else
             QMessageBox::warning(dialog, tr("Not sent"), tr("Check the server connection and enable controls."));
     });
-    dialog->open();
+    if (preview.path.isEmpty())
+        dialog->open();
+    return dialog;
 }
 
 void RemoteControls::changeSession(QWidget *parent, RemoteTransferFeed &feed, const QString &server, const bool pause)

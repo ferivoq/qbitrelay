@@ -29,6 +29,7 @@
 
 #include "guiaddtorrentmanager.h"
 
+#include <QFileInfo>
 #include <QPointer>
 #include <QScreen>
 
@@ -41,6 +42,8 @@
 #include "interfaces/iguiapplication.h"
 #include "mainwindow.h"
 #include "raisedmessagebox.h"
+#include "sessionpanel.h"
+#include "desktop/commands.h"
 
 namespace
 {
@@ -139,7 +142,7 @@ bool GUIAddTorrentManager::addTorrent(const QString &source, const BitTorrent::A
     if (const auto loadResult = BitTorrent::TorrentDescriptor::loadFromFile(decodedPath))
     {
         const BitTorrent::TorrentDescriptor &torrentDescriptor = loadResult.value();
-        const bool isProcessing = processTorrent(source, torrentDescriptor, params);
+        const bool isProcessing = processTorrent(source, torrentDescriptor, params, QFileInfo(decodedPath.data()).absoluteFilePath());
         if (isProcessing)
             setTorrentFileGuard(source, torrentFileGuard);
         return isProcessing;
@@ -190,26 +193,10 @@ void GUIAddTorrentManager::onMetadataDownloaded(const BitTorrent::TorrentInfo &m
     }
 }
 
-bool GUIAddTorrentManager::processTorrent(const QString &source
-        , const BitTorrent::TorrentDescriptor &torrentDescr, const BitTorrent::AddTorrentParams &params)
+bool GUIAddTorrentManager::handleLocalDuplicate(const QString &source, const BitTorrent::TorrentDescriptor &torrentDescr)
 {
     const bool hasMetadata = torrentDescr.info().has_value();
-    const BitTorrent::InfoHash infoHash = torrentDescr.infoHash();
-
-    if (AddNewTorrentDialog *dialog = m_dialogs.value(infoHash))
-    {
-        if (hasMetadata)
-            dialog->updateMetadata(*torrentDescr.info());
-
-        dialog->setWindowState(dialog->windowState() & ~Qt::WindowMinimized);
-        dialog->show();
-        dialog->activateWindow();
-        dialog->raise();
-        return true;
-    }
-
-    // Prevent showing the dialog if download is already present
-    if (const QPointer<BitTorrent::Torrent> torrent = btSession()->findTorrent(infoHash))
+    if (const QPointer<BitTorrent::Torrent> torrent = btSession()->findTorrent(torrentDescr.infoHash()))
     {
         if (Preferences::instance()->confirmMergeTrackers())
         {
@@ -247,8 +234,37 @@ bool GUIAddTorrentManager::processTorrent(const QString &source
             handleDuplicateTorrent(source, torrentDescr, torrent);
         }
 
-        return false;
+        return true;
     }
+
+    return false;
+}
+
+bool GUIAddTorrentManager::processTorrent(const QString &source
+        , const BitTorrent::TorrentDescriptor &torrentDescr, const BitTorrent::AddTorrentParams &params
+        , const QString &inputFile)
+{
+    const bool hasMetadata = torrentDescr.info().has_value();
+    const BitTorrent::InfoHash infoHash = torrentDescr.infoHash();
+
+    if (AddNewTorrentDialog *dialog = m_dialogs.value(infoHash))
+    {
+        if (hasMetadata)
+            dialog->updateMetadata(*torrentDescr.info());
+
+        dialog->setWindowState(dialog->windowState() & ~Qt::WindowMinimized);
+        dialog->show();
+        dialog->activateWindow();
+        dialog->raise();
+        return true;
+    }
+
+    SessionPanel *sessions = app()->mainWindow()->sessionPanel();
+    const bool chooseDestination = !inputFile.isEmpty() && sessions && !sessions->profiles().isEmpty()
+            && Remote::isEnabled(Remote::Feature::Adds);
+    // A duplicate on this computer may be new on the chosen server.
+    if (!chooseDestination && handleLocalDuplicate(source, torrentDescr))
+        return false;
 
     if (!hasMetadata)
         btSession()->downloadMetadata(torrentDescr);
@@ -269,8 +285,18 @@ bool GUIAddTorrentManager::processTorrent(const QString &source
 
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     m_dialogs[infoHash] = dlg;
+    if (chooseDestination)
+    {
+        dlg->setDestinations(sessions, inputFile);
+        connect(dlg, &AddNewTorrentDialog::remoteDestinationSelected, this, [this, source]
+        {
+            // A server choice must never trigger the local .torrent auto-delete policy.
+            if (auto guard = releaseTorrentFileGuard(source))
+                guard->setAutoRemove(false);
+        });
+    }
     connect(dlg, &AddNewTorrentDialog::torrentAccepted, this
-            , [this, source, dlg](const BitTorrent::TorrentDescriptor &torrentDescr, const BitTorrent::AddTorrentParams &addTorrentParams)
+            , [this, source, dlg, chooseDestination](const BitTorrent::TorrentDescriptor &torrentDescr, const BitTorrent::AddTorrentParams &addTorrentParams)
     {
         if (dlg->isDoNotDeleteTorrentChecked())
         {
@@ -278,6 +304,11 @@ bool GUIAddTorrentManager::processTorrent(const QString &source
                 torrentFileGuard->setAutoRemove(false);
         }
 
+        if (chooseDestination && handleLocalDuplicate(source, torrentDescr))
+        {
+            releaseTorrentFileGuard(source);
+            return;
+        }
         addTorrentToSession(source, torrentDescr, addTorrentParams);
     });
     connect(dlg, &AddNewTorrentDialog::torrentRejected, this, [this, source]

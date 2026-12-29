@@ -30,12 +30,15 @@
 #include <QPointer>
 #include <QWidget>
 
-#include "desktop/profiles.h"
+#include "desktop/desktopsecrets.h"
 
 class IGUIApplication;
 class QCheckBox;
 class QComboBox;
+class QDialog;
 class QLabel;
+class QMenu;
+class QTimer;
 class QPushButton;
 class QStackedWidget;
 class QToolButton;
@@ -61,6 +64,12 @@ public:
     TransferListWidget *remoteList() const;
     RemoteTransferFeed *remoteFeed() const;
     void addRemote(bool upload);
+    const QList<Remote::ServerProfile> &profiles() const { return m_profiles.profiles(); }
+    void selectForUpload(QDialog *host, const QUuid &id);
+    void cancelUploadSelection(QDialog *host);
+    RemoteTransferFeed *uploadFeed(const QUuid &id) const;
+    QString connectionNotice() const;
+    bool connecting() const { return m_candidate; }
     void changeRemoteSession(bool pause);
     QString remoteTitle() const;
     bool shutdown();
@@ -76,20 +85,25 @@ private:
     void rebuildSelector();
     void editProfile(Remote::ServerProfile profile);
     void promptPassword(Remote::Connection *connection, const Remote::ServerProfile &profile);
-    void select(const QUuid &id);
+    void select(const QUuid &id, const QString &password = {},
+            Remote::DesktopSecrets::Storage storage = Remote::DesktopSecrets::Storage::Once, QDialog *host = nullptr);
     void stateChanged(Remote::Connection *connection, const Remote::ConnectionStatus &status);
     void install(Remote::Connection *connection, RemotePage *page);
     void stop(Remote::Connection *connection);
     void refresh();
-    bool dialogOpen() const;
+    bool dialogOpen(const QDialog *except = nullptr) const;
 
     IGUIApplication *m_app;
-    Remote::MemorySecrets m_secrets;
+    Remote::DesktopSecrets m_secrets;
+    QString m_password;
+    Remote::DesktopSecrets::Storage m_storage = Remote::DesktopSecrets::Storage::Once;
     Remote::ProfileStore m_profiles;
     QComboBox *m_selector;
     QCheckBox *m_controls;
     QPushButton *m_preferences;
-    QComboBox *m_results;
+    QMenu *m_results;
+    QLabel *m_activity;
+    QTimer *m_clearActivity;
     QToolButton *m_history;
     QLabel *m_status;
     QLabel *m_notice;
@@ -101,6 +115,7 @@ private:
     RemotePage *m_page = nullptr;
     Remote::Connection *m_active = nullptr;
     Remote::Connection *m_candidate = nullptr;
+    QPointer<QDialog> m_addHost;
     int m_connections = 0;
     bool m_closing = false;
 };
