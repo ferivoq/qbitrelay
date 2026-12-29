@@ -129,7 +129,7 @@ jobs:
         with:
           version: "6.10.3"
           arch: ${{ matrix.config.qt_arch }}
-          archives: qtbase qtsvg qttools
+          archives: qtbase qtdeclarative qtsvg qttools
           modules: qtimageformats
           cache: true
 
@@ -179,6 +179,7 @@ jobs:
             -DVERBOSE_CONFIGURE=ON `
             --graphviz=build/target_graph.dot
           cmake --build build --target qbt_update_translations
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build
 
       - name: Run local session regressions
