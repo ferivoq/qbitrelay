@@ -1,6 +1,6 @@
 # Implementation plan
 
-**M3 is implemented and tested on Linux.** The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. Synchronization and the [remote desktop view](ARCHITECTURE.md) are planned. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
+**M4 is implemented and tested on Linux.** The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [remote desktop view](ARCHITECTURE.md) is planned for M5. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
 
 ## Decisions for review
 
@@ -54,7 +54,7 @@ The order reflects technical dependencies. M3 and M4 can be developed independen
 
 ### M4 · Synchronization and scale tests
 
-**Depends on** M1. Start with pure recorded and generated data. Integrate with M3 before M5.
+**Depends on** M1. The [implementation and verification record](REMOTE_SYNC.md) covers generated streams and the integration with M3.
 
 - Implement validated snapshots and patches, server-state fields, category options, tag sets, tracker membership, row identities, cursor acknowledgement and recovery. Keep parsing on a worker and send bounded batches to the GUI.
 - Replay real response shapes from the [isolated baseline](UPSTREAM_ANALYSIS.md#build-and-smoke-results). Add generated streams with wraparound, cursor-only replies, lost responses, changed IDs, out-of-order completion, empty full updates, removals without additions, nulls, unknown fields and counters above 32 bits.
@@ -128,4 +128,4 @@ The order reflects technical dependencies. M3 and M4 can be developed independen
 | Server or desktop overload | Poll overlap, backlog, repeated full updates, growing object count | Apply backpressure, bound details, slow polling, profile decode and batch notifications. |
 | Upstream merge cost | Growing changes in application lifecycle, session headers or copied forms | Keep integration points narrow. Recheck the GUI inventory and replay the local and protocol suites at each stable update. |
 
-**Next review.** Confirm the [M3 authentication and retry policy](REMOTE_CONNECTIONS.md#protocol-and-recovery). Start M4 with a full-state reference model and replay tests before attaching a single poll to the negotiated session. Verify the current revision on Windows and macOS when native builders are available.
+**Next review.** Review [M4 scale and responsiveness](REMOTE_SYNC.md#scale-and-responsiveness). In M5, prepare a read-only candidate binding and verify the full [action inventory](LOCAL_TRANSFERS.md#action-inventory) before allowing target selection. Verify the current revision on Windows and macOS when native builders are available.

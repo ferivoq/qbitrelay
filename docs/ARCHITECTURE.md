@@ -1,6 +1,6 @@
 # qBitRelay desktop architecture
 
-**Design and implementation status.** The [M2 local integration](LOCAL_TRANSFERS.md) implements the transfer feed directly in the GUI target, with an explicit constructor binding and a local-only bridge for properties and dialogs. The [M3 client](REMOTE_CONNECTIONS.md) implements profile storage, authentication and version negotiation in `qbt_desktop`. The controller, remote transfer feed and switching behavior below are future work. Start from the [verified upstream release](UPSTREAM_ANALYSIS.md) and develop the remote client independently. The [reference fork review](REMOTE_FORK_ANALYSIS.md) explains why substituting the global session is unsafe. The [implementation plan](IMPLEMENTATION_PLAN.md) specifies how to introduce this boundary in small steps.
+**Design and implementation status.** The [M2 local integration](LOCAL_TRANSFERS.md) implements the transfer feed directly in the GUI target, with an explicit constructor binding and a local-only bridge for properties and dialogs. The [M3 client](REMOTE_CONNECTIONS.md) implements profile storage, authentication and version negotiation in `qbt_desktop`. The [M4 implementation](REMOTE_SYNC.md) stages sparse updates on the same worker and waits for consumer acknowledgement. The controller, remote transfer feed and switching behavior below are future work. Start from the [verified upstream release](UPSTREAM_ANALYSIS.md) and develop the remote client independently. The [reference fork review](REMOTE_FORK_ANALYSIS.md) explains why substituting the global session is unsafe. The [implementation plan](IMPLEMENTATION_PLAN.md) specifies how to introduce this boundary in small steps.
 
 ## Planned user experience
 
@@ -88,7 +88,7 @@ Start with 2.11.2 through tested 2.x versions, gating each feature independently
 | TLS failure, redirect, incompatible payload or proxy login page | Fail closed with a sanitized cause. Require correction for trust/configuration failures. Never send credentials to a redirected origin. |
 | Timeout or lost reply after write dispatch | Mark outcome unknown, reconcile via fresh reads and show remaining uncertainty. Never replay a mutation on reconnect. |
 
-Set both inactivity timeout and a wall-clock deadline with `QTimer`. Bound decoded response sizes, queues and outstanding requests. Stop reading an oversized reply before parsing it. Reconnect starts a new generation with fresh capabilities and `rid=0`. A stale response must fail the generation check even if its profile UUID is current again.
+Set both inactivity timeout and a wall-clock deadline with `QTimer`. Bound decoded response sizes, queues and outstanding requests. Stop reading an oversized reply before parsing it. Reopening a profile starts a new generation. An automatic reconnect increments the transport attempt within the same generation, negotiates fresh capabilities and restarts at `rid=0`. A stale response must fail the generation check even if its profile UUID is current again.
 
 ## Incremental synchronization
 

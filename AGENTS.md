@@ -4,10 +4,11 @@ qBitRelay extends the native C++/Qt qBittorrent desktop client. Preserve local B
 
 ## Current state
 
-M1 integrates the complete history of qBittorrent `release-5.3.2` and establishes the local regression baseline. M2 routes the desktop list, filters and common commands through a local transfer feed. M3 adds the desktop profile store and asynchronous Web API negotiation. Only tests instantiate the remote client or inject a fake feed. M4 adds synchronization before M5 exposes a selector.
+M1 integrates the complete history of qBittorrent `release-5.3.2` and establishes the local regression baseline. M2 routes the desktop list, filters and common commands through a local transfer feed. M3 adds the desktop profile store and asynchronous Web API negotiation. M4 adds acknowledged main-data synchronization, a batch removal path and scale tests. Only tests instantiate the remote client or inject a fake feed. M5 introduces the read-only server selector.
 
 Read the relevant documents before changing the project.
 
+* [M4 synchronization contract and verification](docs/REMOTE_SYNC.md)
 * [M3 connection policy, ownership and tests](docs/REMOTE_CONNECTIONS.md)
 * [M2 transfer feed, action inventory and tests](docs/LOCAL_TRANSFERS.md)
 * [Local regression harness and verification record](docs/LOCAL_REGRESSION.md)
@@ -37,7 +38,7 @@ cmake --build ../build-qbitrelay --parallel 4
 env -u DISPLAY QT_QPA_PLATFORM=offscreen ctest --test-dir ../build-qbitrelay/test --output-on-failure --no-tests=error
 ```
 
-Expect 25 CTest entries on desktop and 24 on headless builds. Run `-L '^remote-connection$'` on desktop with the [isolated server fixture](docs/REMOTE_CONNECTIONS.md#linux-verification) for the real login check. Run the local suite alone with `ctest --test-dir ../build-qbitrelay/test -L local-session --output-on-failure --no-tests=error`. CTest locates the actual application for the Linux restart test. Adjust parallelism for available memory and use the test location from the actual upstream revision. Run focused Qt tests for changed behavior, then the relevant [platform and protocol matrix](docs/IMPLEMENTATION_PLAN.md#test-matrix-and-proposed-performance-gates). Use isolated temporary profiles, loopback test servers and synthetic data. Never exercise destructive actions against user data. Report exact commands, outcomes and untested configurations.
+Expect 27 CTest entries on desktop and 24 on headless builds. Run `-L '^remote-(connection|sync)$'` with the [isolated server fixture](docs/REMOTE_SYNC.md#reproduction-on-linux) for authentication and sync checks. Run the local suite alone with `ctest --test-dir ../build-qbitrelay/test -L local-session --output-on-failure --no-tests=error`. CTest locates the actual application for the Linux restart test. Adjust parallelism for available memory and use the test location from the actual upstream revision. Run focused Qt tests for changed behavior, then the relevant [platform and protocol matrix](docs/IMPLEMENTATION_PLAN.md#test-matrix-and-proposed-performance-gates). Use isolated temporary profiles, loopback test servers and synthetic data. Never exercise destructive actions against user data. Report exact commands, outcomes and untested configurations.
 
 ## Contribution and operations
 

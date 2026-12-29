@@ -1,6 +1,6 @@
 # M2 · Native transfer list and command routing
 
-The desktop still starts one local engine. The current [main window](../src/gui/mainwindow.cpp) constructs a [local feed](../src/gui/localtransferfeed.cpp) from the restored session and passes it to the existing list. The only other implementation lives in [Qt Test](../test/testlocalsession.cpp). There is no target selector, remote connection, new setting or additional dependency.
+The desktop still starts one local engine. The current [main window](../src/gui/mainwindow.cpp) constructs a [local feed](../src/gui/localtransferfeed.cpp) from the restored session and passes it to the existing list. The other feeds live in [local tests](../test/testlocalsession.cpp) and the [M4 scale fixture](../test/testsyncscale.cpp). There is no target selector yet.
 
 ## Reading the list
 

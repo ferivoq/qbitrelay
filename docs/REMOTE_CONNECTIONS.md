@@ -1,6 +1,6 @@
 # M3 remote connections
 
-The desktop can now build and test an outbound qBittorrent Web API client. The application still starts locally and opens no remote connection. Only the test harness constructs a client at M3. [M4](IMPLEMENTATION_PLAN.md#m4--synchronization-and-scale-tests) adds main-data synchronization. The first user-facing server selector belongs to M5.
+The desktop can now build and test an outbound qBittorrent Web API client. The application still starts locally and opens no remote connection. Only the test harness constructs a client at M3. [M4](REMOTE_SYNC.md) adds main-data synchronization and extends the real-server checks. The first user-facing server selector belongs to M5.
 
 ## Ownership and use
 
@@ -39,7 +39,7 @@ The [worker](../src/desktop/connection.cpp) resolves relative routes under the c
 | Temporary failure | Retry eligible reads, explicit rate limits and connection failures known to precede login dispatch. Default to four retries with exponential delay starting at one second, jitter and a 60-second ceiling. Respect `Retry-After` on 429 and server errors. Stop if the delay exceeds the ceiling. |
 | Uncertain login | Stop on a lost login response, timeout or login server error. A session may already exist. Never automatically replay this POST after an uncertain result. |
 
-M4 should reuse the negotiated worker and cookie jar. Associate every result with the profile, generation and attempt. Start with one `sync/maindata?rid=0` request, validate the full response, and acknowledge the cursor only after applying it. Discard old results after a switch or reconnect. Give synchronization its own response and memory budgets. The small negotiation limit would reject ordinary torrent lists.
+[M4](REMOTE_SYNC.md#consumer-contract) reuses the negotiated worker and cookie jar. Associate every result with the profile, generation and attempt. Start with one `sync/maindata?rid=0` request, validate the full response, and acknowledge the cursor only after applying it. Discard old results after a switch or reconnect. Give synchronization its own response and memory budgets. The small negotiation limit would reject ordinary torrent lists.
 
 ## Linux verification
 

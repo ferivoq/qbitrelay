@@ -50,7 +50,7 @@ for config in desktop nox desktop-no-webui; do
 done
 ```
 
-M1 registered **24 tests** in the `test` subdirectory. [M3](REMOTE_CONNECTIONS.md#linux-verification) adds a 25th test on desktop builds. The 23 upstream cases and one [Qt Test executable](../test/testlocalsession.cpp) run in every configuration. Use CTest so the [test registration](../test/CMakeLists.txt) supplies the path to the matching application on Linux. For a version check, run the executable with `--profile=<temporary-directory> --version` and a temporary home and temp directory.
+M1 registered **24 tests** in the `test` subdirectory. [M3](REMOTE_CONNECTIONS.md#linux-verification) added a 25th test on desktop builds. [M4](REMOTE_SYNC.md#reproduction-on-linux) brings the desktop total to 27. The 23 upstream cases and one [Qt Test executable](../test/testlocalsession.cpp) run in every configuration. Use CTest so the [test registration](../test/CMakeLists.txt) supplies the path to the matching application on Linux. For a version check, run the executable with `--profile=<temporary-directory> --version` and a temporary home and temp directory.
 
 ### Additional network isolation
 
