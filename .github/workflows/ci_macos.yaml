@@ -1,6 +1,6 @@
 name: CI - macOS
 
-on: [pull_request, push]
+on: [pull_request, push, workflow_dispatch]
 
 permissions: {}
 
@@ -13,6 +13,7 @@ jobs:
     name: Build
     runs-on: macos-latest
     permissions:
+      contents: read
       actions: write
 
     strategy:
@@ -133,11 +134,19 @@ jobs:
             -D${{ matrix.qbt_gui }}
           cmake --build build --target qbt_update_translations
           cmake --build build
-          cmake --build build --target check
+
+      - name: Run local session regressions
+        run: ctest --test-dir build/test -L "^local-session$" --output-on-failure --no-tests=error
+
+      - name: Run remaining upstream tests
+        run: ctest --test-dir build/test -LE "^local-session$" --output-on-failure --no-tests=error
+
+      - name: Verify the application version
+        run: |
           if [ "${{ matrix.qbt_gui }}" = "GUI=ON" ]; then
-            build/qbittorrent.app/Contents/MacOS/qbittorrent -v
+            build/qbittorrent.app/Contents/MacOS/qbittorrent --profile="$RUNNER_TEMP/version" -v
           else
-            build/qbittorrent-nox.app/Contents/MacOS/qbittorrent-nox -v
+            build/qbittorrent-nox.app/Contents/MacOS/qbittorrent-nox --profile="$RUNNER_TEMP/version" -v
           fi
 
       - name: Prepare build artifacts

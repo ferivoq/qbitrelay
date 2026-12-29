@@ -1,6 +1,6 @@
 name: CI - Windows
 
-on: [pull_request, push]
+on: [pull_request, push, workflow_dispatch]
 
 permissions: {}
 
@@ -12,7 +12,11 @@ jobs:
   ci:
     name: Build (${{ matrix.libtorrent.version }}, ${{ matrix.config.arch }})
     runs-on: ${{ matrix.config.os }}
+    defaults:
+      run:
+        shell: pwsh
     permissions:
+      contents: read
       actions: write
 
     strategy:
@@ -176,7 +180,12 @@ jobs:
             --graphviz=build/target_graph.dot
           cmake --build build --target qbt_update_translations
           cmake --build build
-          cmake --build build --target check
+
+      - name: Run local session regressions
+        run: ctest --test-dir build/test -L "^local-session$" --output-on-failure --no-tests=error
+
+      - name: Run remaining upstream tests
+        run: ctest --test-dir build/test -LE "^local-session$" --output-on-failure --no-tests=error
 
       - name: Prepare build artifacts
         run: |

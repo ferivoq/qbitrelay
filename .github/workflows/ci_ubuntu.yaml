@@ -1,6 +1,6 @@
 name: CI - Ubuntu
 
-on: [pull_request, push]
+on: [pull_request, push, workflow_dispatch]
 
 permissions: {}
 
@@ -13,6 +13,7 @@ jobs:
     name: Build
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       actions: write
       security-events: write
 
@@ -137,11 +138,30 @@ jobs:
             -D${{ matrix.qbt_gui }}
           cmake --build build --target qbt_update_translations
           cmake --build build
-          cmake --build build --target check
+
+      - name: Run local session regressions
+        run: ctest --test-dir build/test -L "^local-session$" --output-on-failure --no-tests=error
+
+      - name: Run remaining upstream tests
+        run: ctest --test-dir build/test -LE "^local-session$" --output-on-failure --no-tests=error
+
+      - name: Build and test the desktop without WebUI
+        if: startsWith(matrix.libtorrent.version, '2.0') && (matrix.qbt_gui == 'GUI=ON')
+        run: |
+          CXXFLAGS="$CXXFLAGS ${{ env.harden_flags }} -DQT_FORCE_ASSERTS -Werror" \
+          cmake -B build-no-webui -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBOOST_ROOT="${{ env.boost_path }}/lib/cmake" \
+            -DGUI=ON -DWEBUI=OFF -DTESTING=ON
+          cmake --build build-no-webui
+          ctest --test-dir build-no-webui/test --output-on-failure --no-tests=error
+
+      - name: Verify the application version
+        run: |
           if [ "${{ matrix.qbt_gui }}" = "GUI=ON" ]; then
-            QT_QPA_PLATFORM=offscreen build/qbittorrent -v
+            QT_QPA_PLATFORM=offscreen build/qbittorrent --profile="$RUNNER_TEMP/version" -v
           else
-            build/qbittorrent-nox -v
+            build/qbittorrent-nox --profile="$RUNNER_TEMP/version" -v
           fi
           DESTDIR="qbittorrent" cmake --install build
 
