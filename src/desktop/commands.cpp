@@ -31,13 +31,10 @@
 
 #include <libtorrent/add_torrent_params.hpp>
 #ifdef QBT_USES_LIBTORRENT2
-#include <libtorrent/load_torrent.hpp>
+#include <libtorrent/info_hash.hpp>
 #endif
 #include <libtorrent/magnet_uri.hpp>
-#include <libtorrent/torrent_info.hpp>
 
-#include <QFile>
-#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -84,34 +81,14 @@ namespace
         return !text.contains(u'\n') && !text.contains(u'\r') && !text.contains(QChar::Null);
     }
 
-    // Only decode metadata. Never open a local session, read its preferences or resolve a server path.
-    QStringList torrentIds(const QString &magnet, const QByteArray &data)
+    QStringList magnetIds(const QString &magnet)
     {
         lt::error_code error;
+        const auto parsed = lt::parse_magnet_uri(magnet.toStdString(), error);
+        if (error)
+            return {};
 #ifdef QBT_USES_LIBTORRENT2
-        lt::info_hash_t hashes;
-        if (data.isEmpty())
-        {
-            const auto parsed = lt::parse_magnet_uri(magnet.toStdString(), error);
-            if (error)
-                return {};
-            hashes = parsed.info_hashes;
-        }
-        else
-        {
-            // The raw buffer constructor was removed in libtorrent 2.1.
-            try
-            {
-                const auto parsed = lt::load_torrent_buffer(lt::span<const char>(data.constData(), data.size()));
-                if (!parsed.ti)
-                    return {};
-                hashes = parsed.ti->info_hashes();
-            }
-            catch (const lt::system_error &)
-            {
-                return {};
-            }
-        }
+        const auto hashes = parsed.info_hashes;
         if (!hashes.has_v1() && !hashes.has_v2())
             return {};
 
@@ -122,8 +99,7 @@ namespace
             ids.append(QString::fromLatin1(QByteArray(hashes.v1.data(), 20).toHex()));
         return ids;
 #else
-        const auto hash = data.isEmpty() ? lt::parse_magnet_uri(magnet.toStdString(), error).info_hash
-                : lt::torrent_info(data.constData(), static_cast<int>(data.size()), error).info_hash();
+        const auto hash = parsed.info_hash;
         if (error || hash.is_all_zeros())
             return {};
         return {QString::fromLatin1(QByteArray(hash.data(), 20).toHex())};
@@ -139,8 +115,7 @@ namespace
         const AddOptions &options = command.add;
         if (!singleLine(options.name) || (options.name.size() > 255) || (options.tags.size() > 100)
                 || (options.automatic && !command.serverPath.isEmpty())
-                || (options.top && !snapshot.serverState.queueing.value_or(false))
-                || (!options.category.isEmpty() && (!singleLine(options.category) || !snapshot.categories.contains(options.category)))
+                || !singleLine(options.category)
                 || (!options.layout.isEmpty() && (options.layout != u"Original") && (options.layout != u"Subfolder")
                         && (options.layout != u"NoSubfolder")))
             return Outcome::Invalid;
@@ -151,34 +126,33 @@ namespace
         }
 
         QByteArray data;
+        QStringList ids;
+        const bool selective = !options.priorities.isEmpty();
         if (command.action == Action::UploadTorrent)
         {
-            constexpr int maxBytes = 16 * 1024 * 1024;
-            const QFileInfo info(command.text);
-            QFile file(command.text);
-            if (!info.isAbsolute() || !info.isFile() || (info.suffix().compare(u"torrent", Qt::CaseInsensitive) != 0)
-                    || (info.size() <= 0) || (info.size() > maxBytes) || !file.open(QIODevice::ReadOnly))
+            auto metadata = readUpload(command.text, &data);
+            if (metadata.id().isEmpty() || (!options.fingerprint.isEmpty() && (metadata.fingerprint != options.fingerprint)))
                 return Outcome::Invalid;
-            data = file.read(maxBytes + 1);
-            if ((data.size() != info.size()) || (file.error() != QFileDevice::NoError))
-                return Outcome::Invalid;
-        }
-        else if (!command.text.startsWith(u"magnet:?") || (command.text.size() > 32768))
-            return Outcome::Invalid;
-
-        const auto ids = torrentIds(command.text, data);
-        if (ids.isEmpty() || (!options.previewId.isEmpty() && !ids.contains(options.previewId)))
-            return Outcome::Invalid;
-        for (const auto &id : ids)
-        {
-            if (snapshot.torrents.contains(id))
-                return Outcome::Duplicate;
-            for (const auto &row : snapshot.torrents)
+            ids = metadata.ids();
+            if (selective)
             {
-                if ((row.infoHashV1 == id) || (row.infoHashV2 && row.infoHashV2->startsWith(id)))
-                    return Outcome::Duplicate;
+                if (!command.stopped || (metadata.id() != options.previewId) || options.fingerprint.isEmpty()
+                        || (options.priorities.size() != metadata.files.size()))
+                    return Outcome::Invalid;
+                request.metadata = std::move(metadata);
             }
         }
+        else
+        {
+            if (selective || !command.text.startsWith(u"magnet:?") || (command.text.size() > 32768))
+                return Outcome::Invalid;
+            ids = magnetIds(command.text);
+        }
+        if (ids.isEmpty() || (!options.previewId.isEmpty() && !ids.contains(options.previewId)))
+            return Outcome::Invalid;
+        const auto target = checkAddTarget(options, ids, snapshot);
+        if (target != Outcome::Sending)
+            return target;
         request.addedId = ids.first();
 
         QList<QPair<QByteArray, QString>> fields {{"stopped", command.stopped ? u"true"_s : u"false"_s}};
@@ -204,6 +178,32 @@ namespace
         if (options.top)
             fields.append({"addToTopOfQueue", u"true"_s});
 
+        if (selective)
+        {
+            QByteArray priorities;
+            bool wanted = false;
+            for (const int priority : options.priorities)
+            {
+                if ((priority != 0) && (priority != 1) && (priority != 6) && (priority != 7))
+                    return Outcome::Invalid;
+                wanted |= (priority != 0);
+                if (!priorities.isEmpty())
+                    priorities += "%2C";
+                priorities += QByteArray::number(priority);
+            }
+            if (!wanted)
+                return Outcome::Invalid;
+
+            // Stock rejects filePriorities on multipart adds. Cache only the metadata first.
+            request.resource = u"torrents/parseMetadata"_s;
+            const auto &metadata = request.metadata;
+            request.cachedAdd = "urls=" + (metadata.v2.isEmpty() ? metadata.v1 : metadata.v2).toLatin1();
+            for (const auto &[field, value] : std::as_const(fields))
+                request.cachedAdd += '&' + field + '=' + QUrl::toPercentEncoding(value);
+            request.cachedAdd += "&filePriorities=" + priorities;
+            fields.clear();
+        }
+
         if (data.isEmpty())
         {
             request.body = "urls=" + QUrl::toPercentEncoding(command.text);
@@ -223,6 +223,24 @@ namespace
         }
         return Outcome::Sending;
     }
+}
+
+Outcome Remote::checkAddTarget(const AddOptions &options, const QStringList &ids, const MainDataSnapshot &snapshot)
+{
+    if (ids.isEmpty() || (options.top && !snapshot.serverState.queueing.value_or(false))
+            || (!options.category.isEmpty() && !snapshot.categories.contains(options.category)))
+        return Outcome::Invalid;
+    for (const auto &id : ids)
+    {
+        if (snapshot.torrents.contains(id))
+            return Outcome::Duplicate;
+        for (const auto &row : snapshot.torrents)
+        {
+            if ((row.infoHashV1 == id) || (row.infoHashV2 && row.infoHashV2->startsWith(id)))
+                return Outcome::Duplicate;
+        }
+    }
+    return Outcome::Sending;
 }
 
 Features Remote::enabledFeatures(const QStringView disabled)

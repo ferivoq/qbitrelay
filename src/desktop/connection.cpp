@@ -49,6 +49,7 @@ using namespace Qt::Literals::StringLiterals;
 namespace
 {
     constexpr int MAX_BODY = 4096;
+    constexpr int MAX_FILE_LIST = 8 * 1024 * 1024;
     constexpr int MAX_BACKOFF_MS = 60000;
 
     // A non-rewindable upload prevents transparent retries on a dropped persistent connection.
@@ -227,6 +228,7 @@ namespace Remote
                     std::max(1, static_cast<int>(command.targets.size()))};
             const auto &snapshot = m_data.snapshot();
             if (!*permission || m_operation || !m_sync || m_recovering || !m_negotiated || m_data.pending()
+                    || (!command.add.priorities.isEmpty() && !supportsFileSelection(m_info.apiVersion))
                     || (token != m_committed) || !supportsCommand(command.action, m_info.apiVersion, snapshot.serverState))
             {
                 emit commandFinished(result);
@@ -250,7 +252,9 @@ namespace Remote
                 return;
             }
 
-            m_operation.emplace(Operation {command, std::move(submission), result, nullptr});
+            m_operation.emplace(Operation {command, std::move(submission), result, nullptr, token, permission});
+            if (!m_operation->submission.cachedAdd.isEmpty())
+                m_operation->checking = true;
             const auto &check = m_operation->submission.preflight;
             if (check.isEmpty())
             {
@@ -345,6 +349,8 @@ namespace Remote
             Submission submission;
             CommandResult result;
             QNetworkReply *reply;
+            SyncToken token;
+            std::shared_ptr<std::atomic_bool> permission;
             quint64 afterSequence = 0;
             bool checking = false;
         };
@@ -352,20 +358,19 @@ namespace Remote
         // One cancellable dialog read and one command read can coexist with the main poll.
         // Bound the decoded body even when the server omits Content-Length.
         template <typename Callback>
-        QNetworkReply *readJson(const QString &resource, Callback callback)
+        QNetworkReply *readJson(const QString &resource, Callback callback, const int limit = 2 * 1024 * 1024)
         {
             auto request = makeRequest(m_profile.endpoint.resolved(QUrl(u"api/v2/" + resource)), true);
             request.setTransferTimeout(m_options.timeoutMs);
             auto *reply = m_manager->get(request);
-            constexpr int limit = 2 * 1024 * 1024;
             reply->setReadBufferSize(limit + 1);
-            connect(reply, &QNetworkReply::readyRead, this, [reply]
+            connect(reply, &QNetworkReply::readyRead, this, [reply, limit]
             {
                 if (reply->bytesAvailable() > limit)
                     reply->abort();
             });
             QTimer::singleShot(m_options.timeoutMs, reply, &QNetworkReply::abort);
-            connect(reply, &QNetworkReply::finished, this, [reply, callback]
+            connect(reply, &QNetworkReply::finished, this, [reply, callback, limit]
             {
                 reply->deleteLater();
                 if ((reply->error() != QNetworkReply::NoError) || (reply->bytesAvailable() > limit)
@@ -397,10 +402,11 @@ namespace Remote
             request.setHeader(QNetworkRequest::ContentTypeHeader, submission.contentType);
             auto *reply = postOnce(std::move(request), std::move(submission.body));
             m_operation->reply = reply;
-            reply->setReadBufferSize(MAX_BODY + 1);
-            connect(reply, &QNetworkReply::readyRead, this, [this, reply]
+            const int limit = submission.cachedAdd.isEmpty() ? MAX_BODY : MAX_FILE_LIST;
+            reply->setReadBufferSize(limit + 1);
+            connect(reply, &QNetworkReply::readyRead, this, [this, reply, limit]
             {
-                if (reply->bytesAvailable() > MAX_BODY)
+                if (reply->bytesAvailable() > limit)
                     finishCommand(Outcome::Unknown);
             });
             connect(reply, &QNetworkReply::finished, this, &ConnectionWorker::commandReply);
@@ -427,12 +433,60 @@ namespace Remote
             emit commandFinished(result);
         }
 
+        void addCachedTorrent(const QByteArray &body)
+        {
+            auto &operation = *m_operation;
+            auto &submission = operation.submission;
+            if (!submission.metadata.matches(body))
+                return finishCommand(Outcome::Conflict);
+
+            // A slow upload may span a poll. Revalidate against the newest acknowledged snapshot
+            // of this same connection before consuming the server's one-use cache.
+            const auto &snapshot = m_data.snapshot();
+            if (!*operation.permission || !m_sync || m_recovering || !m_negotiated || m_data.pending()
+                    || (operation.token.profileId != m_committed.profileId) || (operation.token.generation != m_committed.generation)
+                    || (operation.token.attempt != m_committed.attempt) || !supportsFileSelection(m_info.apiVersion)
+                    || !supportsCommand(Action::UploadTorrent, m_info.apiVersion, snapshot.serverState))
+                return finishCommand(Outcome::Invalid);
+            const auto target = checkAddTarget(operation.command.add, submission.metadata.ids(), snapshot);
+            if (target != Outcome::Sending)
+                return finishCommand(target);
+            submission.resource = u"torrents/add"_s;
+            submission.contentType = "application/x-www-form-urlencoded";
+            submission.body = std::exchange(submission.cachedAdd, {});
+            operation.checking = false;
+            postCommand();
+        }
+
+        void verifyFiles(const quint64 incarnation)
+        {
+            const QString id = m_operation->submission.addedId;
+            m_operation->reply = readJson(u"torrents/files?hash="_s + id, [this, id, incarnation](const QByteArray &body)
+            {
+                auto &operation = *m_operation;
+                operation.reply = nullptr;
+                const auto &rows = m_data.snapshot().torrents;
+                const auto row = rows.constFind(id);
+                const bool verified = (row != rows.cend()) && (row->incarnation == incarnation)
+                        && ((row->state == u"stoppedDL") || (row->state == u"stoppedUP"))
+                        && operation.submission.metadata.prioritiesMatch(body, operation.command.add.priorities);
+                finishCommand(verified ? Outcome::FilesVerified : Outcome::FilesUnverified);
+            }, MAX_FILE_LIST);
+        }
+
         void commandReply()
         {
             auto &operation = *m_operation;
             auto *reply = std::exchange(operation.reply, nullptr);
             reply->deleteLater();
             const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (!operation.submission.cachedAdd.isEmpty())
+            {
+                if ((code != 200) || (reply->error() != QNetworkReply::NoError)
+                        || (reply->bytesAvailable() > MAX_FILE_LIST) || reply->rawHeader("Content-Type").toLower().contains("html"))
+                    return finishCommand(Outcome::Unavailable);
+                return addCachedTorrent(reply->readAll());
+            }
             if ((reply->bytesAvailable() > MAX_BODY) || ((code < 400) && ((reply->error() != QNetworkReply::NoError)
                     || reply->rawHeader("Content-Type").toLower().contains("html"))))
                 return finishCommand(Outcome::Unknown);
@@ -493,7 +547,11 @@ namespace Remote
                 const auto row = snapshot.torrents.constFind(operation.submission.addedId);
                 if ((row != snapshot.torrents.cend()) && (!command.stopped
                         || (row->state == u"stoppedDL") || (row->state == u"stoppedUP")))
+                {
+                    if (!command.add.priorities.isEmpty())
+                        return verifyFiles(row->incarnation);
                     finishCommand(Outcome::Confirmed);
+                }
             }
             else if ((command.action == Action::PauseSession) || (command.action == Action::ResumeSession))
             {
@@ -1134,6 +1192,7 @@ void Connection::setControlsEnabled(const bool enabled)
 bool Connection::submit(const SyncToken &token, const Command &command)
 {
     if (!m_worker || !controlsEnabled() || commandPending() || (token != m_committed)
+            || (!command.add.priorities.isEmpty() && !supportsFileSelection(m_status.server.apiVersion))
             || (m_status.state != State::Ready) || (token.profileId != m_status.profileId)
             || (token.generation != m_generation) || (token.attempt != m_status.attempt))
         return false;

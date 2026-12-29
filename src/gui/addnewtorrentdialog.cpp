@@ -33,7 +33,6 @@
 #include <functional>
 
 #include <QtVersionChecks>
-#include <QAbstractTableModel>
 #include <QAction>
 #include <QByteArray>
 #include <QDateTime>
@@ -50,7 +49,6 @@
 #include <QSignalBlocker>
 #include <QSize>
 #include <QString>
-#include <QTreeView>
 #include <QUrl>
 
 #include "base/bittorrent/addtorrentparams.h"
@@ -84,46 +82,6 @@ namespace
 #define SETTINGS_KEY(name) u"AddNewTorrentDialog/" name
     const QString KEY_SAVEPATHHISTORY = SETTINGS_KEY(u"SavePathHistory"_s);
     const QString KEY_DOWNLOADPATHHISTORY = SETTINGS_KEY(u"DownloadPathHistory"_s);
-
-    // Stock multipart uploads include all files. Keep this preview independent of local edits and priorities.
-    class UploadFiles final : public QAbstractTableModel
-    {
-    public:
-        UploadFiles(const BitTorrent::TorrentInfo &info, QObject *parent)
-            : QAbstractTableModel(parent)
-            , m_info {info}
-        {
-        }
-
-        int rowCount(const QModelIndex &parent) const override
-        {
-            return parent.isValid() ? 0 : m_info.filesCount();
-        }
-
-        int columnCount(const QModelIndex &parent) const override
-        {
-            return parent.isValid() ? 0 : 2;
-        }
-
-        QVariant headerData(const int section, const Qt::Orientation orientation, const int role) const override
-        {
-            if ((orientation != Qt::Horizontal) || (role != Qt::DisplayRole))
-                return {};
-            return (section == 0) ? AddNewTorrentDialog::tr("Files (%1)").arg(m_info.filesCount())
-                    : Utils::Misc::friendlyUnit(m_info.totalSize());
-        }
-
-        QVariant data(const QModelIndex &index, const int role) const override
-        {
-            if (!index.isValid() || (role != Qt::DisplayRole))
-                return {};
-            return (index.column() == 0) ? m_info.filePath(index.row()).toString()
-                    : Utils::Misc::friendlyUnit(m_info.fileSize(index.row()));
-        }
-
-    private:
-        const BitTorrent::TorrentInfo m_info;
-    };
 
     // just a shortcut
     inline SettingsStorage *settings()
@@ -374,19 +332,8 @@ void AddNewTorrentDialog::setDestinations(SessionPanel *panel, const QString &in
             status->setText(tr("Waiting for the previous command to finish…"));
             return;
         }
-        auto *preview = new QTreeView(this);
-        preview->setObjectName(u"uploadFiles"_s);
-        preview->setAccessibleName(tr("Files in this torrent"));
-        preview->setModel(new UploadFiles(*m_currentContext->torrentDescr.info(), preview));
-        preview->setAlternatingRowColors(true);
-        preview->setUniformRowHeights(true);
-        preview->setRootIsDecorated(false);
-        preview->setTextElideMode(Qt::ElideMiddle);
-        preview->header()->setStretchLastSection(false);
-        preview->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-        preview->header()->resizeSection(1, 120);
         m_upload = RemoteControls::add(this, *feed, destination->currentText(), true,
-                {inputFile, m_currentContext->torrentDescr.infoHash().toTorrentID().toString(), preview});
+                {inputFile, m_currentContext->torrentDescr.infoHash().toTorrentID().toString()});
         status->setText(tr("The original .torrent will stay on this computer."));
         m_ui->buttonBox->hide();
         m_ui->verticalLayout_6->addWidget(m_upload);

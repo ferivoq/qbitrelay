@@ -42,6 +42,7 @@
 #include <QPushButton>
 
 #include "remotetransferfeed.h"
+#include "remoteupload.h"
 #include "transferlistwidget.h"
 
 using namespace Qt::Literals::StringLiterals;
@@ -85,12 +86,20 @@ QString RemoteControls::describe(const Remote::CommandResult &result)
     {
     case Outcome::Sending: return tr("Waiting for server…");
     case Outcome::Invalid: return tr("Not sent. Check the selection and input (maximum 100 items).");
-    case Outcome::Duplicate: return tr("Already on this server. Nothing sent.");
+    case Outcome::Duplicate: return tr("Already on this server. No torrent added.");
     case Outcome::Rejected: return tr("Server rejected the request.");
     case Outcome::Accepted: return tr("Accepted by server. Result unconfirmed.");
     case Outcome::Pending: return tr("Add pending. Check the list before trying again.");
-    case Outcome::Unavailable: return tr("Not sent. Could not check the server. Review again.");
-    case Outcome::Conflict: return tr("Not sent. Server data changed. Reopen and review.");
+    case Outcome::Unavailable:
+        if (result.action == Action::UploadTorrent)
+            return tr("Could not verify metadata. No torrent added.");
+        return tr("Not sent. Could not check the server. Review again.");
+    case Outcome::Conflict:
+        if (result.action == Action::UploadTorrent)
+            return tr("Server metadata differs from the preview. No torrent added.");
+        return tr("Not sent. Server data changed. Reopen and review.");
+    case Outcome::FilesVerified: return tr("Added stopped. File priorities verified. Start when ready.");
+    case Outcome::FilesUnverified: return tr("Check priorities in Files before starting. The server did not confirm them.");
     case Outcome::Confirmed:
         if (result.action == Action::DeleteFiles)
             return tr("Removed from the list. File deletion cannot be verified.");
@@ -312,30 +321,37 @@ QDialog *RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QS
     form->addRow(order);
     auto *start = new QHBoxLayout;
     auto *stopped = new QCheckBox(tr("Add stopped"), dialog);
+    stopped->setObjectName(u"addStopped"_s);
     stopped->setChecked(true);
     start->addWidget(stopped);
     auto *top = new QCheckBox(tr("Add to top of queue"), dialog);
     top->setVisible(feed.statistics().queueing.value_or(false));
     start->addWidget(top);
     form->addRow(start);
+    RemoteUpload *files = nullptr;
     if (upload)
     {
-        if (preview.files)
-            form->addRow(preview.files);
-        auto *hint = new QLabel(tr("Only the .torrent is uploaded. To select files, add stopped and change priorities in Files before starting."), dialog);
-        hint->setWordWrap(true);
-        form->addRow(hint);
+        files = new RemoteUpload(feed.connection()->status().server.apiVersion, preview.torrentId, dialog);
+        form->addRow(files);
+        QObject::connect(source, &QLineEdit::textChanged, files, &RemoteUpload::load);
+        files->load(source->text());
     }
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
     form->addRow(buttons);
     auto *send = buttons->button(QDialogButtonBox::Ok);
     send->setText(upload ? tr("Upload to server") : tr("Add to server"));
-    const auto validate = [send, source, path, automatic, upload]
+    const auto validate = [send, source, path, automatic, files, stopped]
     {
         const auto text = source->text();
-        send->setEnabled((upload ? !text.isEmpty() : text.trimmed().startsWith(u"magnet:?"))
+        const bool selective = files && files->selective();
+        if (selective)
+            stopped->setChecked(true);
+        stopped->setEnabled(!selective);
+        send->setEnabled((files ? files->ready() : text.trimmed().startsWith(u"magnet:?"))
                 && (automatic->isChecked() || path->text().isEmpty() || Remote::ServerPath {path->text()}.valid()));
     };
+    if (files)
+        QObject::connect(files, &RemoteUpload::changed, dialog, validate);
     QObject::connect(source, &QLineEdit::textChanged, dialog, validate);
     QObject::connect(path, &QLineEdit::textChanged, dialog, validate);
     QObject::connect(automatic, &QCheckBox::toggled, dialog, validate);
@@ -349,7 +365,12 @@ QDialog *RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QS
         if (!automatic->isChecked())
             command.serverPath = path->text();
         auto &options = command.add;
-        options.previewId = preview.torrentId;
+        if (files)
+        {
+            if (!files->ready())
+                return;
+            files->apply(options);
+        }
         options.name = name->text().trimmed();
         options.category = category->currentData().toString();
         for (const auto &tag : tags->text().split(u',', Qt::SkipEmptyParts))

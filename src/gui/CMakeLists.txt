@@ -68,6 +68,7 @@ add_library(qbt_gui STATIC
     lineedit.h
     localtransferfeed.h
     remotetransferfeed.h
+    remoteupload.h
     remotecontrols.h
     remotedetails.h
     sessionpanel.h
@@ -180,6 +181,7 @@ add_library(qbt_gui STATIC
     lineedit.cpp
     localtransferfeed.cpp
     remotetransferfeed.cpp
+    remoteupload.cpp
     remotecontrols.cpp
     remotemanagement.cpp
     remotedetails.cpp

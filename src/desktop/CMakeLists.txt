@@ -13,6 +13,8 @@ add_library(qbt_desktop STATIC
     management.cpp
     profiles.h
     profiles.cpp
+    uploadmetadata.h
+    uploadmetadata.cpp
 )
 
 target_link_libraries(qbt_desktop

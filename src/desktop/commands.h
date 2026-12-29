@@ -32,6 +32,7 @@
 #include <QVersionNumber>
 
 #include "management.h"
+#include "uploadmetadata.h"
 
 namespace Remote
 {
@@ -71,6 +72,8 @@ namespace Remote
         bool firstLast = false;
         bool top = false;
         QString previewId {};
+        QByteArray fingerprint {};
+        QList<int> priorities {};
     };
 
     struct Command
@@ -92,7 +95,7 @@ namespace Remote
 
     enum class Outcome
     {
-        Sending, Invalid, Duplicate, Rejected, Accepted, Pending, Confirmed, Partial, Unknown, Conflict, Unavailable
+        Sending, Invalid, Duplicate, Rejected, Accepted, Pending, Confirmed, FilesVerified, FilesUnverified, Partial, Unknown, Conflict, Unavailable
     };
 
     struct CommandResult
@@ -112,8 +115,11 @@ namespace Remote
         QString addedId;
         QString preflight;
         QHash<QString, qint64> positions;
+        UploadMetadata metadata;
+        QByteArray cachedAdd;
     };
 
+    Outcome checkAddTarget(const AddOptions &options, const QStringList &ids, const MainDataSnapshot &snapshot);
     bool needsReview(Action action);
     bool matchesReview(const Command &command, const QByteArray &body);
     bool supportsControls(const QVersionNumber &api);

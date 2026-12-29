@@ -82,6 +82,7 @@
 #include "gui/addnewtorrentdialog.h"
 #include "gui/localtransferfeed.h"
 #include "gui/remotedetails.h"
+#include "gui/remoteupload.h"
 #include "gui/sessionpanel.h"
 #include "gui/transferlistfilters/categoryfiltermodel.h"
 #include "gui/transferlistfilters/statusfilterwidget.h"
@@ -667,7 +668,27 @@ namespace
         QVERIFY(source && source->isReadOnly() && source->isVisible());
         QCOMPARE(source->text(), file.fileName());
         auto *preview = picker.findChild<QTreeView *>(u"uploadFiles"_s);
-        QVERIFY(preview && (preview->model()->rowCount() == 1));
+        QVERIFY(preview);
+        QTRY_COMPARE(preview->model()->rowCount(), 1);
+        auto *fileEditor = picker.findChild<RemoteUpload *>();
+        QVERIFY(fileEditor && fileEditor->ready() && !fileEditor->selective());
+        auto *stopped = picker.findChild<QCheckBox *>(u"addStopped"_s);
+        QVERIFY(stopped && stopped->isChecked() && stopped->isEnabled());
+        stopped->click();
+        const auto firstFile = preview->model()->index(0, 0);
+        QVERIFY(preview->model()->setData(firstFile, Qt::Unchecked, Qt::CheckStateRole));
+        QVERIFY(!fileEditor->ready() && fileEditor->selective());
+        QVERIFY(stopped->isChecked() && !stopped->isEnabled());
+        QVERIFY(preview->model()->setData(firstFile, Qt::Checked, Qt::CheckStateRole));
+        QVERIFY(fileEditor->ready());
+        preview->setCurrentIndex(firstFile);
+        auto *priority = picker.findChild<QComboBox *>(u"uploadPriority"_s);
+        QVERIFY(priority && priority->isEnabled());
+        priority->activated(4);
+        fileEditor->findChild<QPushButton *>(u"uploadSelectAll"_s)->click();
+        Remote::AddOptions options;
+        fileEditor->apply(options);
+        QCOMPARE(options.priorities, QList<int> {7});
         QCOMPARE(preview->model()->index(0, 0).data().toString(), u"external.bin"_s);
         destination->setCurrentIndex(0);
         QVERIFY(picker.isVisible() && !picker.findChild<QLineEdit *>(u"remoteSource"_s));
@@ -678,7 +699,10 @@ namespace
         rename->setText(u"Custom name"_s);
         auto *form = qobject_cast<QDialog *>(rename->parentWidget());
         QVERIFY(form);
-        form->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        auto *uploadButton = form->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+        QTRY_VERIFY(uploadButton->isEnabled());
+        QVERIFY(!picker.findChild<RemoteUpload *>()->selective());
+        uploadButton->click();
         const auto uploadRequest = [&]
         {
             for (auto i = previousRequests; i < a.requests.size(); ++i)
@@ -697,6 +721,42 @@ namespace
         selector->activated(0);
         QTRY_VERIFY(panel.findChildren<Remote::Connection *>().isEmpty());
         QVERIFY(local->isVisible() && torrent->isRunning());
+
+        // The toolbar uses the same asynchronously loaded editor. Ignore obsolete file reads.
+        RemoteUpload toolbar({2, 15, 1}, {}, nullptr);
+        QFile other(external.filePath(u"other.torrent"_s));
+        QVERIFY(other.open(QIODevice::WriteOnly));
+        const QByteArray pair = "d4:infod5:filesld6:lengthi4e4:pathl5:a.bineed6:lengthi6e4:pathl5:b.bineee4:name4:pair"
+                "12:piece lengthi16384e6:pieces20:" + QCryptographicHash::hash("local data", QCryptographicHash::Sha1) + "7:privatei1eee";
+        QCOMPARE(other.write(pair), pair.size());
+        other.close();
+        toolbar.load(file.fileName());
+        toolbar.load({});
+        QVERIFY(!toolbar.ready());
+        toolbar.load(other.fileName());
+        QTRY_VERIFY(toolbar.ready());
+        auto *fileFilter = toolbar.findChild<QLineEdit *>(u"uploadFilter"_s);
+        auto *fileList = toolbar.findChild<QTreeView *>(u"uploadFiles"_s);
+        QVERIFY(fileFilter && fileList);
+        fileFilter->setText(u"missing"_s);
+        QCOMPARE(fileList->model()->rowCount(), 0);
+        fileFilter->setText(u"b.bin"_s);
+        QCOMPARE(fileList->model()->rowCount(), 1);
+        toolbar.findChild<QPushButton *>(u"uploadSelectNone"_s)->click();
+        toolbar.apply(options);
+        QCOMPARE(options.priorities, QList<int>({1, 0}));
+        fileFilter->clear();
+        QCOMPARE(fileList->model()->rowCount(), 2);
+        toolbar.findChild<QPushButton *>(u"uploadSelectNone"_s)->click();
+        QVERIFY(!toolbar.ready());
+        toolbar.findChild<QPushButton *>(u"uploadReset"_s)->click();
+        QVERIFY(toolbar.ready() && !toolbar.selective());
+        RemoteUpload oldServer({2, 11, 4}, {}, nullptr);
+        oldServer.load(file.fileName());
+        QTRY_VERIFY(oldServer.ready());
+        auto *legacy = oldServer.findChild<QTreeView *>(u"uploadFiles"_s);
+        QVERIFY(legacy && !(legacy->model()->index(0, 0).flags() & Qt::ItemIsUserCheckable));
+        QVERIFY(!oldServer.selective());
 
         // Save and connect submits the password once, from the profile form.
         RemoteHttpServer login;
@@ -1256,6 +1316,8 @@ private slots:
                 QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(marker), 15000);
                 QVERIFY(readLog().contains("Torrent download finished. Torrent: \"watched.bin\""));
                 QFile downloaded {root.filePath(u"watched.bin"_s)};
+                // The completion hook can precede the final file rename on libtorrent 1.2.
+                QTRY_COMPARE_WITH_TIMEOUT(QFileInfo(downloaded).size(), PAYLOAD.size(), 15000);
                 QVERIFY(downloaded.open(QIODevice::ReadOnly));
                 QCOMPARE(downloaded.readAll(), PAYLOAD);
             }

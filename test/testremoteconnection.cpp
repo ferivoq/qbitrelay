@@ -62,6 +62,37 @@ namespace
         return {QUuid::createUuid(), u"Example"_s, url, u"client"_s};
     }
 
+    // Two real files. The hybrid also has a padding entry between the two pieces.
+    QByteArray selectionTorrent(const int version)
+    {
+        const QByteArray first = "test";
+        const QByteArray second(16384, 'b');
+        const auto sha256 = [](const QByteArray &data) { return QCryptographicHash::hash(data, QCryptographicHash::Sha256); };
+        const auto sha1 = [](const QByteArray &data) { return QCryptographicHash::hash(data, QCryptographicHash::Sha1); };
+        QByteArray data = "d4:infod";
+        if (version != 1)
+        {
+            data += "9:file treed5:a.bind0:d6:lengthi4e11:pieces root32:" + sha256(first)
+                    + "ee5:b.bind0:d6:lengthi16384e11:pieces root32:" + sha256(second) + "eee";
+        }
+        if (version != 2)
+        {
+            data += "5:filesld6:lengthi4e4:pathl5:a.binee";
+            if (version == 3)
+                data += "d4:attr1:p6:lengthi16380e4:pathl4:.pad5:16380ee";
+            data += "d6:lengthi16384e4:pathl5:b.bineee";
+        }
+        if (version != 1)
+            data += "12:meta versioni2e";
+        data += "4:name4:set" + QByteArray::number(version) + "12:piece lengthi16384e";
+        if (version == 1)
+            data += "6:pieces40:" + sha1(first + second.first(16380)) + sha1(second.last(4));
+        else if (version == 3)
+            data += "6:pieces40:" + sha1(first + QByteArray(16380, 0)) + sha1(second);
+        data += "7:privatei1eee";
+        return data;
+    }
+
     class Vault final : public SecretProvider
     {
     public:
@@ -978,16 +1009,16 @@ private slots:
             f.server.responses = replies;
             if (expectedResult == Outcome::Partial)
                 f.server.responses.append({200, R"({"rid":3})"});
+            // Revoke while the review response is still on the fixture server. A timed
+            // sleep can let a slow CI runner miss the interval before the request timeout.
+            if (revoke)
+                f.server.beforeReply = [&connection] { connection.invalidateReview(); };
             QVERIFY(connection.submit(committed, input));
             QVERIFY(!connection.submit(committed, input));
-            if (revoke)
-            {
-                QTRY_COMPARE(f.server.requests.size(), before + 1);
-                connection.invalidateReview();
-            }
             // Wait directly for completion so a subsequent 500 ms reconciliation
             // poll cannot race this assertion after a partial result.
             QVERIFY(results.wait(2000));
+            f.server.beforeReply = {};
             QCOMPARE(results.size(), 2);
             const auto result = results.last().first().value<CommandResult>();
             QCOMPARE(result.outcome, expectedResult);
@@ -1039,7 +1070,7 @@ private slots:
             invalid = command;
             invalid.targets.first().review->save.text = u"/other"_s;
             run(invalid, {}, Outcome::Invalid);
-            run(command, {{200, valid, {}, 200}}, Outcome::Invalid, true);
+            run(command, {{200, valid}}, Outcome::Invalid, true);
             auto changed = row(first);
             changed.insert(u"content_path"_s, u"/different"_s);
             run(command, {{200, QJsonDocument(QJsonArray {changed, row(second)}).toJson()}}, Outcome::Conflict);
@@ -1061,6 +1092,7 @@ private slots:
         else if ((action == Action::Remove) || (action == Action::DeleteFiles))
         {
             run(command, {{200, valid}, {204}, {200, "{\"rid\":2,\"torrents_removed\":[\"" + first + "\"]}"}}, Outcome::Partial);
+            QCOMPARE(results.size(), 2);
             QCOMPARE(results.last().first().value<CommandResult>().unconfirmed, QStringList {other});
             run(command, {}, Outcome::Invalid);
         }
@@ -1093,6 +1125,188 @@ private slots:
         }
         QVERIFY(sentinel.open(QIODevice::ReadOnly));
         QCOMPARE(sentinel.readAll(), "untouched");
+    }
+
+    void uploadSelection()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QFile file(root.filePath(u"private.torrent"_s));
+        for (const int version : {1, 2, 3})
+        {
+#ifndef QBT_USES_LIBTORRENT2
+            if (version != 1)
+                continue;
+#endif
+            const auto bytes = selectionTorrent(version);
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QCOMPARE(file.write(bytes), bytes.size());
+            file.close();
+            const auto metadata = readUpload(file.fileName());
+            QCOMPARE(metadata.files.size(), 2);
+            QCOMPARE(metadata.files.first().size, 4);
+            QCOMPARE(metadata.files.last().size, 16384);
+            QVERIFY(metadata.isPrivate);
+            QCOMPARE(metadata.v1.isEmpty(), version == 2);
+            QCOMPARE(metadata.v2.isEmpty(), version == 1);
+            Command add {Action::UploadTorrent, {}, 0, file.fileName()};
+            add.add.previewId = metadata.id();
+            add.add.fingerprint = metadata.fingerprint;
+            add.add.priorities = {0, 6};
+            Submission submission;
+            QCOMPARE(prepare(add, {}, {}, submission), Outcome::Sending);
+            QCOMPARE(submission.resource, u"torrents/parseMetadata"_s);
+            QVERIFY(submission.body.contains(bytes));
+            QVERIFY(!submission.body.contains("filePriorities"));
+            QVERIFY(!submission.body.contains("private.torrent"));
+            QCOMPARE(submission.cachedAdd, "urls=" + (version == 1 ? metadata.v1 : metadata.v2).toLatin1()
+                    + "&stopped=true&filePriorities=0%2C6");
+            const auto check = [&]
+            {
+                Submission request;
+                return prepare(add, {}, {}, request);
+            };
+            add.stopped = false;
+            QCOMPARE(check(), Outcome::Invalid);
+            add.stopped = true;
+            add.add.priorities = {0, 0};
+            QCOMPARE(check(), Outcome::Invalid);
+            add.add.priorities = {1, 2};
+            QCOMPARE(check(), Outcome::Invalid);
+            add.add.priorities = {1};
+            QCOMPARE(check(), Outcome::Invalid);
+            add.add.priorities = {1, 7};
+            add.add.fingerprint.clear();
+            QCOMPARE(check(), Outcome::Invalid);
+            add.add.fingerprint = metadata.fingerprint;
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QVERIFY(file.write("d7:comment4:test" + bytes.sliced(1)) > 0);
+            file.close();
+            QCOMPARE(check(), Outcome::Invalid);
+        }
+    }
+
+    void selectiveRequests_data()
+    {
+        QTest::addColumn<QString>("scenario");
+        QTest::addColumn<Outcome>("expected");
+        QTest::addColumn<int>("requests");
+        const auto row = [](const char *name, const Outcome expected, const int requests)
+        {
+            QTest::newRow(name) << QString::fromLatin1(name) << expected << requests;
+        };
+        row("verified", Outcome::FilesVerified, 4);
+        row("reordered", Outcome::Conflict, 1);
+        row("wrongTorrent", Outcome::Conflict, 1);
+        row("revoked", Outcome::Invalid, 1);
+        row("concurrentDuplicate", Outcome::Duplicate, 2);
+        row("parseDropped", Outcome::Unavailable, 1);
+        row("expired", Outcome::Rejected, 2);
+        row("addDropped", Outcome::Unknown, 2);
+        row("wrongPriority", Outcome::FilesUnverified, 4);
+        row("badIndex", Outcome::FilesUnverified, 4);
+        row("readDropped", Outcome::FilesUnverified, 4);
+    }
+
+    void selectiveRequests()
+    {
+        QFETCH(QString, scenario);
+        QFETCH(Outcome, expected);
+        QFETCH(int, requests);
+        Fixture f;
+        QVERIFY(f.init());
+        const auto bytes = selectionTorrent(1);
+        QFile input(f.root.filePath(u"selection.torrent"_s));
+        QVERIFY(input.open(QIODevice::WriteOnly));
+        QCOMPARE(input.write(bytes), bytes.size());
+        input.close();
+        const auto metadata = readUpload(input.fileName());
+        const QByteArray id = metadata.id().toLatin1();
+        QCOMPARE(id.size(), 40);
+        const QByteArray full = "{\"rid\":1,\"full_update\":true,\"server_state\":{\"refresh_interval\":5000},\"torrents\":{}}";
+        QByteArray parsed = "[{\"hash\":\"" + id + "\",\"infohash_v1\":\"" + id
+                + "\",\"infohash_v2\":\"\",\"info\":{\"private\":true,\"files\":[{\"path\":\"set1/a.bin\",\"length\":4},{\"path\":\"set1/b.bin\",\"length\":16384}]}}]";
+        if (scenario == u"wrongTorrent")
+            parsed.replace(id, QByteArray(40, 'a'));
+        if (scenario == u"reordered")
+            parsed.replace("set1/a.bin", "set1/b.bin");
+        const QByteArray added = "{\"success_count\":1,\"pending_count\":0,\"failure_count\":0,\"added_torrent_ids\":[\"" + id + "\"]}";
+        const QByteArray delta = "{\"rid\":2,\"torrents\":{\"" + id + "\":{\"name\":\"set1\",\"state\":\"stoppedDL\"}}}";
+        QByteArray files = "[{\"index\":0,\"size\":4,\"priority\":0},{\"index\":1,\"size\":16384,\"priority\":6}]";
+        if (scenario == u"badIndex")
+            files.replace("\"index\":1", "\"index\":0");
+        if (scenario == u"wrongPriority")
+            files.replace("\"priority\":6", "\"priority\":1");
+        f.server.responses = {LOGIN, API, APP, {200, full},
+                {(scenario == u"parseDropped") ? 0 : 200, parsed},
+                {(scenario == u"expired") ? 400 : ((scenario == u"addDropped") ? 0 : 200), added},
+                {200, delta}, {(scenario == u"readDropped") ? 0 : 200, files}};
+        if (scenario == u"concurrentDuplicate")
+        {
+            f.server.responses[4].delayMs = 500;
+            f.server.responses[5] = {200, delta};
+        }
+        Connection connection {f.profiles, nullptr, {1500, 10, 0}};
+        SyncToken committed;
+        connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token)
+        {
+            committed = token;
+            connection.acknowledge(token, true);
+        });
+        connection.open(f.profile.id, f.password);
+        QTRY_COMPARE(connection.status().state, State::Negotiated);
+        connection.startSync();
+        QTRY_COMPARE(connection.status().state, State::Ready);
+        connection.setControlsEnabled(true);
+        if (scenario == u"revoked")
+            f.server.beforeReply = [&connection] { connection.setControlsEnabled(false); };
+        Command add {Action::UploadTorrent, {}, 0, input.fileName()};
+        add.add.previewId = metadata.id();
+        add.add.fingerprint = metadata.fingerprint;
+        add.add.priorities = {0, 6};
+        add.add.name = u"A & B"_s;
+        QSignalSpy operations(&connection, &Connection::commandChanged);
+        QVERIFY(connection.submit(committed, add));
+        QVERIFY(!connection.submit(committed, add));
+        if (scenario == u"concurrentDuplicate")
+        {
+            QTRY_COMPARE(f.server.requests.size(), 5);
+            connection.refresh();
+            QTRY_COMPARE(committed.sequence, 2);
+        }
+        QTRY_COMPARE(operations.size(), 2);
+        f.server.beforeReply = {};
+        QCOMPARE(operations.last().first().value<CommandResult>().outcome, expected);
+        // Qt may transparently repeat a dropped GET. Only the exact readback may recur.
+        if (scenario == u"readDropped")
+        {
+            QVERIFY((f.server.requests.size() == 8) || (f.server.requests.size() == 9));
+            if (f.server.requests.size() == 9)
+                QCOMPARE(f.server.requests.at(8).line, f.server.requests.at(7).line);
+        }
+        else
+            QCOMPARE(f.server.requests.size(), 4 + requests);
+        const auto &parse = f.server.requests.at(4);
+        QCOMPARE(parse.line, "POST /proxy/qbt/api/v2/torrents/parseMetadata HTTP/1.1");
+        QVERIFY(parse.body.contains(bytes));
+        QVERIFY(!parse.body.contains("selection.torrent"));
+        if (scenario == u"concurrentDuplicate")
+            QVERIFY(f.server.requests.at(5).line.startsWith("GET /proxy/qbt/api/v2/sync/maindata?"));
+        else if (requests >= 2)
+        {
+            const auto &request = f.server.requests.at(5);
+            QCOMPARE(request.line, "POST /proxy/qbt/api/v2/torrents/add HTTP/1.1");
+            QCOMPARE(request.body, "urls=" + id + "&stopped=true&rename=A%20%26%20B&filePriorities=0%2C6");
+            QCOMPARE(request.headers.value("cookie"), parse.headers.value("cookie"));
+        }
+        if (requests == 4)
+        {
+            QVERIFY(f.server.requests.at(6).line.startsWith("GET /proxy/qbt/api/v2/sync/maindata?"));
+            QCOMPARE(f.server.requests.at(7).line, "GET /proxy/qbt/api/v2/torrents/files?hash=" + id + " HTTP/1.1");
+        }
+        QSignalSpy drained(&connection, &Connection::drained);
+        connection.shutdown();
+        QTRY_COMPARE(drained.size(), 1);
     }
 
     void commandValidation()
@@ -1687,6 +1901,36 @@ private slots:
         QCOMPARE(retained.readAll(), "local data");
         QVERIFY(upload.exists());
         QVERIFY(current.contains(id));
+        for (const int version : {1, 2, 3})
+        {
+#ifndef QBT_USES_LIBTORRENT2
+            if (version != 1)
+                continue;
+#endif
+            QVERIFY(upload.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QVERIFY(upload.write(selectionTorrent(version)) > 0);
+            upload.close();
+            const auto metadata = readUpload(upload.fileName());
+            QCOMPARE(metadata.files.size(), 2);
+            Command selected {Action::UploadTorrent, {}, 0, upload.fileName(), {}, path};
+            selected.add.previewId = metadata.id();
+            selected.add.fingerprint = metadata.fingerprint;
+            selected.add.priorities = {0, 6};
+            selected.add.category = u"sample"_s;
+            if (!supportsFileSelection(server.apiVersion))
+            {
+                QVERIFY(!connection.submit(committed, selected));
+                break;
+            }
+            qInfo() << "Selective upload, format" << version;
+            run(selected, Outcome::FilesVerified);
+            QVERIFY(current.contains(metadata.id()));
+            const auto row = current.value(metadata.id());
+            QCOMPARE(row.state, u"stoppedDL"_s);
+            QCOMPARE(row.category.value_or(QString()), u"sample"_s);
+            QCOMPARE(row.downloaded.value_or(-1), 0);
+            run(selected, Outcome::Duplicate);
+        }
         QSignalSpy drained {&connection, &Connection::drained};
         connection.shutdown();
         QTRY_COMPARE(drained.size(), 1);

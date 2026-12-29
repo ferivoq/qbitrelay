@@ -659,9 +659,11 @@ void SessionPanel::select(const QUuid &id, const QString &password, const Deskto
         QStyle::StandardPixmap icon = QStyle::SP_MessageBoxInformation;
         switch (result.outcome)
         {
+        case Outcome::FilesVerified:
         case Outcome::Confirmed:
             icon = QStyle::SP_DialogApplyButton;
             break;
+        case Outcome::FilesUnverified:
         case Outcome::Rejected:
         case Outcome::Invalid:
         case Outcome::Partial:

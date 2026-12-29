@@ -49,7 +49,6 @@ public:
     {
         QString path;
         QString torrentId;
-        QWidget *files;
     };
 
     static QString actionName(Remote::Action action);
