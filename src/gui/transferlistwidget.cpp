@@ -604,6 +604,9 @@ void TransferListWidget::hideQueuePosColumn(bool hide)
 
 void TransferListWidget::openSelectedTorrentsFolder()
 {
+    if (!isLocal())
+        return;
+
     QSet<Path> paths;
 #ifdef Q_OS_MACOS
     // On macOS you expect both the files and folders to be opened in their parent
