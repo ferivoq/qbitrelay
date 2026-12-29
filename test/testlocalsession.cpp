@@ -38,6 +38,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #ifndef DISABLE_GUI
+#include <QAbstractItemModelTester>
 #include <QItemSelectionModel>
 #endif
 
@@ -246,6 +247,8 @@ private slots:
             TransferListModel model;
             TransferListSortModel proxy;
             proxy.setSourceModel(&model);
+            const QAbstractItemModelTester modelTester {&model};
+            const QAbstractItemModelTester proxyTester {&proxy};
             QItemSelectionModel selection {&proxy};
             checkTransferList(model, proxy, selection, torrent);
             if (QTest::currentTestFailed())

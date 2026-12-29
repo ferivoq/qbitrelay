@@ -141,14 +141,14 @@ TransferListModel::TransferListModel(QObject *parent)
     connect(Session::instance(), &Session::trackerEntryStatusesUpdated, this, &TransferListModel::handleTorrentStatusUpdated);
 }
 
-int TransferListModel::rowCount(const QModelIndex &) const
+int TransferListModel::rowCount(const QModelIndex &parent) const
 {
-    return m_torrents.size();
+    return parent.isValid() ? 0 : m_torrents.size();
 }
 
-int TransferListModel::columnCount(const QModelIndex &) const
+int TransferListModel::columnCount(const QModelIndex &parent) const
 {
-    return NB_COLUMNS;
+    return parent.isValid() ? 0 : NB_COLUMNS;
 }
 
 QVariant TransferListModel::headerData(const int section, const Qt::Orientation orientation, const int role) const
