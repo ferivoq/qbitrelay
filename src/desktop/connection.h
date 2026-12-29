@@ -1,0 +1,133 @@
+/*
+ * qBitRelay remote connections
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ *
+ * In addition, as a special exception, the copyright holders give permission to
+ * link this program with the OpenSSL project's "OpenSSL" library (or with
+ * modified versions of it that use the same license as the "OpenSSL" library),
+ * and distribute the linked executables. You must obey the GNU General Public
+ * License in all respects for all of the code used other than "OpenSSL".  If you
+ * modify file(s), you may extend this exception to your version of the file(s),
+ * but you are not obligated to do so. If you do not wish to do so, delete this
+ * exception statement from your version.
+ */
+
+#pragma once
+
+#include <optional>
+
+#include <QObject>
+#include <QVersionNumber>
+
+#include "profiles.h"
+
+namespace Remote
+{
+    enum class State
+    {
+        Idle,
+        LookingUpPassword,
+        PasswordRequired,
+        Connecting,
+        Authenticating,
+        Negotiating,
+        Negotiated,
+        Backoff,
+        Failed
+    };
+
+    enum class Failure
+    {
+        None,
+        UnknownProfile,
+        MissingPassword,
+        VaultLocked,
+        VaultDenied,
+        InvalidCredentials,
+        AccessDenied,
+        RateLimited,
+        Server,
+        Network,
+        Timeout,
+        Certificate,
+        Redirect,
+        UnexpectedResponse,
+        ResponseTooLarge,
+        UnsupportedVersion
+    };
+
+    struct ServerInfo
+    {
+        QVersionNumber apiVersion;
+        QString applicationVersion;
+        bool canReadMainData = false;
+        bool hasSessionState = false;
+        bool newerThanTested = false;
+    };
+
+    // No URLs, response text, cookies or credentials in observable state.
+    struct ConnectionStatus
+    {
+        QUuid profileId;
+        quint64 generation = 0;
+        State state = State::Idle;
+        Failure failure = Failure::None;
+        int retryAfterMs = 0;
+        ServerInfo server {};
+        quint64 attempt = 0;
+    };
+
+    struct ConnectionOptions
+    {
+        int timeoutMs = 10000;
+        int initialBackoffMs = 1000;
+        int maxRetries = 4;
+    };
+
+    class ConnectionWorker;
+
+    // Lives on the caller's event loop. The store and provider must outlive the connection.
+    class Connection final : public QObject
+    {
+        Q_OBJECT
+        Q_DISABLE_COPY_MOVE(Connection)
+
+    public:
+        explicit Connection(ProfileStore &profiles, QObject *parent = nullptr, ConnectionOptions options = {});
+        ~Connection() override;
+
+        const ConnectionStatus &status() const;
+        void open(const QUuid &id, std::optional<QString> password = {});
+        void close();
+        void refresh();
+        void shutdown();
+
+    signals:
+        void changed(const Remote::ConnectionStatus &status);
+        void drained();
+
+    private:
+        void start(const ServerProfile &profile, const QString &password);
+        void publish(ConnectionStatus status);
+
+        ProfileStore &m_profiles;
+        ConnectionWorker *m_worker;
+        ConnectionStatus m_status;
+        quint64 m_generation = 0;
+    };
+}
+
+Q_DECLARE_METATYPE(Remote::ConnectionStatus)

@@ -4,6 +4,7 @@ add_subdirectory(app)
 add_subdirectory(base)
 
 if (GUI)
+    add_subdirectory(desktop)
     add_subdirectory(gui)
 endif()
 

@@ -270,6 +270,7 @@ target_include_directories(qbt_gui PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(qbt_gui
     PRIVATE
         qbt_base
+        qbt_desktop
     PUBLIC
         Qt::Gui
         Qt::Widgets
