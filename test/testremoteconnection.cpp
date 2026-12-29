@@ -25,6 +25,8 @@
  * exception statement from your version.
  */
 
+#include <QCryptographicHash>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -35,6 +37,9 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#ifdef Q_OS_LINUX
+#include "base/utils/password.h"
+#endif
 #include "desktop/connection.h"
 #include "remotehttpserver.h"
 
@@ -458,12 +463,212 @@ private slots:
         QCOMPARE(f.server.requests.size(), 5);
     }
 
-#ifdef Q_OS_LINUX
-    void localNox()
+    void syncAcknowledgement()
     {
-        const auto binary = qEnvironmentVariable("QBITRELAY_TEST_NOX");
+        Fixture f;
+        QVERIFY(f.init());
+        const Response full {200, R"({"rid":1000000,"full_update":true,"server_state":{"refresh_interval":1}})"};
+        const Response replacement {200, R"({"rid":17,"full_update":true})"};
+        const Response truncated {200, R"({"rid":18,"torrents":)"};
+        f.server.responses = {LOGIN, API, APP, full, {200, R"({"rid":1})"}, replacement,
+                truncated, replacement, truncated, {200, R"({"rid":99})"}};
+        Connection connection {f.profiles};
+        QList<SyncToken> tokens;
+        QList<int> cursors;
+        connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token, const MainDataUpdate &change)
+        {
+            tokens.append(token);
+            cursors.append(change.rid);
+        });
+        connection.open(f.profile.id, f.password);
+        QTRY_COMPARE(connection.status().state, State::Negotiated);
+        connection.startSync();
+        connection.startSync();
+        QTRY_COMPARE(tokens.size(), 1);
+        QCOMPARE(connection.status().state, State::Synchronizing);
+        QCOMPARE(cursors.first(), 1000000);
+        const auto &requests = f.server.requests;
+        QCOMPARE(requests.at(3).line, QByteArray("GET /proxy/qbt/api/v2/sync/maindata?rid=0 HTTP/1.1"));
+        QVERIFY(requests.at(3).headers.value("cookie") == requests.at(2).headers.value("cookie"));
+        QCOMPARE(requests.at(3).headers.value("accept"), QByteArray("application/json"));
+
+        auto wrong = tokens.first();
+        ++wrong.sequence;
+        connection.acknowledge(wrong, true);
+        QTest::qWait(650);
+        QCOMPARE(requests.size(), 4);
+        connection.acknowledge(tokens.first(), true);
+        QTRY_COMPARE(connection.status().state, State::Ready);
+        QTRY_COMPARE(tokens.size(), 2);
+        QCOMPARE(cursors.last(), 1);
+        QVERIFY(requests.at(4).line.contains("maindata?rid=1000000 "));
+
+        connection.setBackground(true);
+        connection.acknowledge(tokens.first(), true);
+        connection.refresh();
+        connection.acknowledge(tokens.last(), false);
+        QTRY_COMPARE(tokens.size(), 3);
+        QVERIFY(requests.at(5).line.contains("maindata?rid=0 "));
+        QCOMPARE(cursors.last(), 17);
+        connection.acknowledge(tokens.last(), true);
+        QTRY_COMPARE(connection.status().state, State::Ready);
+        connection.refresh();
+        QTRY_COMPARE(tokens.size(), 4);
+        QVERIFY(requests.at(6).line.contains("maindata?rid=17 "));
+        QVERIFY(requests.at(7).line.contains("maindata?rid=0 "));
+        QCOMPARE(cursors.last(), 17);
+
+        // A bad frame followed by a delta on bootstrap must stop recovery.
+        connection.acknowledge(tokens.last(), true);
+        QTRY_COMPARE(connection.status().state, State::Ready);
+        connection.refresh();
+        QTRY_COMPARE(connection.status().state, State::Failed);
+        QCOMPARE(connection.status().failure, Failure::UnexpectedResponse);
+        QVERIFY(!connection.status().server.canReadMainData);
+        QCOMPARE(requests.size(), 10);
+        QCOMPARE(tokens.size(), 4);
+    }
+
+    void syncReconnectLimit_data()
+    {
+        QTest::addColumn<int>("code");
+        QTest::addColumn<Failure>("reason");
+        QTest::newRow("expired") << 401 << Failure::InvalidCredentials;
+        QTest::newRow("server") << 503 << Failure::Server;
+        QTest::newRow("lost") << 0 << Failure::Network;
+    }
+
+    void syncReconnectLimit()
+    {
+        QFETCH(int, code);
+        QFETCH(Failure, reason);
+        Fixture f;
+        QVERIFY(f.init());
+        // Qt can transparently repeat a GET if the socket closes before the headers.
+        // Drop the final byte after sending headers to exercise a lost response.
+        const Response rejection = code ? Response {code} : Response {200, R"({"rid":9,"full_update":true})", {}, 0, true};
+        f.server.responses = {LOGIN, API, APP, rejection, LOGIN, API, APP, rejection};
+        Connection connection {f.profiles, nullptr, {.initialBackoffMs = 10, .maxRetries = 1}};
+        QSignalSpy updates {&connection, &Connection::mainDataReceived};
+        connection.open(f.profile.id, f.password);
+        QTRY_COMPARE(connection.status().state, State::Negotiated);
+        connection.startSync();
+        QTRY_COMPARE(connection.status().state, State::Failed);
+        QCOMPARE(connection.status().failure, reason);
+        QCOMPARE(updates.size(), 0);
+        QCOMPARE(f.server.requests.size(), 8);
+        QVERIFY(!f.server.requests.at(4).headers.contains("cookie"));
+        QVERIFY(f.server.requests.at(7).line.contains("maindata?rid=0 "));
+    }
+
+    void syncSwitching()
+    {
+        Fixture f;
+        QVERIFY(f.init());
+        ServerProfile first {QUuid::createUuid(), u"One"_s, f.server.endpoint(u"first/"_s), {}, Authentication::Anonymous};
+        ServerProfile second {QUuid::createUuid(), u"Two"_s, f.server.endpoint(u"second/"_s), {}, Authentication::Anonymous};
+        QVERIFY(f.profiles.save(first));
+        QVERIFY(f.profiles.save(second));
+        const QByteArray body = R"({"rid":5,"full_update":true,"torrents":{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{"name":"shared","state":"unknown"}}})";
+        f.server.responses = {API, APP, {200, body, {}, 350}};
+        for (int i = 0; i < 100; ++i)
+            f.server.responses.append({API, APP, {200, body}});
+
+        Connection connection {f.profiles};
+        QList<SyncToken> tokens;
+        connect(&connection, &Connection::changed, this, [&](const ConnectionStatus &status)
+        {
+            if (status.state == State::Negotiated)
+                connection.startSync();
+        });
+        connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token, const MainDataUpdate &change)
+        {
+            QCOMPARE(token.profileId, (tokens.size() % 2) ? first.id : second.id);
+            QCOMPARE(token.generation, quint64(tokens.size() + 2));
+            QCOMPARE(change.torrents.size(), 1);
+            QVERIFY(change.full);
+            if (!tokens.isEmpty())
+                connection.acknowledge(tokens.last(), false);
+            tokens.append(token);
+            if (tokens.size() < 100)
+                connection.open((tokens.size() % 2) ? first.id : second.id);
+        });
+        connection.open(first.id);
+        QTRY_COMPARE(f.server.requests.size(), 3);
+        connection.open(second.id);
+        QTRY_COMPARE_WITH_TIMEOUT(tokens.size(), 100, 15000);
+        QTest::qWait(400);
+        QCOMPARE(f.server.requests.size(), 303);
+        QCOMPARE(connection.status().state, State::Synchronizing);
+        connection.acknowledge(tokens.last(), true);
+        QTRY_COMPARE(connection.status().state, State::Ready);
+        QSignalSpy drained {&connection, &Connection::drained};
+        connection.shutdown();
+        QTRY_COMPARE(drained.size(), 1);
+        QTRY_VERIFY(f.server.findChildren<QTcpSocket *>().isEmpty());
+    }
+
+    void syncRecoveryCycles()
+    {
+        Fixture f;
+        QVERIFY(f.init());
+        const Response snapshot {200, R"({"rid":77,"full_update":true,"server_state":{"refresh_interval":1000}})"};
+        const int seconds = qEnvironmentVariableIntValue("QBITRELAY_SOAK_SECONDS");
+        Connection connection {f.profiles, nullptr, {.initialBackoffMs = 10}};
+        int snapshots = 0;
+        int retries = 0;
+        connect(&connection, &Connection::changed, this, [&](const ConnectionStatus &status)
+        {
+            if (status.state == State::Negotiated)
+                connection.startSync();
+            if (status.state == State::Backoff)
+                ++retries;
+        });
+        connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token, const MainDataUpdate &update)
+        {
+            QVERIFY(update.full);
+            QCOMPARE(update.rid, 77);
+            QCOMPARE(token.attempt, quint64(snapshots + 1));
+            const auto &requests = f.server.requests;
+            QCOMPARE(requests.size(), snapshots ? 5 : 4);
+            if (snapshots)
+                QVERIFY(requests.first().line.contains("maindata?rid=77 "));
+            QVERIFY(requests.last().line.contains("maindata?rid=0 "));
+            f.server.requests.clear();
+            f.server.responses = {{503}, LOGIN, API, APP, snapshot};
+            ++snapshots;
+            connection.acknowledge(token, true);
+        });
+        f.server.responses = {LOGIN, API, APP, snapshot};
+        QElapsedTimer timer;
+        timer.start();
+        connection.open(f.profile.id, f.password);
+        do
+        {
+            const int previous = snapshots;
+            QTRY_VERIFY_WITH_TIMEOUT(snapshots > previous, 5000);
+            QCOMPARE(retries, snapshots - 1);
+            if (!seconds && (snapshots < 3))
+            {
+                QTRY_COMPARE(connection.status().state, State::Ready);
+                connection.refresh();
+            }
+        } while ((snapshots < 3) || (timer.elapsed() < (1000LL * seconds)));
+
+        QSignalSpy drained {&connection, &Connection::drained};
+        connection.shutdown();
+        QTRY_COMPARE(drained.size(), 1);
+        QTRY_VERIFY(f.server.findChildren<QTcpSocket *>().isEmpty());
+        qInfo() << "Recovery cycles" << retries << "elapsed ms" << timer.elapsed();
+    }
+
+#ifdef Q_OS_LINUX
+    void localServer()
+    {
+        const auto desktop = qEnvironmentVariable("QBITRELAY_TEST_DESKTOP");
+        const auto binary = desktop.isEmpty() ? qEnvironmentVariable("QBITRELAY_TEST_NOX") : desktop;
         if (binary.isEmpty())
-            QSKIP("Set QBITRELAY_TEST_NOX to the isolated local server build to run this integration case");
+            QSKIP("Set QBITRELAY_TEST_NOX or QBITRELAY_TEST_DESKTOP to a local server build for this integration case");
 
         QTemporaryDir root;
         QVERIFY(root.isValid());
@@ -473,17 +678,29 @@ private slots:
         const QString fileName = root.filePath(u"qBittorrent/config/qBittorrent.conf"_s);
         QSettings settings {fileName, QSettings::IniFormat};
         settings.setValue(u"Meta/MigrationVersion"_s, 12);
-        settings.setValue(u"WebUI/Enabled"_s, true);
-        settings.setValue(u"WebUI/LocalHostAuth"_s, true);
-        settings.setValue(u"WebUI/Address"_s, u"127.0.0.1"_s);
-        settings.setValue(u"WebUI/Port"_s, port);
-        settings.setValue(u"WebUI/UseUPnP"_s, false);
+        // The WebUI settings moved out of Preferences in 5.3.
+        for (const auto &group : {u"WebUI"_s, u"Preferences/WebUI"_s})
+        {
+            settings.beginGroup(group);
+            settings.setValue(u"Enabled"_s, true);
+            settings.setValue(u"LocalHostAuth"_s, true);
+            settings.setValue(u"Address"_s, u"127.0.0.1"_s);
+            settings.setValue(u"Port"_s, port);
+            settings.setValue(u"UseUPnP"_s, false);
+            settings.endGroup();
+        }
         settings.setValue(u"Network/PortForwardingEnabled"_s, false);
         settings.setValue(u"BitTorrent/Session/InterfaceAddress"_s, u"127.0.0.1"_s);
         settings.setValue(u"BitTorrent/Session/Port"_s, 0);
         settings.setValue(u"BitTorrent/Session/DHTEnabled"_s, false);
         settings.setValue(u"BitTorrent/Session/LSDEnabled"_s, false);
         settings.setValue(u"BitTorrent/Session/PeXEnabled"_s, false);
+        QString password;
+        if (!desktop.isEmpty())
+        {
+            password = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            settings.setValue(u"WebUI/Password_PBKDF2"_s, Utils::Password::PBKDF2::generate(password));
+        }
         settings.sync();
         QCOMPARE(settings.status(), QSettings::NoError);
 
@@ -491,6 +708,7 @@ private slots:
         for (const auto *key : {"HOME", "TMPDIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"})
             env.insert(QString::fromLatin1(key), root.path());
         env.insert(u"LC_ALL"_s, u"C.UTF-8"_s);
+        env.insert(u"QT_QPA_PLATFORM"_s, u"offscreen"_s);
         env.insert(u"PATH"_s, qEnvironmentVariable("PATH"));
         QProcess process;
         process.setWorkingDirectory(root.path());
@@ -500,14 +718,27 @@ private slots:
         {
             output += process.readAllStandardOutput();
         });
-        reserve.close();
-        process.start(binary, {u"--profile="_s + root.path(), u"--confirm-legal-notice"_s});
-        const QByteArray marker = "A temporary password is provided for this session: ";
-        QTRY_VERIFY_WITH_TIMEOUT(output.contains(marker) && output.sliced(output.indexOf(marker)).contains('\n'), 12000);
-        const auto password = output.sliced(output.indexOf(marker) + marker.size()).split('\n').first().trimmed();
-        QVERIFY(!password.isEmpty());
+        QFile torrent {root.filePath(u"sample.torrent"_s)};
+        QVERIFY(torrent.open(QIODevice::WriteOnly));
+        const QByteArray info = "d6:lengthi10e4:name10:sample.bin12:piece lengthi16384e6:pieces20:"
+                + QCryptographicHash::hash("local data", QCryptographicHash::Sha1) + "7:privatei1ee";
+        const QByteArray bytes = "d4:info" + info + "e";
+        QCOMPARE(torrent.write(bytes), bytes.size());
+        torrent.close();
+        const auto id = QString::fromLatin1(QCryptographicHash::hash(info, QCryptographicHash::Sha1).toHex());
         const auto url = QUrl(u"http://127.0.0.1:%1"_s.arg(port));
-        QVERIFY(output.contains(url.toEncoded()));
+        reserve.close();
+        process.start(binary, {u"--profile="_s + root.path(), u"--confirm-legal-notice"_s,
+                u"--skip-dialog=true"_s, u"--add-stopped=true"_s, u"--save-path="_s + root.path(),
+                u"--category=sample"_s, torrent.fileName()});
+        if (desktop.isEmpty())
+        {
+            const QByteArray marker = "A temporary password is provided for this session: ";
+            QTRY_VERIFY_WITH_TIMEOUT(output.contains(marker) && output.sliced(output.indexOf(marker)).contains('\n'), 12000);
+            password = QString::fromUtf8(output.sliced(output.indexOf(marker) + marker.size()).split('\n').first().trimmed());
+            QVERIFY(!password.isEmpty());
+            QVERIFY(output.contains(url.toEncoded()));
+        }
 
         MemorySecrets secrets;
         ProfileStore profiles {root.path(), secrets};
@@ -516,11 +747,38 @@ private slots:
         profile.username = u"admin"_s;
         QVERIFY(profiles.save(profile));
         Connection connection {profiles};
-        connection.open(profile.id, QString::fromUtf8(password));
-        QTRY_VERIFY((connection.status().state == State::Negotiated) || (connection.status().state == State::Failed));
+        connection.open(profile.id, password);
+        QTRY_VERIFY_WITH_TIMEOUT((connection.status().state == State::Negotiated) || (connection.status().state == State::Failed), 15000);
         QCOMPARE(connection.status().failure, Failure::None);
-        QCOMPARE(connection.status().server.applicationVersion, u"v5.3.2"_s);
-        QCOMPARE(connection.status().server.apiVersion, QVersionNumber(2, 16, 2));
+        const QHash<QString, QVersionNumber> versions {
+            {u"v5.0.5"_s, {2, 11, 2}}, {u"v5.1.4"_s, {2, 11, 4}},
+            {u"v5.2.4"_s, {2, 15, 1}}, {u"v5.3.2"_s, {2, 16, 2}}
+        };
+        const ServerInfo server = connection.status().server;
+        QCOMPARE(server.apiVersion, versions.value(server.applicationVersion));
+        qInfo() << "Stock server" << server.applicationVersion << server.apiVersion;
+        int frames = 0;
+        bool haveRow = false;
+        bool haveCategory = false;
+        connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token, const MainDataUpdate &change)
+        {
+            QCOMPARE(change.full, frames == 0);
+            QVERIFY(change.serverState.downloadSpeed.has_value());
+            if (change.torrents.contains(id))
+            {
+                const auto row = change.torrents.value(id);
+                QCOMPARE(row.name.value_or(QString()), u"sample.bin"_s);
+                QCOMPARE(row.category.value_or(QString()), u"sample"_s);
+                QCOMPARE(row.size.value_or(-1), 10);
+                haveRow = true;
+            }
+            haveCategory |= change.categories.contains(u"sample"_s);
+            ++frames;
+            connection.acknowledge(token, true);
+        });
+        connection.startSync();
+        QTRY_VERIFY_WITH_TIMEOUT(((frames >= 2) && haveRow && haveCategory) || (connection.status().state == State::Failed), 12000);
+        QCOMPARE(connection.status().state, State::Ready);
         QSignalSpy drained {&connection, &Connection::drained};
         connection.shutdown();
         QTRY_COMPARE(drained.size(), 1);

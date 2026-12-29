@@ -27,6 +27,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <utility>
 
@@ -57,10 +58,12 @@ public:
         QByteArray body {};
         QByteArray headers {};
         int delayMs = 0;
+        bool truncate = false;
     };
 
     QList<Response> responses;
     QList<Request> requests;
+    std::function<void ()> beforeReply;
 
     QUrl endpoint(const QString &prefix = {}) const
     {
@@ -135,11 +138,13 @@ private:
                 socket->abort();
                 return;
             }
-            QTimer::singleShot(response.delayMs, socket, [socket, response]
+            QTimer::singleShot(response.delayMs, socket, [this, socket, response]
             {
+                if (beforeReply)
+                    beforeReply();
                 socket->write("HTTP/1.1 " + QByteArray::number(response.code) + " Test\r\n"
                         + response.headers + "Content-Length: " + QByteArray::number(response.body.size())
-                        + "\r\nConnection: close\r\n\r\n" + response.body);
+                        + "\r\nConnection: close\r\n\r\n" + (response.truncate ? response.body.chopped(1) : response.body));
                 socket->disconnectFromHost();
             });
         });
