@@ -32,6 +32,7 @@
 #include <QObject>
 #include <QVersionNumber>
 
+#include "maindata.h"
 #include "profiles.h"
 
 namespace Remote
@@ -45,6 +46,8 @@ namespace Remote
         Authenticating,
         Negotiating,
         Negotiated,
+        Synchronizing,
+        Ready,
         Backoff,
         Failed
     };
@@ -97,6 +100,16 @@ namespace Remote
         int maxRetries = 4;
     };
 
+    struct SyncToken
+    {
+        QUuid profileId;
+        quint64 generation = 0;
+        quint64 attempt = 0;
+        quint64 sequence = 0;
+
+        friend bool operator==(const SyncToken &, const SyncToken &) = default;
+    };
+
     class ConnectionWorker;
 
     // Lives on the caller's event loop. The store and provider must outlive the connection.
@@ -113,10 +126,15 @@ namespace Remote
         void open(const QUuid &id, std::optional<QString> password = {});
         void close();
         void refresh();
+        void startSync();
+        void setBackground(bool background);
+        void acknowledge(const SyncToken &token, bool applied);
         void shutdown();
 
     signals:
         void changed(const Remote::ConnectionStatus &status);
+        // Acknowledge only after the entire update has been applied on the receiver thread.
+        void mainDataReceived(const Remote::SyncToken &token, const Remote::MainDataUpdate &update);
         void drained();
 
     private:
@@ -131,3 +149,4 @@ namespace Remote
 }
 
 Q_DECLARE_METATYPE(Remote::ConnectionStatus)
+Q_DECLARE_METATYPE(Remote::SyncToken)

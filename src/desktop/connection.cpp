@@ -54,6 +54,7 @@ namespace
         Login,
         ApiVersion,
         AppVersion,
+        MainData,
         Logout
     };
 
@@ -64,6 +65,7 @@ namespace
         case Request::Login: return u"api/v2/auth/login"_s;
         case Request::ApiVersion: return u"api/v2/app/webapiVersion"_s;
         case Request::AppVersion: return u"api/v2/app/version"_s;
+        case Request::MainData: return u"api/v2/sync/maindata"_s;
         case Request::Logout: return u"api/v2/auth/logout"_s;
         }
         Q_UNREACHABLE();
@@ -101,6 +103,7 @@ namespace Remote
         explicit ConnectionWorker(ConnectionOptions options)
             : m_options {options}
             , m_retry {new QTimer(this)}
+            , m_poll {new QTimer(this)}
         {
             m_options.timeoutMs = std::clamp(options.timeoutMs, 1, 120000);
             m_options.initialBackoffMs = std::clamp(options.initialBackoffMs, 1, MAX_BACKOFF_MS);
@@ -108,6 +111,8 @@ namespace Remote
             m_retry->setSingleShot(true);
             m_retry->setTimerType(Qt::PreciseTimer);
             connect(m_retry, &QTimer::timeout, this, &ConnectionWorker::beginAttempt);
+            m_poll->setSingleShot(true);
+            connect(m_poll, &QTimer::timeout, this, &ConnectionWorker::poll);
         }
 
         void open(const quint64 generation, const ServerProfile &profile, const QString &password)
@@ -124,13 +129,53 @@ namespace Remote
 
         void refresh()
         {
-            if (m_negotiated && !m_reply)
+            if (m_poll->isActive())
+            {
+                m_poll->stop();
+                poll();
+            }
+            else if (!m_sync && m_negotiated && !m_reply)
                 request(Request::ApiVersion);
+        }
+
+        void startSync()
+        {
+            if (m_sync || !m_negotiated || !m_info.canReadMainData)
+                return;
+            m_sync = true;
+            publish(State::Synchronizing);
+            poll();
+        }
+
+        void setBackground(const bool background)
+        {
+            m_background = background;
+            if (m_poll->isActive())
+                schedulePoll();
+        }
+
+        void acknowledge(const SyncToken &token, const bool applied)
+        {
+            if (!m_sync || !m_data.pending() || (token != currentToken()))
+                return;
+            if (!applied)
+                return recover();
+
+            const bool first = !m_data.snapshot().rid || m_recovering;
+            m_data.commit();
+            m_recovering = false;
+            m_retries = 0;
+            m_reauthenticated = false;
+            if (first)
+                publish(State::Ready);
+            schedulePoll();
         }
 
         void close(const bool shutdown = false)
         {
             m_shutdown = shutdown;
+            m_sync = false;
+            m_poll->stop();
             m_retry->stop();
             m_password.clear();
             if (m_reply && (m_request == Request::Logout))
@@ -146,16 +191,50 @@ namespace Remote
 
     signals:
         void changed(const Remote::ConnectionStatus &status);
+        void mainDataReceived(const Remote::SyncToken &token, const Remote::MainDataUpdate &update);
 
     private:
+        SyncToken currentToken() const
+        {
+            return {m_profile.id, m_generation, m_attempt, m_sequence};
+        }
+
+        void schedulePoll()
+        {
+            const auto hint = m_data.snapshot().serverState.refreshInterval.value_or(1500);
+            m_poll->start(m_background ? 10000 : static_cast<int>(std::clamp<qint64>(hint, 500, 5000)));
+        }
+
+        void poll()
+        {
+            Q_ASSERT(m_sync && !m_reply && !m_data.pending());
+            ++m_sequence;
+            request(Request::MainData);
+        }
+
+        void recover()
+        {
+            m_data.discard();
+            if (m_recovering)
+                return fail(Failure::UnexpectedResponse);
+
+            // Keep the committed state until the replacement is acknowledged.
+            m_recovering = true;
+            publish(State::Synchronizing, Failure::UnexpectedResponse);
+            poll();
+        }
+
         void publish(const State state, const Failure failure = Failure::None, const int delay = 0)
         {
-            emit changed({m_profile.id, m_generation, state, failure, delay,
-                    (state == State::Negotiated) ? m_info : ServerInfo {}, m_attempt});
+            const bool connected = (state == State::Negotiated) || (state == State::Synchronizing) || (state == State::Ready);
+            emit changed({m_profile.id, m_generation, state, failure, delay, connected ? m_info : ServerInfo {}, m_attempt});
         }
 
         void clearTransport()
         {
+            m_poll->stop();
+            m_data = {};
+            m_recovering = false;
             if (auto *reply = std::exchange(m_reply, nullptr))
             {
                 reply->disconnect(this);
@@ -172,6 +251,7 @@ namespace Remote
 
         void reset()
         {
+            m_sync = false;
             m_retry->stop();
             clearTransport();
             m_password.clear();
@@ -221,13 +301,16 @@ namespace Remote
             Q_ASSERT(!m_reply);
             m_request = type;
             m_body.clear();
-            m_negotiated = false;
-            const QUrl url = m_profile.endpoint.resolved(QUrl(path(type)));
+            if (type != Request::MainData)
+                m_negotiated = false;
+            QUrl url = m_profile.endpoint.resolved(QUrl(path(type)));
+            if (type == Request::MainData)
+                url.setQuery(u"rid=%1"_s.arg(m_recovering ? 0 : m_data.snapshot().rid));
             QNetworkRequest req {url};
             req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
             req.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
             req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
-            req.setRawHeader("Accept", "text/plain");
+            req.setRawHeader("Accept", (type == Request::MainData) ? "application/json" : "text/plain");
             req.setRawHeader("Origin", url.adjusted(QUrl::RemovePath).toEncoded());
             if (url.scheme() == u"https")
             {
@@ -258,7 +341,7 @@ namespace Remote
             }
 
             auto *reply = m_reply;
-            reply->setReadBufferSize(MAX_BODY + 1);
+            reply->setReadBufferSize((type == Request::MainData) ? (64 * 1024) : (MAX_BODY + 1));
             // The transfer timeout only covers inactivity. Bound trickle responses too.
             QTimer::singleShot(timeout, reply, [this, reply]
             {
@@ -275,7 +358,8 @@ namespace Remote
 
         void consume()
         {
-            if (m_reply->bytesAvailable() > (MAX_BODY - m_body.size()))
+            const int limit = (m_request == Request::MainData) ? MainData::MAX_BYTES : MAX_BODY;
+            if (m_reply->bytesAvailable() > (limit - m_body.size()))
             {
                 fail(Failure::ResponseTooLarge);
                 return;
@@ -352,6 +436,16 @@ namespace Remote
             if (code != 200)
                 return fail(Failure::UnexpectedResponse);
 
+            if (m_request == Request::MainData)
+            {
+                const bool valid = m_data.stage(m_body, m_recovering);
+                m_body.clear();
+                if (!valid)
+                    return recover();
+                emit mainDataReceived(currentToken(), *m_data.pending());
+                return;
+            }
+
             const QString text = QString::fromLatin1(m_body.trimmed());
             if (m_request == Request::ApiVersion)
             {
@@ -376,6 +470,13 @@ namespace Remote
             m_info.applicationVersion = text;
             m_info.canReadMainData = true;
             m_negotiated = true;
+            if (m_sync)
+            {
+                // Reconnecting during sync. Only a committed snapshot resets the retry budget.
+                publish(State::Synchronizing);
+                poll();
+                return;
+            }
             m_retries = 0;
             m_reauthenticated = false;
             publish(State::Negotiated);
@@ -383,6 +484,12 @@ namespace Remote
 
         ConnectionOptions m_options;
         QTimer *const m_retry;
+        QTimer *const m_poll;
+        MainData m_data;
+        quint64 m_sequence = 0;
+        bool m_sync = false;
+        bool m_recovering = false;
+        bool m_background = false;
         QNetworkAccessManager *m_manager = nullptr;
         QNetworkReply *m_reply = nullptr;
         Request m_request = Request::Login;
@@ -414,6 +521,11 @@ Connection::Connection(ProfileStore &profiles, QObject *parent, ConnectionOption
     {
         if (status.generation == m_generation)
             publish(status);
+    });
+    connect(m_worker, &ConnectionWorker::mainDataReceived, this, [this](const SyncToken &token, const MainDataUpdate &update)
+    {
+        if ((token.generation == m_generation) && (token.attempt == m_status.attempt) && (token.profileId == m_status.profileId))
+            emit mainDataReceived(token, update);
     });
     connect(&profiles, &ProfileStore::invalidated, this, [this](const QUuid &id)
     {
@@ -497,11 +609,38 @@ void Connection::close()
 
 void Connection::refresh()
 {
-    if (!m_worker || (m_status.state != State::Negotiated))
+    if (!m_worker || ((m_status.state != State::Negotiated) && (m_status.state != State::Ready)))
         return;
 
     QMetaObject::invokeMethod(m_worker, &ConnectionWorker::refresh, Qt::QueuedConnection);
-    publish({m_status.profileId, m_generation, State::Negotiating, Failure::None, 0, {}, m_status.attempt});
+    if (m_status.state == State::Negotiated)
+        publish({m_status.profileId, m_generation, State::Negotiating, Failure::None, 0, {}, m_status.attempt});
+}
+
+void Connection::startSync()
+{
+    if (!m_worker || (m_status.state != State::Negotiated))
+        return;
+
+    QMetaObject::invokeMethod(m_worker, &ConnectionWorker::startSync, Qt::QueuedConnection);
+}
+
+void Connection::setBackground(const bool background)
+{
+    if (m_worker)
+        QMetaObject::invokeMethod(m_worker, [worker = m_worker, background] { worker->setBackground(background); }, Qt::QueuedConnection);
+}
+
+void Connection::acknowledge(const SyncToken &token, const bool applied)
+{
+    if (!m_worker || (token.generation != m_generation) || (token.attempt != m_status.attempt)
+            || (token.profileId != m_status.profileId))
+        return;
+
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, token, applied]
+    {
+        worker->acknowledge(token, applied);
+    }, Qt::QueuedConnection);
 }
 
 void Connection::shutdown()
