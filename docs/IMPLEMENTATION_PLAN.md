@@ -1,0 +1,131 @@
+# Implementation plan
+
+**Review point — Phase 1 ends with this research and build record.** No remote feature, source import or branding change has been made. The proposed starting point is [stock 5.3.2](UPSTREAM_ANALYSIS.md), with an independent [desktop backend boundary](ARCHITECTURE.md). The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
+
+## Decisions for review
+
+| Decision | Proposed default | Reason to revisit |
+| --- | --- | --- |
+| Source line | Preserve upstream Git ancestry from `release-5.3.2`. Track newer stable tags and test master separately. | Re-evaluate the pin if a newer supported release is available at integration. Re-run the baseline first. |
+| Session lifetime | Keep one local engine running. Show one active target. Save multiple profiles. | A remote-only startup mode would need an audit of every startup service that assumes `Session::restored`. |
+| Compatibility | Validate Web API 2.11.2 through 2.16.2 using the 5.x samples below. Newer untested 2.x is read-only where validated. | Add other versions only with a tested endpoint and payload matrix. |
+| Credential storage | Start with session-only credentials. Evaluate optional QtKeychain before enabling “Remember”. | Require a working secure provider on each supported platform where persistence is offered. |
+| Shipping order | Local parity, remote read-only, bounded writes, then destructive and administrative features. | A capability may ship later if its result cannot be represented safely. |
+
+## Milestones and dependencies
+
+The order reflects technical dependencies. M3 and M4 can be developed independently of each other and of M2 once M1 is in place. M5 is the first point at which a remote view may be shown. Keep every intermediate revision usable locally.
+
+### M0 · Research and unmodified baseline — Phase 1
+
+**Evidence.** [Upstream build and dependency inventory](UPSTREAM_ANALYSIS.md), [fork history and trial merge](REMOTE_FORK_ANALYSIS.md), [proposed contracts](ARCHITECTURE.md) and [repository guidance](../AGENTS.md).
+
+**Exit.** A pinned, unmodified native Linux desktop build links and reports its version, the upstream tests actually run, and the checkout remains clean. Document observed API behavior and clearly separate untested platforms and proposals. No implementation until review.
+
+### M1 · Establish the source line and local regression harness
+
+**Depends on** review of M0.
+
+- Preserve the starter files, staged work and project history. Begin the integration line at the agreed upstream commit. Bring over project material deliberately, resolving the README and AGENTS file collisions and retaining upstream notices, contribution guidance and licenses. Record the upstream remote, tag and SHA. Avoid a squashed source dump or a history rewrite.
+- Reproduce the baseline. Add native CI jobs using upstream [Linux](https://github.com/qbittorrent/qBittorrent/blob/63f379494f2a95a49a977b235e5f48f06e883877/.github/workflows/ci_ubuntu.yaml), [Windows](https://github.com/qbittorrent/qBittorrent/blob/63f379494f2a95a49a977b235e5f48f06e883877/.github/workflows/ci_windows.yaml) and [macOS](https://github.com/qbittorrent/qBittorrent/blob/63f379494f2a95a49a977b235e5f48f06e883877/.github/workflows/ci_macos.yaml) recipes. Use test-only profiles and isolated synthetic torrents. Capture role values, selection, filter counts, engine signals, startup, clean quit and restart.
+- Give tests a disposable data root and prohibit use of a developer's real resume files. Keep fixtures offline, with no public trackers, peers or DHT required.
+
+**Exit.** Desktop builds and tests pass on all three platforms. Linux also builds `GUI=OFF, WEBUI=ON` and `GUI=ON, WEBUI=OFF`. A stopped fixture can be added, restarted, resumed, stopped and removed while keeping content. Check legacy and SQLite resume storage independently. No branding or engine behavior changes in this milestone.
+
+### M2 · Extract the local list and action boundaries
+
+**Depends on** M1.
+
+1. Characterize `TransferListModel` and `TransferListSortModel` with Qt Test before changing them. Add a desktop-only row value and local projection for name, status and progress. Compare old and new role outputs, then move the remaining columns in reviewable groups.
+2. Introduce the feed and local adapter. Test startup seeding, batch notifications, rekeying, row removal and stale selections. Adapt status/category/tag/tracker filters and counts. Keep pointer resolution inside a local-only bridge during migration.
+3. Inventory every action invoked by menu, context menu, keyboard, double click, drop, inline edit and tray. Route common commands by ID and explicitly gate local-only operations. Add a deterministic fake feed. Keep the target selector disabled.
+
+**Exit.** The same native widgets support a fake feed with no live torrent pointers. `QAbstractItemModelTester` reports no invariant violations. Existing display, sort, filtering, local detail and action behavior match M1. Running local-only performs no remote requests. Test local watcher, RSS and completion hooks with harmless test doubles. No changes to the libtorrent session ownership or inbound API.
+
+### M3 · Profiles, Qt Network and connection state
+
+**Depends on** M1 and the agreed profile/authentication policy.
+
+- Build a versioned profile store and asynchronous secret-provider interface with an in-memory implementation. Test switching, editing, removing, migration and a locked vault. Evaluate provider support, packaging and license cost separately. Never silently persist credentials.
+- Create a private Qt Network worker, scoped cookie jar, request limits, reply cleanup and typed errors. Add a loopback fake HTTP service using Qt Network with deterministic delays, disconnects, malformed payloads and an isolated TLS fixture.
+- Implement form login, authenticated version reads, capability calculation, cancellation, bounded reauthentication and backoff. Preserve reverse-proxy prefixes. Keep the client independent of the built-in server target.
+
+**Exit.** Tests cover legacy `Ok.` and `Fails.` bodies, modern 204, custom cookie names, 401/403, banned login, 429, 5xx, HTML, redirects, certificate failure, special characters, timeout and disconnect during login. No cross-profile cookies, credential leakage, infinite retries or GUI-thread blocking. A client with no secure store can still connect using a prompt.
+
+### M4 · Synchronization and scale tests
+
+**Depends on** M1. Start with pure recorded and generated data. Integrate with M3 before M5.
+
+- Implement validated snapshots and patches, server-state fields, category options, tag sets, tracker membership, row identities, cursor acknowledgement and recovery. Keep parsing on a worker and send bounded batches to the GUI.
+- Replay real response shapes from the [isolated baseline](UPSTREAM_ANALYSIS.md#build-and-smoke-results). Add generated streams with wraparound, cursor-only replies, lost responses, changed IDs, out-of-order completion, empty full updates, removals without additions, nulls, unknown fields and counters above 32 bits.
+- Compare each incremental result to a simple full-state oracle. Measure requests, parse time, model updates, proxy sorting and memory under the scale workload below.
+
+**Exit.** Full and incremental state agree after every accepted step. Rejected frames never advance the cursor. Only one main poll is outstanding, old generations have no effect and full resync converges after interruption. List-only loading makes zero per-torrent requests. Record performance against the stated budgets.
+
+### M5 · Read-only desktop preview
+
+**Depends on** M2, M3 and M4.
+
+- Wire the selector and active binding into the existing window. Prime a candidate connection before replacing the view. Switch rows, filter counts, stats, details and command policy as one operation. Show profile, connection state and last successful refresh. Keep remote writes disabled at dispatch, including shortcuts and automatic paths.
+- Add visible-selection reads for general properties, files, trackers, peers, web seeds and piece states one tab at a time. Cancel obsolete requests, isolate peer cursors and render missing features as unavailable. Do not fetch a tracker icon or open a remote path locally.
+- Exercise local → A → B → local with identical torrent IDs on both servers, a local active transfer and delayed A replies. Repeat while dialogs are open, while disconnected and during quit.
+
+**Exit.** Lists and counts converge with unmodified desktop and nox instances. Switching leaves the local session and its resume data intact. Local automation never targets the remote. Failed candidate login preserves the previous binding. Stale data is labeled and inert. The fake server observes no application mutations in read-only mode. Login and logout remain permitted.
+
+### M6 · Non-destructive control and adding
+
+**Depends on** M5 and per-action capability tests.
+
+- Start with explicit-ID start/stop, then queue changes, recheck, reannounce, limits, tags and file priorities. Group requests by compatible parameters and bound batch sizes. Validate file indexes against selected torrent metadata. Separate session pause from torrent stop.
+- Adapt existing add controls for magnet submission and deliberate multipart upload. Keep local metadata and priority logic local. Support server-selected save paths, stopped adds, duplicates, partial failures and pending results. Avoid automatically forwarding local source URLs or deleting local input files.
+- Keep a visible command result per operation. For varying server versions verify request parameters, status, body and eventual state. Label any action with consequential side effects, such as a category reassignment that moves files, and defer it to M7.
+
+**Exit.** Every enabled action has positive, rejected, timeout and wrong-generation tests. The server sees only intended IDs. Interruption after dispatch never causes a second write. An accepted but unconfirmed add remains visible as pending or unknown. Unsupported operations are unavailable with a reason.
+
+### M7 · Destructive actions, locations and server preferences
+
+**Depends on** M6, the safety test matrix and a review of the affected server contracts.
+
+- Deliver remove-only first, then a separate delete-content option with additional confirmation. Freeze selection and profile, validate row incarnation and paths, never send `all`, and handle missing or partially processed targets. Test only with expendable files inside an isolated server data root.
+- Offer server path entry and capability-gated server browsing. Validate Windows/UNC and POSIX strings from a different client OS. Explain relocation, automatic management and category side effects before dispatch.
+- Introduce an allowlisted server preferences editor with conflict detection, changed-field-only writes and readback. Exclude credentials, service binding, shell hooks and server shutdown. Keep desktop and local engine settings separate.
+
+**Exit.** Cancel, selection change, rekey, profile switch, stale data and reconnect never broaden the target set. Verify keep-content and delete-content outcomes by inspecting disposable server files independently. A client-side sentinel file at a matching path is untouched. Editing one server field changes only that field and no local preference. Simulated lost responses produce no automatic retry.
+
+### M8 · Release qualification and upstream maintenance
+
+**Depends on** M5 for a read-only release, or all earlier functional milestones included in a writable release.
+
+- Rehearse a stable upstream merge and run the matrix below. Check installer, translations, native dialogs, keyboard navigation, accessibility, HiDPI, tray behavior, sleep/wake, close and shutdown. Test optional secret storage on real supported desktops, including locked and unavailable providers.
+- Review dependency licenses, retain notices, prepare corresponding source and document the support matrix, security defaults and exclusions. Decide packaging identity and profile isolation before public distribution. Keep any rebranding separate from backend work.
+- Run a prolonged reconnect and switching test, sanitizer builds where supported, and compare CPU, memory and model latency with M1. Keep remote features individually disableable without breaking local startup or deleting profiles.
+
+**Exit.** All claimed OS/server combinations pass the required gates. No open wrong-target, data-loss, secret-disclosure, local-regression or shutdown defects. Every excluded capability is visibly unavailable. Record residual limitations and rollback instructions for the release.
+
+## Test matrix and proposed performance gates
+
+| Layer | Required coverage |
+| --- | --- |
+| Deterministic unit tests | Qt Test, `QSignalSpy`, model tester, fake clock and seeded patch sequences. Check cursor commits, role parity, lifetime, capability masks, exact form encoding and error classification. |
+| Transport integration | Fake Qt HTTP(S) server with latency, expiry, malformed/truncated/oversized data, redirects, proxy prefix, cancellation, server restart and response loss after applying a command. Verify headers, request counts and redacted logs. |
+| Stock server integration | On Linux test 5.0.5, 5.1.4, 5.2.4 and 5.3.2 nox in isolated environments. Include WebUI-enabled desktop 5.3.2. Run the oldest and newest supported API cases from Windows and macOS clients too. Use master as a compatibility warning, never as the only oracle. |
+| Local regression | Native desktop on Linux, Windows and macOS, with WebUI on and off as applicable. Preserve nox compilation and upstream tests. Exercise supported libtorrent 1.2 and 2.0 lines where the upstream matrix allows. Test profile migrations with copies of generated data. |
+| Safety and lifetime | Same hash on distinct servers, edited profile during login, delayed detail after removal/re-add, cancel before dispatch, unknown outcome after dispatch, local IPC during remote use, drops, shortcuts, automated local events and shutdown with work outstanding. |
+
+**Provisional budgets for M4–M8.** These are review targets, not measurements from Phase 1. Use a fixed release build and document machine, Qt version, display backend and fixture seed. Run with a visible sorted table, a category filter and 10,000 synthetic rows. Apply 100 changed rows per second for 10 minutes, then a 5,000-row burst, removals and a full resync. Repeat with a slow network and a 50,000-row stress fixture.
+
+- At 10,000 rows, target first usable list within 2 seconds after the full response arrives. Target p95 GUI batch processing under 16 ms for ordinary patches and p95 input-to-event delay under 50 ms. Report full-load and burst stalls separately.
+- Count at most one main poll in flight and initially at most four concurrent detail reads. Expect no full model resets for ordinary deltas and no detail fan-out proportional to total rows.
+- Measure peak and steady memory, CPU and outstanding QObject/reply counts. After 100 switches and a 30-minute failure/recovery run, verify bounded caches and no accumulating live replies, workers or retired model objects. Compare local steady-state costs with M1 on the same host. Investigate regressions before enabling the affected feature.
+
+## Risk controls and rollback
+
+| Risk | Early signal | Containment |
+| --- | --- | --- |
+| A hidden local action targets the wrong machine | Fake server sees a write during read-only tests | Fail closed at dispatch. Disable the capability until every entry point is covered. |
+| Local engine behavior changes during extraction | Changed signal trace, resume data or sort output | Revert the small adapter change and keep the original local path. No storage migration for the backend. |
+| API or authentication drift | Unexpected status, fields or cookie behavior | Reject invalid frames, stop authentication loops, downgrade to tested reads and add a versioned fixture. |
+| Server or desktop overload | Poll overlap, backlog, repeated full updates, growing object count | Apply backpressure, bound details, slow polling, profile decode and batch notifications. |
+| Upstream merge cost | Growing changes in application lifecycle, session headers or copied forms | Keep integration points narrow. Recheck the GUI inventory and replay the local and protocol suites at each stable update. |
+
+**First implementation change after review.** Preserve upstream ancestry and the project files, establish the CI baseline, then submit a local-only characterization test for transfer-list roles and selection. No network code is needed to validate that first extraction.

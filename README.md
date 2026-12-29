@@ -1,3 +1,20 @@
+<img src="assets/icon.svg" width="64" height="64" alt="">
+
+# qBitRelay
+
+Created in [T3 Code](https://t3.codes).
+
+qBitRelay is a native C++/Qt fork of qBittorrent. The current milestone establishes a local regression baseline on [qBittorrent 5.3.2](https://github.com/qbittorrent/qBittorrent/tree/release-5.3.2). The application retains the upstream name and local behavior. Remote desktop management is planned.
+
+- [Implementation plan](docs/IMPLEMENTATION_PLAN.md)
+- [Architecture proposal](docs/ARCHITECTURE.md)
+- [Upstream analysis and build instructions](docs/UPSTREAM_ANALYSIS.md)
+- [Remote fork review](docs/REMOTE_FORK_ANALYSIS.md)
+
+The following README, badges, support channels and signing information belong to upstream qBittorrent. Report qBitRelay-specific issues to this project.
+
+---
+
 # qBittorrent - A BitTorrent client in Qt
 
 [![GitHub Actions CI Status](https://github.com/qbittorrent/qBittorrent/actions/workflows/ci_ubuntu.yaml/badge.svg)](https://github.com/qbittorrent/qBittorrent/actions)
