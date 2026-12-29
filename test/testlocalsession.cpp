@@ -459,9 +459,12 @@ public:
 private slots:
     void initTestCase() const
     {
-        // CustomProfile includes the application name in its directory.
-        // The driver and the child must resolve exactly the same profile.
+        // Both applications must find existing explicit profiles after a desktop rename.
+#ifdef DISABLE_GUI
         QCoreApplication::setApplicationName(u"qBittorrent"_s);
+#else
+        QCoreApplication::setApplicationName(u"qBitRelay"_s);
+#endif
     }
 
     void initTestCase_data() const
@@ -959,7 +962,8 @@ private slots:
             QVERIFY(!log.contains("WebUI: Now listening"));
             QVERIFY(log.contains("Saving resume data completed."));
             QVERIFY(log.contains("BitTorrent session successfully finished."));
-            QVERIFY(log.contains("qBittorrent is now ready to exit"));
+            const QByteArray ready = QCoreApplication::applicationName().toUtf8() + " is now ready to exit";
+            QVERIFY(log.contains(ready));
         }
     }
 #endif

@@ -56,16 +56,16 @@ namespace
         self.fDownloadRate = 0.0;
         self.fUploadRate = 0.0;
 
-        NSString *iconPath = [NSBundle.mainBundle pathForResource:@"qbittorrent-tray-light" ofType:@"svg"];
+        NSString *iconPath = [NSBundle.mainBundle pathForResource:@"qbitrelay" ofType:@"icns"];
         NSImage *icon = [[NSImage alloc] initWithContentsOfFile:iconPath];
         [icon setSize:NSMakeSize(16, 16)];
-        [icon setTemplate:YES];
+        [icon setTemplate:NO];
 
         self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSSquareStatusItemLength];
         self.statusItem.button.image = icon;
         self.statusItem.button.imagePosition = NSImageOnly;
         self.statusItem.button.imageScaling = NSImageScaleProportionallyDown;
-        self.statusItem.button.toolTip = @"qBittorrent";
+        self.statusItem.button.toolTip = @"qBitRelay";
         self.statusItem.button.title = @"";
 
         self.statusMenu = [[NSMenu alloc] init];

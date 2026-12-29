@@ -238,7 +238,7 @@ QIcon UIThemeManager::getSystrayIcon() const
     switch (trayIconStyle())
     {
     case TrayIconStyle::Normal:
-        return getIcon(u"qbittorrent-tray"_s, {}, colorMode);
+        return QIcon(u":/icons/qbitrelay.png"_s);
 
     case TrayIconStyle::Monochrome:
         return getIcon(u"qbittorrent-tray-mono"_s, fallback, colorMode);

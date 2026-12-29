@@ -28,31 +28,23 @@ foreach(manPageLanguage ${manPageLanguages})
         # English man pages are installed into ${CMAKE_INSTALL_MANDIR}/man1, while man pages
         # in other languages are installed into ${CMAKE_INSTALL_MANDIR}/${manPageLanguage}/man1.
         DESTINATION ${CMAKE_INSTALL_MANDIR}/$<$<NOT:$<STREQUAL:${manPageLanguage},en>>:${manPageLanguage}/>man1
+        RENAME $<IF:$<BOOL:${GUI}>,qbitrelay.1,qbittorrent-nox.1>
         COMPONENT doc
     )
 endforeach()
 
 if (GUI)
-    install(FILES org.qbittorrent.qBittorrent.desktop
+    install(FILES io.github.ferivoq.qBitRelay.desktop
         DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/applications
         COMPONENT data
     )
-
-    install(FILES org.qbittorrent.qBittorrent.metainfo.xml
+    install(FILES io.github.ferivoq.qBitRelay.metainfo.xml
         DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/metainfo
         COMPONENT data
     )
-
-    install(DIRECTORY menuicons/
-        DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor
-        COMPONENT data
-    )
-
-    install(FILES
-        ${PROJECT_SOURCE_DIR}/src/icons/qbittorrent-tray.svg
-        ${PROJECT_SOURCE_DIR}/src/icons/qbittorrent-tray-dark.svg
-        ${PROJECT_SOURCE_DIR}/src/icons/qbittorrent-tray-light.svg
-        DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor/scalable/status
+    install(FILES ${PROJECT_SOURCE_DIR}/src/icons/qbitrelay.png
+        DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor/256x256/apps
+        RENAME io.github.ferivoq.qBitRelay.png
         COMPONENT data
     )
 else()

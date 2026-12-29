@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=qBitRelay
+GenericName=BitTorrent client
+Comment=Manage local transfers and view remote qBittorrent servers
+Icon=io.github.ferivoq.qBitRelay
+Exec=qbitrelay %U
+StartupWMClass=qBitRelay
+Terminal=false
+Categories=Network;FileTransfer;P2P;Qt;
+MimeType=application/x-bittorrent;x-scheme-handler/magnet;

@@ -130,7 +130,8 @@ Path Private::DefaultProfile::locationWithConfigurationName(const QStandardPaths
 Private::CustomProfile::CustomProfile(const Path &rootPath, const QString &configurationName)
     : Profile {configurationName}
     , m_rootPath {rootPath}
-    , m_basePath {m_rootPath / Path(profileName())}
+    // Preserve the on-disk layout of explicit and portable profiles across desktop renames.
+    , m_basePath {m_rootPath / Path(u"qBittorrent"_s + configurationSuffix())}
     , m_cacheLocation {m_basePath / Path(u"cache"_s)}
     , m_configLocation {m_basePath / Path(u"config"_s)}
     , m_dataLocation {m_basePath / Path(u"data"_s)}

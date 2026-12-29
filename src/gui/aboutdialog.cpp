@@ -56,9 +56,9 @@ AboutDialog::AboutDialog(QWidget *parent)
     m_ui->setupUi(this);
 
     // Title
-    m_ui->labelName->setText(QStringLiteral("<b><h2>qBittorrent " QBT_VERSION " (%1-bit)</h2></b>").arg(QT_POINTER_SIZE * 8));
+    m_ui->labelName->setText(QStringLiteral("<b><h2>qBitRelay " QBT_VERSION " (%1-bit)</h2></b>").arg(QT_POINTER_SIZE * 8));
 
-    m_ui->logo->setPixmap(UIThemeManager::instance()->getScaledPixmap(u"qbittorrent-tray"_s, 32));
+    m_ui->logo->setPixmap(QPixmap(u":/icons/qbitrelay.png"_s).scaled(48, 48, Qt::KeepAspectRatio, Qt::SmoothTransformation));
 
     // About
     const QString aboutText =
@@ -66,16 +66,16 @@ AboutDialog::AboutDialog(QWidget *parent)
         u"%1\n\n"
         u"%2\n\n"
         u"<table>"
-        u"<tr><td>%3</td><td><a href=\"https://www.qbittorrent.org\">https://www.qbittorrent.org</a></td></tr>"
+        u"<tr><td>%3</td><td><a href=\"https://github.com/ferivoq/qbitrelay\">https://github.com/ferivoq/qbitrelay</a></td></tr>"
         u"<tr><td>%4</td><td><a href=\"https://forum.qbittorrent.org\">https://forum.qbittorrent.org</a></td></tr>"
-        u"<tr><td>%5</td><td><a href=\"https://bugs.qbittorrent.org\">https://bugs.qbittorrent.org</a></td></tr>"
+        u"<tr><td>%5</td><td><a href=\"https://github.com/ferivoq/qbitrelay/issues\">https://github.com/ferivoq/qbitrelay/issues</a></td></tr>"
         u"</table>"
         u"</p>"_s
-        .arg(tr("An advanced BitTorrent client programmed in C++, based on Qt toolkit and libtorrent-rasterbar.")
+        .arg(tr("A native C++ and Qt client based on qBittorrent, with local transfers and remote server profiles.")
                 .replace(u"C++"_s, u"C\u2060+\u2060+"_s) // make C++ non-breaking
             , tr("Copyright %1 2006-2026 The qBittorrent project").arg(C_COPYRIGHT)
             , tr("Home Page:")
-            , tr("Forum:")
+            , tr("Upstream forum:")
             , tr("Bug Tracker:"));
     m_ui->labelAbout->setText(aboutText);
 

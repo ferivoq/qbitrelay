@@ -18,6 +18,8 @@ Read the relevant documents before changing the project.
 * [Desktop architecture and safety rules](docs/ARCHITECTURE.md)
 * [Milestones, dependencies and acceptance tests](docs/IMPLEMENTATION_PLAN.md)
 
+The Linux GUI target produces `qbitrelay`. Preserve the [desktop identity and profile layout](docs/REMOTE_DESKTOP.md#desktop-identity-and-profiles), including existing custom profiles.
+
 Keep the upstream remote separate from the project publishing remote. Preserve both sets of contributor guidance and upstream notices when merging new releases. Never overwrite staged files or rewrite history as part of an update.
 
 ## Engineering rules

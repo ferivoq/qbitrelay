@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.ferivoq.qBitRelay</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later and OpenSSL</project_license>
+  <name>qBitRelay</name>
+  <developer id="io.github.ferivoq">
+    <name>qBitRelay contributors</name>
+  </developer>
+  <summary>Manage local torrents and view remote qBittorrent sessions</summary>
+  <description>
+    <p>
+      qBitRelay is a native Qt desktop client based on qBittorrent.
+      Save multiple server profiles and switch between local transfers and a read-only
+      view of a remote server. Browse files, trackers, peers, web seeds and piece states
+      while local transfers continue in the background.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.ferivoq.qBitRelay.desktop</launchable>
+  <url type="homepage">https://github.com/ferivoq/qbitrelay</url>
+  <url type="bugtracker">https://github.com/ferivoq/qbitrelay/issues</url>
+  <content_rating type="oars-1.1"/>
+</component>

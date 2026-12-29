@@ -66,7 +66,9 @@ target_link_libraries(qbt_app PRIVATE
 )
 
 set_target_properties(qbt_app PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
-if (GUI)
+if (GUI AND UNIX AND NOT APPLE)
+    set_target_properties(qbt_app PROPERTIES OUTPUT_NAME qbitrelay)
+elseif (GUI)
     set_target_properties(qbt_app PROPERTIES OUTPUT_NAME qbittorrent)
 else()
     set_target_properties(qbt_app PROPERTIES OUTPUT_NAME qbittorrent-nox)
@@ -83,8 +85,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         "${qBittorrent_SOURCE_DIR}/dist/mac/qt.conf"
         "${qBittorrent_SOURCE_DIR}/dist/mac/qBitTorrentDocument.icns"
         "${qBittorrent_SOURCE_DIR}/dist/mac/qBitTorrentIncompleteData.icns"
-        "${qBittorrent_SOURCE_DIR}/dist/mac/qbittorrent_mac.icns"
-        "${qBittorrent_SOURCE_DIR}/src/icons/qbittorrent-tray-light.svg"
+        "${qBittorrent_SOURCE_DIR}/dist/mac/qbitrelay.icns"
             PROPERTIES
                 MACOSX_PACKAGE_LOCATION Resources
     )
@@ -107,7 +108,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     set(MACOSX_DEPLOYMENT_TARGET ${CMAKE_OSX_DEPLOYMENT_TARGET})
     set_target_properties(qbt_app PROPERTIES
         MACOSX_BUNDLE ON
-        MACOSX_BUNDLE_BUNDLE_NAME "qBittorrent"
+        MACOSX_BUNDLE_BUNDLE_NAME "qBitRelay"
         MACOSX_BUNDLE_INFO_PLIST ${qBittorrent_SOURCE_DIR}/dist/mac/Info.plist
     )
     target_sources(qbt_app PRIVATE
@@ -115,8 +116,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         ${qBittorrent_SOURCE_DIR}/dist/mac/qt.conf
         ${qBittorrent_SOURCE_DIR}/dist/mac/qBitTorrentDocument.icns
         ${qBittorrent_SOURCE_DIR}/dist/mac/qBitTorrentIncompleteData.icns
-        ${qBittorrent_SOURCE_DIR}/dist/mac/qbittorrent_mac.icns
-        ${qBittorrent_SOURCE_DIR}/src/icons/qbittorrent-tray-light.svg
+        ${qBittorrent_SOURCE_DIR}/dist/mac/qbitrelay.icns
     )
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Windows")
     set_target_properties(qbt_app PROPERTIES WIN32_EXECUTABLE ON)

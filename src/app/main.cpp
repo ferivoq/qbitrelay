@@ -140,12 +140,22 @@ namespace
 #ifndef DISABLE_GUI
     void showSplashScreen()
     {
-        QPixmap splashImg(u":/icons/splash.png"_s);
+        QPixmap splashImg(360, 232);
+        splashImg.fill(QColor(29, 29, 46));
         QPainter painter(&splashImg);
-        const auto version = QStringLiteral(QBT_VERSION);
-        painter.setPen(QPen(Qt::white));
-        painter.setFont(QFont(u"Arial"_s, 22, QFont::Black));
-        painter.drawText(224 - painter.fontMetrics().horizontalAdvance(version), 270, version);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.drawPixmap(136, 32, 88, 88, QPixmap(u":/icons/qbitrelay.png"_s));
+        painter.setPen(Qt::white);
+        QFont font = qApp->font();
+        font.setPixelSize(30);
+        font.setBold(true);
+        painter.setFont(font);
+        painter.drawText(0, 130, 360, 44, Qt::AlignCenter, qApp->applicationDisplayName());
+        font.setPixelSize(14);
+        font.setBold(false);
+        painter.setFont(font);
+        painter.drawText(0, 174, 360, 26, Qt::AlignCenter, QStringLiteral(QBT_VERSION));
+        painter.end();
         QSplashScreen *splash = new QSplashScreen(splashImg);
         splash->show();
         QTimer::singleShot(1500ms, Qt::CoarseTimer, splash, &QObject::deleteLater);

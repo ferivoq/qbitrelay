@@ -162,9 +162,6 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     m_displaySpeedInTitle = pref->speedInTitleBar();
 #ifdef Q_OS_MACOS
     m_statusItem->setVisible(pref->isMacOSMenuBarIconEnabled());
-#else
-    // Setting icons
-    setWindowIcon(UIThemeManager::instance()->getIcon(u"qbittorrent"_s));
 #endif // Q_OS_MACOS
 
     setTitleSuffix(titleSuffix);
@@ -508,7 +505,7 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
                 hide();
                 if (!pref->minimizeToTrayNotified())
                 {
-                    app->desktopIntegration()->showNotification(tr("qBittorrent is minimized to tray"), tr("This behavior can be changed in the settings. You won't be reminded again."));
+                    app->desktopIntegration()->showNotification(tr("qBitRelay is minimized to tray"), tr("This behavior can be changed in the settings. You won't be reminded again."));
                     pref->setMinimizeToTrayNotified(true);
                 }
             }
@@ -607,7 +604,7 @@ void MainWindow::setTitleSuffix(const QString &suffix)
 {
     const auto emDash = QChar(0x2014);
     const QString separator = u' ' + emDash + u' ';
-    m_windowTitle = QStringLiteral("qBittorrent " QBT_VERSION)
+    m_windowTitle = QApplication::applicationDisplayName() + QStringLiteral(" " QBT_VERSION)
         + (!suffix.isEmpty() ? (separator + suffix) : QString());
 
     refreshWindowTitle();
@@ -1262,7 +1259,7 @@ void MainWindow::closeEvent(QCloseEvent *e)
         QMetaObject::invokeMethod(this, &QWidget::hide, Qt::QueuedConnection);
         if (!pref->closeToTrayNotified())
         {
-            app()->desktopIntegration()->showNotification(tr("qBittorrent is closed to tray"), tr("This behavior can be changed in the settings. You won't be reminded again."));
+            app()->desktopIntegration()->showNotification(tr("qBitRelay is closed to tray"), tr("This behavior can be changed in the settings. You won't be reminded again."));
             pref->setCloseToTrayNotified(true);
         }
         return;
@@ -1280,9 +1277,9 @@ void MainWindow::closeEvent(QCloseEvent *e)
         {
             if (!isVisible())
                 show();
-            QMessageBox confirmBox(QMessageBox::Question, tr("Exiting qBittorrent"),
+            QMessageBox confirmBox(QMessageBox::Question, tr("Exiting qBitRelay"),
                                    // Split it because the last sentence is used in the WebUI
-                                   tr("Some files are currently transferring.") + u'\n' + tr("Are you sure you want to quit qBittorrent?"),
+                                   tr("Some files are currently transferring.") + u'\n' + tr("Are you sure you want to quit qBitRelay?"),
                                    QMessageBox::NoButton, this);
             QPushButton *noBtn = confirmBox.addButton(tr("&No"), QMessageBox::NoRole);
             confirmBox.addButton(tr("&Yes"), QMessageBox::YesRole);
@@ -1364,7 +1361,7 @@ bool MainWindow::event(QEvent *e)
                     QMetaObject::invokeMethod(this, &QWidget::hide, Qt::QueuedConnection);
                     if (!pref->minimizeToTrayNotified())
                     {
-                        app()->desktopIntegration()->showNotification(tr("qBittorrent is minimized to tray"), tr("This behavior can be changed in the settings. You won't be reminded again."));
+                        app()->desktopIntegration()->showNotification(tr("qBitRelay is minimized to tray"), tr("This behavior can be changed in the settings. You won't be reminded again."));
                         pref->setMinimizeToTrayNotified(true);
                     }
                     return true;
@@ -1992,7 +1989,7 @@ void MainWindow::refreshWindowTitle()
 {
     if (m_sessions && m_sessions->remoteList())
     {
-        setWindowTitle(m_sessions->remoteTitle() + u" — " + m_windowTitle);
+        setWindowTitle(m_windowTitle + u" — " + m_sessions->remoteTitle());
         return;
     }
 
@@ -2021,7 +2018,7 @@ void MainWindow::refreshTrayIconTooltip()
 {
     if (m_sessions && m_sessions->remoteList())
     {
-        app()->desktopIntegration()->setToolTip(m_sessions->remoteTitle());
+        app()->desktopIntegration()->setToolTip(m_windowTitle + u'\n' + m_sessions->remoteTitle());
         return;
     }
 
@@ -2031,11 +2028,11 @@ void MainWindow::refreshTrayIconTooltip()
         const auto toolTip = u"%1\n%2"_s.arg(
                 tr("DL speed: %1", "e.g: Download speed: 10 KiB/s").arg(m_downloadRate)
                 , tr("UP speed: %1", "e.g: Upload speed: 10 KiB/s").arg(m_uploadRate));
-        app()->desktopIntegration()->setToolTip(toolTip);
+        app()->desktopIntegration()->setToolTip(m_windowTitle + u'\n' + toolTip);
     }
     else
     {
-        app()->desktopIntegration()->setToolTip(tr("Paused"));
+        app()->desktopIntegration()->setToolTip(m_windowTitle + u'\n' + tr("Paused"));
     }
 }
 

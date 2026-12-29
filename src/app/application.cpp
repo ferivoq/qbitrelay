@@ -53,6 +53,7 @@
 
 #ifndef DISABLE_GUI
 #include <QAbstractButton>
+#include <QIcon>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPixmapCache>
@@ -318,10 +319,14 @@ Application::Application(int &argc, char **argv)
     qRegisterMetaType<Log::Msg>("Log::Msg");
     qRegisterMetaType<Log::Peer>("Log::Peer");
 
+#ifdef DISABLE_GUI
     setApplicationName(u"qBittorrent"_s);
     setOrganizationDomain(u"qbittorrent.org"_s);
-#if !defined(DISABLE_GUI)
-    setDesktopFileName(u"org.qbittorrent.qBittorrent"_s);
+#else
+    setApplicationName(u"qBitRelay"_s);
+    setOrganizationDomain(u"ferivoq.github.io"_s);
+    setDesktopFileName(u"io.github.ferivoq.qBitRelay"_s);
+    setWindowIcon(QIcon(u":/icons/qbitrelay.png"_s));
     setQuitOnLastWindowClosed(false);
     setQuitLockEnabled(false);
     QPixmapCache::setCacheLimit(PIXMAP_CACHE_SIZE);
@@ -363,8 +368,8 @@ Application::Application(int &argc, char **argv)
     connect(this, &QGuiApplication::commitDataRequest, this, &Application::shutdownCleanup, Qt::DirectConnection);
 #endif
 
-    LogMsg(tr("qBittorrent %1 started. Process ID: %2", "qBittorrent v3.2.0alpha started")
-        .arg(QStringLiteral(QBT_VERSION), QString::number(QCoreApplication::applicationPid())));
+    LogMsg(tr("%1 %2 started. Process ID: %3")
+        .arg(applicationName(), QStringLiteral(QBT_VERSION), QString::number(QCoreApplication::applicationPid())));
     if (portableModeEnabled)
     {
         LogMsg(tr("Running in portable mode. Auto detected profile folder at: %1").arg(profileDir.toString()));
@@ -752,7 +757,7 @@ void Application::sendNotificationEmail(const BitTorrent::Torrent *torrent)
         + tr("Save path: %1").arg(torrent->savePath().toString()) + u"\n\n"
         + tr("The torrent was downloaded in %1.", "The torrent was downloaded in 1 hour and 20 seconds")
             .arg(Utils::Misc::userFriendlyDuration(torrent->activeTime())) + u"\n\n\n"
-        + tr("Thank you for using qBittorrent.") + u'\n';
+        + tr("Thank you for using %1.").arg(applicationName()) + u'\n';
 
     // Send the notification email
     const Preferences *pref = Preferences::instance();
@@ -767,7 +772,7 @@ void Application::sendTestEmail()
     {
         // Prepare mail content
         const QString content = tr("This is a test email.") + u'\n'
-            + tr("Thank you for using qBittorrent.") + u'\n';
+            + tr("Thank you for using %1.").arg(applicationName()) + u'\n';
 
         // Send the notification email
         Net::SMTPClient::sendMail(pref->getMailNotificationSender(), pref->getMailNotificationEmail()
@@ -1437,13 +1442,13 @@ void Application::cleanup()
     if (m_isCleanupRun.exchange(true, std::memory_order_acquire))
         return;
 
-    LogMsg(tr("qBittorrent termination initiated"));
+    LogMsg(tr("%1 termination initiated").arg(applicationName()));
 
 #ifndef DISABLE_GUI
     if (m_desktopIntegration)
     {
         m_desktopIntegration->disconnect();
-        m_desktopIntegration->setToolTip(tr("qBittorrent is shutting down..."));
+        m_desktopIntegration->setToolTip(tr("qBitRelay is shutting down..."));
         if (m_desktopIntegration->menu())
             m_desktopIntegration->menu()->setEnabled(false);
     }
@@ -1512,7 +1517,7 @@ void Application::cleanup()
     SearchPluginManager::freeInstance();
     Utils::Fs::removeDirRecursively(Utils::Fs::tempPath());
 
-    LogMsg(tr("qBittorrent is now ready to exit"));
+    LogMsg(tr("%1 is now ready to exit").arg(applicationName()));
     Logger::freeInstance();
     delete m_fileLogger;
 

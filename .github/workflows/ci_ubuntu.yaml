@@ -163,7 +163,7 @@ jobs:
       - name: Verify the application version
         run: |
           if [ "${{ matrix.qbt_gui }}" = "GUI=ON" ]; then
-            QT_QPA_PLATFORM=offscreen build/qbittorrent --profile="$RUNNER_TEMP/version" -v
+            QT_QPA_PLATFORM=offscreen build/qbitrelay --profile="$RUNNER_TEMP/version" -v
           else
             build/qbittorrent-nox --profile="$RUNNER_TEMP/version" -v
           fi
