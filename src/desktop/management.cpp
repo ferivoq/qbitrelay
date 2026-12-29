@@ -28,6 +28,7 @@
 #include "management.h"
 
 #include <algorithm>
+#include <limits>
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -39,13 +40,6 @@ using namespace Qt::Literals::StringLiterals;
 
 namespace
 {
-    constexpr QStringView LIMIT_KEYS[] = {u"dl_limit", u"up_limit", u"alt_dl_limit", u"alt_up_limit"};
-
-    bool validLimit(const int value)
-    {
-        return (value >= 0) && ((value % 1024) == 0);
-    }
-
     bool drive(const QString &path)
     {
         return (path.size() >= 3) && (path[0].toUpper() >= u'A') && (path[0].toUpper() <= u'Z')
@@ -66,6 +60,34 @@ namespace
                     || ((ch >= u'\u2066') && (ch <= u'\u2069'));
         });
     }
+}
+
+const QList<LimitField> &Remote::limitFields()
+{
+    constexpr int maxRate = std::numeric_limits<int>::max() / 1024;
+    static const QList<LimitField> fields {
+        {u"dl_limit", LimitUnit::Bytes, 0, maxRate * 1024},
+        {u"up_limit", LimitUnit::Bytes, 0, maxRate * 1024},
+        {u"alt_dl_limit", LimitUnit::Bytes, 0, maxRate * 1024},
+        {u"alt_up_limit", LimitUnit::Bytes, 0, maxRate * 1024},
+        {u"limit_utp_rate", LimitUnit::Toggle, 0, 1},
+        {u"limit_tcp_overhead", LimitUnit::Toggle, 0, 1},
+        {u"limit_lan_peers", LimitUnit::Toggle, 0, 1},
+        {u"queueing_enabled", LimitUnit::Toggle, 0, 1},
+        {u"max_active_downloads", LimitUnit::Count, -1, 99999},
+        {u"max_active_uploads", LimitUnit::Count, -1, 99999},
+        {u"max_active_torrents", LimitUnit::Count, -1, 99999},
+        {u"dont_count_slow_torrents", LimitUnit::Toggle, 0, 1},
+        {u"slow_torrent_dl_rate_threshold", LimitUnit::KiB, 0, maxRate},
+        {u"slow_torrent_ul_rate_threshold", LimitUnit::KiB, 0, maxRate},
+        {u"slow_torrent_inactive_timer", LimitUnit::Seconds, 0, 86400}
+    };
+    return fields;
+}
+
+bool LimitField::accepts(const int value) const
+{
+    return (value >= minimum) && (value <= maximum) && ((unit != LimitUnit::Bytes) || ((value % 1024) == 0));
 }
 
 bool ServerPath::valid() const
@@ -137,17 +159,18 @@ std::optional<TorrentReview> TorrentReview::from(const TorrentData &row)
 
 QByteArray LimitChanges::form() const
 {
-    if (changes.isEmpty() || (changes.size() > static_cast<qsizetype>(std::size(LIMIT_KEYS))))
+    if (changes.isEmpty() || (changes.size() > limitFields().size()))
         return {};
 
     QJsonObject patch;
     for (auto it = changes.cbegin(); it != changes.cend(); ++it)
     {
-        const int before = baseline.value(it.key(), -1);
-        if (!std::ranges::count(LIMIT_KEYS, it.key()) || !validLimit(before)
-                || !validLimit(it.value()) || (it.value() == before))
+        const auto field = std::ranges::find(limitFields(), it.key(), &LimitField::key);
+        const auto before = baseline.constFind(it.key());
+        if ((field == limitFields().cend()) || (before == baseline.cend())
+                || !field->accepts(*before) || !field->accepts(it.value()) || (it.value() == *before))
             return {};
-        patch.insert(it.key(), it.value());
+        patch.insert(it.key(), (field->unit == LimitUnit::Toggle) ? QJsonValue(it.value() != 0) : QJsonValue(it.value()));
     }
     return "json=" + QUrl::toPercentEncoding(QString::fromUtf8(QJsonDocument(patch).toJson(QJsonDocument::Compact)));
 }
@@ -156,7 +179,7 @@ bool LimitChanges::matches(const Limits &current) const
 {
     for (auto it = changes.cbegin(); it != changes.cend(); ++it)
     {
-        if (!current.contains(it.key()) || (current.value(it.key()) != baseline.value(it.key(), -1)))
+        if (!baseline.contains(it.key()) || !current.contains(it.key()) || (current.value(it.key()) != baseline.value(it.key())))
             return false;
     }
     return true;
@@ -168,13 +191,18 @@ Inspection Remote::inspectResponse(const Query query, const QByteArray &body, co
     const auto document = QJsonDocument::fromJson(body);
     if (query == Query::Limits)
     {
-        // app/preferences also includes private configuration. Only these integers leave the worker.
+        // app/preferences also includes private configuration. Only the allowlisted fields leave the worker.
         const auto object = document.object();
-        for (const auto key : LIMIT_KEYS)
+        for (const auto &field : limitFields())
         {
-            const int value = object.value(key).toInt(-1);
-            if (validLimit(value))
-                result.limits.insert(key.toString(), value);
+            const auto value = object.value(field.key);
+            if (field.unit == LimitUnit::Toggle)
+            {
+                if (value.isBool())
+                    result.limits.insert(field.key.toString(), value.toBool());
+            }
+            else if (field.accepts(value.toInt(-2)))
+                result.limits.insert(field.key.toString(), value.toInt());
         }
         result.available = !result.limits.isEmpty();
     }

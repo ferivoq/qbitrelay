@@ -30,6 +30,8 @@
 #include <QMap>
 #include <QVariant>
 
+#include "trackers.h"
+
 namespace Remote
 {
     enum class Detail { General, Files, Trackers, Peers, WebSeeds, Pieces };
@@ -39,6 +41,7 @@ namespace Remote
         QList<QVariantList> rows;
         bool available = false;
         QList<int> fileIds {};
+        QByteArray trackerRevision {};
     };
 
     // Owned by the network worker for exactly one visible torrent and tab.
@@ -47,10 +50,12 @@ namespace Remote
     public:
         QString resource(Detail tab, const QString &hash) const;
         DetailRows parse(Detail tab, const QByteArray &body);
+        const TrackerList &trackers() const { return m_trackers; }
 
     private:
         bool mergePeers(const QJsonObject &object);
 
+        TrackerList m_trackers;
         int m_rid = 0;
         QMap<QString, QVariantList> m_peers;
     };

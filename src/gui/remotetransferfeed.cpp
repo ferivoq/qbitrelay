@@ -241,6 +241,23 @@ bool RemoteTransferFeed::supports(const TransferAction action) const
     return mapped && canSubmit(*mapped);
 }
 
+QMap<QString, int> RemoteTransferFeed::rates(const Remote::Action action, const QList<TransferTarget> &targets) const
+{
+    if (!Remote::isRateAction(action) || m_pending.rid || (targets.size() > Remote::Command::MAX_TARGETS))
+        return {};
+    const bool download = (action == Remote::Action::DownloadLimit);
+    const auto column = download ? TransferListModel::TR_DLLIMIT : TransferListModel::TR_UPLIMIT;
+    QMap<QString, int> result;
+    for (const auto &target : targets)
+    {
+        const auto *row = findRow(target.id);
+        if (!row || !contains(target) || row->unavailableColumns[column])
+            return {};
+        result.insert(target.id.toString(), download ? row->downloadLimit : row->uploadLimit);
+    }
+    return result;
+}
+
 bool RemoteTransferFeed::canSubmit(const Remote::Action action) const
 {
     return m_connection && m_connection->controlsEnabled() && !m_connection->commandPending()

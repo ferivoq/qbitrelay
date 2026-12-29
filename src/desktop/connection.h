@@ -142,6 +142,7 @@ namespace Remote
         bool commandPending() const { return !m_commandId.isNull(); }
         bool submit(const SyncToken &token, const Command &command);
         void invalidateReview();
+        void invalidateTrackerReview();
         QUuid inspect(Query query, const ServerPath &path = {});
         void cancelInspection(const QUuid &id);
         void shutdown();
@@ -165,6 +166,7 @@ namespace Remote
         ConnectionStatus m_status;
         std::shared_ptr<std::atomic_bool> m_permission;
         std::shared_ptr<std::atomic_bool> m_review;
+        bool m_trackerReview = false;
         QUuid m_inspectionId;
         QUuid m_commandId;
         SyncToken m_committed;

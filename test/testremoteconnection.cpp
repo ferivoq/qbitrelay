@@ -634,7 +634,7 @@ private slots:
         const auto hash = key.toLatin1();
         const auto paused = (action == Action::ResumeSession);
         const QByteArray full = "{\"rid\":8,\"full_update\":true,\"server_state\":{\"refresh_interval\":5000,\"queueing\":true,\"session_state\":"
-                + QByteArray(paused ? "true" : "false") + "},\"torrents\":{\"" + hash + "\":{\"name\":\"sample\",\"state\":\"stoppedDL\",\"priority\":2}}}";
+                + QByteArray(paused ? "true" : "false") + "},\"torrents\":{\"" + hash + "\":{\"name\":\"sample\",\"state\":\"stoppedDL\",\"priority\":2,\"dl_limit\":-1,\"up_limit\":-1}}}";
         f.server.responses = {LOGIN, API, APP, {200, full}};
         Connection connection {f.profiles, nullptr, {300, 10, 0}};
         SyncToken committed;
@@ -663,6 +663,7 @@ private slots:
         }
         else if ((action == Action::DownloadLimit) || (action == Action::UploadLimit))
         {
+            command.previousRates.insert(key, -1);
             command.value = 1024;
             expected += "&limit=1024";
         }
@@ -735,6 +736,8 @@ private slots:
             const auto first = f.server.requests.size();
             results.clear();
             f.server.responses.prepend(response);
+            if (isRateAction(action))
+                f.server.responses.prepend({200, "[{\"hash\":\"" + hash + "\",\"dl_limit\":-1,\"up_limit\":-1}]"});
             QVERIFY(connection.submit(committed, command));
             QVERIFY(!connection.submit(committed, command));
             QTRY_COMPARE_WITH_TIMEOUT(results.size(), 2, 2000);
@@ -742,8 +745,11 @@ private slots:
             const auto result = results.last().first().value<CommandResult>();
             QCOMPARE(result.id, results.first().first().value<CommandResult>().id);
             QCOMPARE(result.outcome, outcome);
-            QVERIFY(f.server.requests.size() > first);
-            const auto &request = f.server.requests.at(first);
+            const auto write = first + isRateAction(action);
+            QVERIFY(f.server.requests.size() > write);
+            if (isRateAction(action))
+                QCOMPARE(f.server.requests.at(first).line, "GET /proxy/qbt/api/v2/torrents/info?hashes=" + hash + " HTTP/1.1");
+            const auto &request = f.server.requests.at(write);
             QCOMPARE(request.line, "POST /proxy/qbt/api/v2/" + method + " HTTP/1.1");
             QCOMPARE(request.headers.value("cookie"), f.server.requests.at(3).headers.value("cookie"));
             if (action == Action::UploadTorrent)
@@ -1125,6 +1131,148 @@ private slots:
         }
         QVERIFY(sentinel.open(QIODevice::ReadOnly));
         QCOMPARE(sentinel.readAll(), "untouched");
+    }
+
+    void serverLimits()
+    {
+        const auto values = inspectResponse(Query::Limits, R"({"queueing_enabled":false,"max_active_downloads":-1,)"
+                R"("dont_count_slow_torrents":0,"max_active_uploads":true,"max_active_torrents":-2,)"
+                R"("slow_torrent_dl_rate_threshold":12,"slow_torrent_inactive_timer":86401,"web_ui_port":1024})");
+        QCOMPARE(values.limits.size(), 3);
+        LimitChanges changes {values.limits, {{u"queueing_enabled"_s, 1}, {u"max_active_downloads"_s, 4}}};
+        const auto object = QJsonDocument::fromJson(QByteArray::fromPercentEncoding(changes.form().sliced(5))).object();
+        QCOMPARE(object.size(), 2);
+        QCOMPARE(object.value(u"queueing_enabled"), QJsonValue(true));
+        QCOMPARE(object.value(u"max_active_downloads").toInt(), 4);
+        QVERIFY(changes.matches(values.limits));
+        QVERIFY(!changes.matches({{u"queueing_enabled"_s, 0}}));
+        changes.changes[u"queueing_enabled"_s] = 2;
+        QVERIFY(changes.form().isEmpty());
+        changes.changes.remove(u"queueing_enabled"_s);
+        changes.baseline.remove(u"max_active_downloads"_s);
+        QVERIFY(changes.form().isEmpty());
+
+        const QString first(40, u'a');
+        const QString second(40, u'b');
+        Command rate {Action::DownloadLimit, {{first, 1}, {second, 1}}, 1024};
+        rate.previousRates = {{first, 2048}, {second, -1}};
+        MainDataSnapshot snapshot;
+        snapshot.torrents[first].incarnation = 1;
+        snapshot.torrents[first].downloadLimit = 2048;
+        snapshot.torrents[second].incarnation = 1;
+        snapshot.torrents[second].downloadLimit = -1;
+        Submission request;
+        QCOMPARE(prepare(rate, snapshot, {}, request), Outcome::Sending);
+        const QByteArray firstRow = "{\"hash\":\"" + first.toLatin1() + "\",\"dl_limit\":2048}";
+        const QByteArray secondRow = "{\"hash\":\"" + second.toLatin1() + "\",\"dl_limit\":-1}";
+        QVERIFY(matchesReview(rate, "[" + secondRow + "," + firstRow + "]"));
+        QVERIFY(!matchesReview(rate, "[" + firstRow + "," + firstRow + "]"));
+        QVERIFY(!matchesReview(rate, "[" + firstRow + "]"));
+        QVERIFY(!matchesReview(rate, "[" + secondRow + "," + QByteArray(firstRow).replace("2048", "1024") + "]"));
+        snapshot.torrents[second].downloadLimit = 1024;
+        QCOMPARE(prepare(rate, snapshot, {}, request), Outcome::Invalid);
+    }
+
+    void trackerCommands()
+    {
+        for (const auto *invalid : {"", "file:///data", "udp://tracker.invalid", "https://a@tracker.invalid/",
+                "https://tracker.invalid/#a", "https://tracker.invalid/|udp://b:88", "http://a/\nhttps://b/", "https://%zz"})
+            QVERIFY(!validTracker(QString::fromLatin1(invalid)));
+        QVERIFY(validTracker(u"udp://tracker.invalid:80/announce"_s));
+        const auto sticky = QJsonObject {{u"url"_s, u"** [DHT] **"_s}, {u"tier"_s, -1}};
+        const auto first = QJsonObject {{u"url"_s, u"https://one.invalid/path?x=a%2Fb"_s}, {u"tier"_s, 3}};
+        const auto other = QJsonObject {{u"url"_s, u"https://one.invalid/other"_s}, {u"tier"_s, 3}};
+        const QJsonArray rows {sticky, first, other};
+        const auto current = TrackerList::parse(rows);
+        QVERIFY(!current.revision.isEmpty());
+        QVERIFY(TrackerList::parse({sticky, first, first}).revision.isEmpty());
+        QVERIFY(TrackerList::parse({sticky, QJsonObject {}}).revision.isEmpty());
+        const auto body = QJsonDocument(rows).toJson();
+        DetailReader reader;
+        const auto view = reader.parse(Detail::Trackers, body);
+        QCOMPARE(view.trackerRevision, current.revision);
+        QCOMPARE(view.rows.at(1).first().toString(), u"one.invalid"_s);
+        for (const auto &cell : view.rows.at(1))
+            QVERIFY(!cell.toString().contains(u"path"));
+        const QString id(40, u'a');
+        Command change {Action::EditTracker, {{id, 1}}, 1, u"https://two.invalid/announce?a=1&b=2"_s};
+        change.trackerRevision = current.revision;
+        const QVersionNumber api(2, 16, 2);
+        Submission request;
+        QVERIFY(!TrackerList::parse({sticky, other, first}).prepare(change, api, request));
+        QVERIFY(current.prepare(change, QVersionNumber(2, 11, 4), request));
+        QVERIFY(request.body.contains("&origUrl="));
+        QVERIFY(current.prepare(change, api, request));
+        QVERIFY(request.body.contains("&url="));
+        QVERIFY(request.body.endsWith("&newUrl=https%3A%2F%2Ftwo.invalid%2Fannounce%3Fa%3D1%26b%3D2"));
+        QCOMPARE(request.expectedTrackers.size(), 2);
+        change.text = other.value(u"url").toString();
+        QVERIFY(!current.prepare(change, api, request));
+        change.action = Action::RemoveTracker;
+        change.text.clear();
+        QVERIFY(current.prepare(change, api, request));
+        QVERIFY(request.body.contains("a%25252Fb"));
+        QCOMPARE(request.expectedTrackers.size(), 1);
+        change.value = 0;
+        QVERIFY(!current.prepare(change, api, request));
+        change.value = -1;
+        QVERIFY(!current.prepare(change, api, request));
+    }
+
+    void trackerReview()
+    {
+        Fixture f;
+        QVERIFY(f.init());
+        const QString key(40, u'a');
+        const auto hash = key.toLatin1();
+        const QByteArray rows = R"([{"url":"https://tracker.invalid/first","tier":0}])";
+        const QByteArray full = "{\"rid\":1,\"full_update\":true,\"server_state\":{\"refresh_interval\":5000},\"torrents\":{\""
+                + hash + "\":{\"name\":\"sample\",\"state\":\"stoppedDL\"}}}";
+        f.server.responses = {LOGIN, API, APP, {200, full}, {200, rows}};
+        Connection connection {f.profiles, nullptr, {600, 10, 0}};
+        SyncToken committed;
+        connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token)
+        {
+            committed = token;
+            connection.acknowledge(token, true);
+        });
+        connection.open(f.profile.id, f.password);
+        QTRY_COMPARE(connection.status().state, State::Negotiated);
+        connection.startSync();
+        QTRY_COMPARE(connection.status().state, State::Ready);
+        connection.setControlsEnabled(true);
+        QSignalSpy details {&connection, &Connection::detailReceived};
+        QSignalSpy results {&connection, &Connection::commandChanged};
+        connection.selectDetail(key, Detail::Trackers);
+        QTRY_COMPARE(details.size(), 1);
+        Command command {Action::RemoveTracker, {{key, 1}}, 0};
+        command.trackerRevision = details.first().first().value<DetailRows>().trackerRevision;
+        const auto run = [&](const QList<Response> &replies, const Outcome expected)
+        {
+            results.clear();
+            f.server.responses = replies;
+            QVERIFY(connection.submit(committed, command));
+            QTRY_COMPARE_WITH_TIMEOUT(results.size(), 2, 2000);
+            QCOMPARE(results.last().first().value<CommandResult>().outcome, expected);
+        };
+        run({{200, QByteArray(rows).replace("first", "other")}}, Outcome::Conflict);
+        run({{200, rows}, {0}}, Outcome::Unknown);
+        f.server.beforeReply = [&connection] { connection.selectDetail(); };
+        run({{200, rows}}, Outcome::Invalid);
+        f.server.beforeReply = {};
+        run({}, Outcome::Invalid);
+        int writes = 0;
+        for (const auto &request : std::as_const(f.server.requests))
+        {
+            QVERIFY(!request.line.contains("/first"));
+            if (request.line.startsWith("POST ") && !request.line.contains("/auth/"))
+            {
+                ++writes;
+                QCOMPARE(request.line, "POST /proxy/qbt/api/v2/torrents/removeTrackers HTTP/1.1");
+                QVERIFY(request.body.startsWith(QByteArray("hash=" + hash + "&urls=")));
+            }
+        }
+        QCOMPARE(writes, 1);
     }
 
     void uploadSelection()
@@ -1779,8 +1927,39 @@ private slots:
         const QList<Target> targets {{id, incarnation}};
         run({Action::AddTag, targets, 0, u"client + test"_s});
         run({Action::RemoveTag, targets, 0, u"client + test"_s});
-        run({Action::DownloadLimit, targets, 32768});
-        run({Action::UploadLimit, targets, 8192});
+        Command download {Action::DownloadLimit, targets, 32768};
+        download.previousRates.insert(id, current.value(id).downloadLimit.value_or(-2));
+        run(download);
+        run(download, Outcome::Invalid);
+        Command uploadLimit {Action::UploadLimit, targets, 8192};
+        uploadLimit.previousRates.insert(id, current.value(id).uploadLimit.value_or(-2));
+        run(uploadLimit);
+        download.previousRates[id] = 32768;
+        download.value = 0;
+        run(download);
+
+        detail.clear();
+        connection.selectDetail(id, Detail::Trackers);
+        QTRY_VERIFY(!detail.isEmpty());
+        const auto trackerChange = [&](const Action action, const QString &url, const int expectedRows)
+        {
+            const auto before = detail.last().first().value<DetailRows>();
+            QVERIFY(!before.trackerRevision.isEmpty());
+            Command change {action, targets, 3, url};
+            change.trackerRevision = before.trackerRevision;
+            detail.clear();
+            run(change);
+            QTRY_VERIFY(!detail.isEmpty());
+            const auto after = detail.last().first().value<DetailRows>();
+            QVERIFY(after.trackerRevision != before.trackerRevision);
+            QCOMPARE(after.rows.size(), expectedRows);
+            if (expectedRows == 4)
+                QCOMPARE(after.rows.last().first().toString(), u"127.0.0.1"_s);
+        };
+        trackerChange(Action::AddTracker, u"http://127.0.0.1:1/announce?a=1&b=2"_s, 4);
+        trackerChange(Action::EditTracker, u"http://127.0.0.1:1/changed?x=a%2Fb"_s, 4);
+        trackerChange(Action::RemoveTracker, {}, 3);
+        connection.selectDetail();
         run({Action::Start, targets});
         run({Action::Reannounce, targets}, Outcome::Accepted);
         run({Action::Stop, targets});
@@ -1821,11 +2000,16 @@ private slots:
         QVERIFY(!connection.inspect(Query::Limits).isNull());
         QTRY_COMPARE(reads.size(), 1);
         auto limits = reads.takeFirst().at(1).value<Inspection>().limits;
-        QCOMPARE(limits.size(), 4);
+        QCOMPARE(limits.size(), limitFields().size());
         Command settingsChange {Action::SetPreferences};
         settingsChange.limits.baseline = limits;
-        limits[u"up_limit"_s] = 123 * 1024;
-        settingsChange.limits.changes.insert(u"up_limit"_s, 123 * 1024);
+        settingsChange.limits.changes = {
+            {u"up_limit"_s, 123 * 1024}, {u"max_active_downloads"_s, -1},
+            {u"slow_torrent_dl_rate_threshold"_s, 12}, {u"slow_torrent_inactive_timer"_s, 90},
+            {u"dont_count_slow_torrents"_s, !limits.value(u"dont_count_slow_torrents"_s)},
+            {u"limit_lan_peers"_s, !limits.value(u"limit_lan_peers"_s)}
+        };
+        limits.insert(settingsChange.limits.changes);
         run(settingsChange);
         run(settingsChange, Outcome::Conflict);
         QVERIFY(!connection.inspect(Query::Limits).isNull());
@@ -1875,6 +2059,13 @@ private slots:
                 auto automatic = reviewed(Action::SetAutomatic);
                 automatic.value = 1;
                 run(automatic);
+                // The flag can reach sync while libtorrent is still moving the payload.
+                // Wait for that move and a fresh snapshot before reviewing the next change.
+                QTRY_VERIFY_WITH_TIMEOUT(!QFile::exists(content), 12000);
+                const int beforeMove = frames;
+                connection.refresh();
+                QTRY_VERIFY_WITH_TIMEOUT((frames > beforeMove) && current.value(key).state
+                        && (current.value(key).state != u"moving"), 12000);
                 run(reviewed(Action::SetAutomatic));
             }
             auto move = reviewed(Action::Move);

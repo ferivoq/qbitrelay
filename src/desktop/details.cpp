@@ -147,6 +147,11 @@ DetailRows DetailReader::parse(const Detail tab, const QByteArray &body)
     if (!document.isArray())
         return {};
     const auto entries = document.array();
+    if (tab == Detail::Trackers)
+    {
+        m_trackers = TrackerList::parse(entries);
+        result.trackerRevision = m_trackers.revision;
+    }
     for (qsizetype i = 0; i < entries.size(); ++i)
     {
         if (result.rows.size() >= MAX_ROWS)
@@ -177,7 +182,7 @@ DetailRows DetailReader::parse(const Detail tab, const QByteArray &body)
         }
         else if (tab == Detail::Trackers)
             result.rows.append(QVariantList {source(entry), cell(entry.value(u"status")),
-                    cell(entry.value(u"num_peers")), cell(entry.value(u"num_seeds")), cell(entry.value(u"num_leeches"))});
+                    cell(entry.value(u"num_peers")), cell(entry.value(u"num_seeds")), cell(entry.value(u"num_leeches")), cell(entry.value(u"tier"))});
         else
             result.rows.append(QVariantList {source(entry)});
     }

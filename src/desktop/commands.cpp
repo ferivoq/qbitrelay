@@ -40,6 +40,8 @@
 #include <QJsonObject>
 #include <QUrl>
 
+#include "trackers.h"
+
 using namespace Remote;
 using namespace Qt::Literals::StringLiterals;
 
@@ -49,6 +51,9 @@ namespace
     {
         switch (action)
         {
+        case Action::AddTracker: return u"torrents/addTrackers"_s;
+        case Action::EditTracker: return u"torrents/editTracker"_s;
+        case Action::RemoveTracker: return u"torrents/removeTrackers"_s;
         case Action::Remove:
         case Action::DeleteFiles: return u"torrents/delete"_s;
         case Action::Move: return u"torrents/setLocation"_s;
@@ -276,6 +281,16 @@ bool Remote::isEnabled(const Feature feature)
     return enabled.testFlag(feature);
 }
 
+bool Remote::isTrackerAction(const Action action)
+{
+    return (action == Action::AddTracker) || (action == Action::EditTracker) || (action == Action::RemoveTracker);
+}
+
+bool Remote::isRateAction(const Action action)
+{
+    return (action == Action::DownloadLimit) || (action == Action::UploadLimit);
+}
+
 bool Remote::needsReview(const Action action)
 {
     return (action == Action::Remove) || (action == Action::DeleteFiles) || (action == Action::Move)
@@ -293,6 +308,19 @@ bool Remote::matchesReview(const Command &command, const QByteArray &body)
     const auto rows = QJsonDocument::fromJson(body).array();
     if (rows.isEmpty() || (rows.size() != command.targets.size()))
         return false;
+    if (isRateAction(command.action))
+    {
+        const auto key = (command.action == Action::DownloadLimit) ? u"dl_limit"_s : u"up_limit"_s;
+        auto rates = command.previousRates;
+        for (const auto &value : rows)
+        {
+            const auto row = value.toObject();
+            const auto id = row.value(u"hash").toString();
+            if (!rates.contains(id) || (row.value(key).toInt(-2) != rates.take(id)))
+                return false;
+        }
+        return rates.isEmpty();
+    }
     QHash<QString, TorrentReview> expected;
     for (const auto &target : command.targets)
     {
@@ -328,6 +356,8 @@ bool Remote::supportsCommand(const Action action, const QVersionNumber &api, con
         return false;
     if (needsReview(action))
         return isEnabled(Feature::Management);
+    if (isTrackerAction(action))
+        return isEnabled(Feature::Details) && isEnabled(Feature::Management);
 
     switch (action)
     {
@@ -384,12 +414,18 @@ Outcome Remote::prepare(const Command &command, const MainDataSnapshot &snapshot
         if (needsReview(action) && (!target.review || (target.review != TorrentReview::from(*it))
                 || (it->state == u"moving") || ((action == Action::DeleteFiles) && target.review->content.parent().isEmpty())))
             return Outcome::Invalid;
+        if (isRateAction(action))
+        {
+            const auto rate = (action == Action::DownloadLimit) ? it->downloadLimit : it->uploadLimit;
+            if (!rate || (*rate < -1) || (command.previousRates.value(target.id, -2) != *rate))
+                return Outcome::Invalid;
+        }
         ids.append(target.id);
         request.positions.insert(target.id, it->priority.value_or(-1));
     }
 
     request.body = "hashes=" + QUrl::toPercentEncoding(ids.join(u'|'));
-    if (needsReview(action))
+    if (needsReview(action) || isRateAction(action))
         request.preflight = u"torrents/info?" + QString::fromLatin1(request.body);
     switch (action)
     {
@@ -416,9 +452,18 @@ Outcome Remote::prepare(const Command &command, const MainDataSnapshot &snapshot
         break;
     case Action::DownloadLimit:
     case Action::UploadLimit:
-        if (command.value < 0)
+        if ((command.value < 0) || (command.previousRates.size() != ids.size()))
             return Outcome::Invalid;
         request.body += "&limit=" + QByteArray::number(command.value);
+        break;
+    case Action::AddTracker:
+    case Action::EditTracker:
+    case Action::RemoveTracker:
+        if ((ids.size() != 1) || command.trackerRevision.isEmpty()
+                || ((action == Action::RemoveTracker) ? !command.text.isEmpty() : !validTracker(command.text)))
+            return Outcome::Invalid;
+        request.preflight = u"torrents/trackers?hash="_s + ids.first();
+        request.body.clear(); // Resolve the original URL only on a matching fresh read.
         break;
     case Action::AddTag:
     case Action::RemoveTag:

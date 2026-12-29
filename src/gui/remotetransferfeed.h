@@ -45,6 +45,7 @@ public:
     Remote::Connection *connection() const { return m_connection; }
     QStringList serverCategories() const { return m_reportedCategories.values(); }
     QList<Remote::Target> review(const QList<TransferTarget> &targets) const;
+    QMap<QString, int> rates(Remote::Action action, const QList<TransferTarget> &targets) const;
     bool canSubmit(Remote::Action action) const;
     bool submit(Remote::Command command, const QList<TransferTarget> &targets = {});
     void apply(const Remote::MainDataUpdate &update);

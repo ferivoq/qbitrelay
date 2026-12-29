@@ -33,6 +33,7 @@
 
 #include <QDateTime>
 #include <QIODevice>
+#include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkCookie>
 #include <QNetworkCookieJar>
@@ -235,6 +236,13 @@ namespace Remote
                 return;
             }
 
+            if (isTrackerAction(command.action) && ((selection != m_selection) || (m_tab != Detail::Trackers)
+                    || (command.targets.size() != 1) || (command.targets.first().id != m_detailId)
+                    || (command.trackerRevision != m_detailReader.trackers().revision)))
+            {
+                emit commandFinished(result);
+                return;
+            }
             if (command.action == Action::SetPreferences)
                 result.total = static_cast<int>(command.limits.changes.size());
             QSet<int> files;
@@ -263,13 +271,21 @@ namespace Remote
             }
 
             m_operation->checking = true;
-            m_operation->reply = readJson(check, [this, token, permission, review](const QByteArray &body)
+            m_operation->reply = readJson(check, [this, token, permission, review, selection](const QByteArray &body)
             {
                 m_operation->reply = nullptr;
                 const auto &command = m_operation->command;
                 if (body.isEmpty())
                     return finishCommand(Outcome::Unavailable);
-                if (!matchesReview(command, body))
+                if (isTrackerAction(command.action))
+                {
+                    if ((selection != m_selection) || (command.trackerRevision != m_detailReader.trackers().revision))
+                        return finishCommand(Outcome::Invalid);
+                    const auto trackers = TrackerList::parse(QJsonDocument::fromJson(body).array());
+                    if (!trackers.prepare(command, m_info.apiVersion, m_operation->submission))
+                        return finishCommand(Outcome::Conflict);
+                }
+                else if (!matchesReview(command, body))
                     return finishCommand(Outcome::Conflict);
 
                 // Recheck the grant and the committed view after the asynchronous preflight.
@@ -508,7 +524,7 @@ namespace Remote
                     const auto &changes = m_operation->command.limits.changes;
                     for (auto it = changes.cbegin(); it != changes.cend(); ++it)
                     {
-                        if (readback.limits.value(it.key(), -1) != it.value())
+                        if (!readback.limits.contains(it.key()) || (readback.limits.value(it.key()) != it.value()))
                             m_operation->result.unconfirmed.append(it.key());
                     }
                     const auto missing = m_operation->result.unconfirmed.size();
@@ -558,12 +574,25 @@ namespace Remote
                 if (snapshot.serverState.paused == (command.action == Action::PauseSession))
                     finishCommand(Outcome::Confirmed);
             }
-            else if (command.action != Action::FilePriority)
+            else if ((command.action != Action::FilePriority) && !isTrackerAction(command.action))
             {
                 operation.result.unconfirmed = unconfirmedTargets(command, operation.submission, snapshot);
                 if (operation.result.unconfirmed.isEmpty())
                     finishCommand(Outcome::Confirmed);
             }
+        }
+
+        void observeTrackers(const quint64 sequence)
+        {
+            if (!m_operation || m_operation->reply || (sequence <= m_operation->afterSequence)
+                    || !isTrackerAction(m_operation->command.action))
+                return;
+
+            const auto &target = m_operation->command.targets.first();
+            const auto &trackers = m_detailReader.trackers();
+            if ((target.id == m_detailId) && (target.incarnation == m_data.snapshot().torrents.value(target.id).incarnation)
+                    && !trackers.revision.isEmpty() && (trackers.urls == m_operation->submission.expectedTrackers))
+                finishCommand(Outcome::Confirmed);
         }
 
         void observeFiles(const DetailRows &data, const quint64 sequence)
@@ -770,6 +799,8 @@ namespace Remote
                     return unavailable();
                 if (m_tab == Detail::Files)
                     observeFiles(result, sequence);
+                else if (m_tab == Detail::Trackers)
+                    observeTrackers(sequence);
                 emit detailReceived(currentToken(), m_selection, result);
             });
         }
@@ -1158,6 +1189,7 @@ void Connection::acknowledge(const SyncToken &token, const bool applied)
 
 void Connection::selectDetail(const QString &id, const Detail tab)
 {
+    invalidateTrackerReview();
     ++m_selection;
     if (!isEnabled(Feature::Details) || !m_worker || (m_status.state != State::Ready))
         return;
@@ -1197,11 +1229,13 @@ bool Connection::submit(const SyncToken &token, const Command &command)
             || (token.generation != m_generation) || (token.attempt != m_status.attempt))
         return false;
 
-    if (needsReview(command.action))
+    invalidateReview();
+    m_trackerReview = isTrackerAction(command.action);
+    if (needsReview(command.action) || m_trackerReview || isRateAction(command.action))
         m_review = std::make_shared<std::atomic_bool>(true);
     m_commandId = QUuid::createUuid();
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, token, command, id = m_commandId,
-            selection = m_selection, permission = m_permission, review = needsReview(command.action) ? m_review : nullptr]
+            selection = m_selection, permission = m_permission, review = m_review]
     {
         worker->submit(token, command, id, selection, permission, review);
     }, Qt::QueuedConnection);
@@ -1209,11 +1243,18 @@ bool Connection::submit(const SyncToken &token, const Command &command)
     return true;
 }
 
+void Connection::invalidateTrackerReview()
+{
+    if (m_trackerReview)
+        invalidateReview();
+}
+
 void Connection::invalidateReview()
 {
     if (m_review)
         *m_review = false;
     m_review.reset();
+    m_trackerReview = false;
 }
 
 QUuid Connection::inspect(const Query query, const ServerPath &path)

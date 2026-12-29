@@ -58,7 +58,20 @@ namespace Remote
         friend bool operator==(const TorrentReview &, const TorrentReview &) = default;
     };
 
-    // Values use the Web API's bytes per second. Unreported keys are never editable.
+    // Values retain the API units. Boolean fields use 0/1 internally only.
+    enum class LimitUnit { Bytes, Toggle, Count, KiB, Seconds };
+
+    struct LimitField
+    {
+        QStringView key;
+        LimitUnit unit;
+        int minimum;
+        int maximum;
+
+        bool accepts(int value) const;
+    };
+
+    const QList<LimitField> &limitFields();
     using Limits = QMap<QString, int>;
 
     struct LimitChanges

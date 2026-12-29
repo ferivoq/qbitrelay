@@ -28,6 +28,7 @@
 #pragma once
 
 #include <QFlags>
+#include <QUrl>
 #include <QUuid>
 #include <QVersionNumber>
 
@@ -50,7 +51,8 @@ namespace Remote
     {
         Start, Stop, QueueUp, QueueDown, QueueTop, QueueBottom, Recheck, Reannounce,
         DownloadLimit, UploadLimit, AddTag, RemoveTag, FilePriority, AddMagnet, UploadTorrent,
-        PauseSession, ResumeSession, Remove, DeleteFiles, Move, SetCategory, SetAutomatic, SetPreferences
+        PauseSession, ResumeSession, Remove, DeleteFiles, Move, SetCategory, SetAutomatic, SetPreferences,
+        AddTracker, EditTracker, RemoveTracker
     };
 
     struct Target
@@ -83,7 +85,7 @@ namespace Remote
         Action action;
         QList<Target> targets {};
         int value = 0;
-        QString text {}; // One tag, magnet, or explicitly selected local input file.
+        QString text {}; // One tag, new tracker URL, magnet, or explicitly selected local input file.
         QList<int> files {};
         QString serverPath {};
         bool stopped = true;
@@ -91,6 +93,8 @@ namespace Remote
         bool confirmedDeletion = false;
         LimitChanges limits {};
         AddOptions add {};
+        QByteArray trackerRevision {};
+        QMap<QString, int> previousRates {};
     };
 
     enum class Outcome
@@ -117,10 +121,13 @@ namespace Remote
         QHash<QString, qint64> positions;
         UploadMetadata metadata;
         QByteArray cachedAdd;
+        QSet<QUrl> expectedTrackers;
     };
 
     Outcome checkAddTarget(const AddOptions &options, const QStringList &ids, const MainDataSnapshot &snapshot);
     bool needsReview(Action action);
+    bool isTrackerAction(Action action);
+    bool isRateAction(Action action);
     bool matchesReview(const Command &command, const QByteArray &body);
     bool supportsControls(const QVersionNumber &api);
     bool supportsCommand(Action action, const QVersionNumber &api, const ServerState &state);

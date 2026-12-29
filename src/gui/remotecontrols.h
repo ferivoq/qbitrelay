@@ -61,5 +61,7 @@ public:
     static void changeSession(QWidget *parent, RemoteTransferFeed &feed, const QString &server, bool pause);
 
 private:
+    static QString rateSummary(const QMap<QString, int> &rates);
+    static void rateLimit(TransferListWidget &list, RemoteTransferFeed &feed, const QList<TransferTarget> &targets, Remote::Action action);
     static QLineEdit *serverPath(QDialog *dialog, QFormLayout *form, RemoteTransferFeed &feed);
 };

@@ -32,6 +32,8 @@
 #include "transferfeed.h"
 
 class QLabel;
+class QMenu;
+class QPushButton;
 class QTabBar;
 class QTableView;
 class TransferListWidget;
@@ -40,6 +42,7 @@ class RemoteDetailsModel;
 namespace Remote
 {
     class Connection;
+    enum class Action;
 }
 
 class RemoteDetails final : public QWidget
@@ -55,11 +58,14 @@ private:
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
     void select();
+    void populateTrackers(QMenu *menu);
+    void editTracker(Remote::Action action, int row);
     void clear(const QString &message);
 
     Remote::Connection &m_connection;
     TransferListWidget &m_list;
     QTabBar *m_tabs;
+    QPushButton *m_trackers;
     QTableView *m_table;
     RemoteDetailsModel *m_model;
     QLabel *m_message;

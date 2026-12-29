@@ -62,6 +62,7 @@
 #include <QSpinBox>
 #include <QTabBar>
 #include <QTableView>
+#include <QTabWidget>
 #include <QToolButton>
 #include <QItemSelectionModel>
 #include <QScopeGuard>
@@ -310,7 +311,7 @@ namespace
         {
             return "{\"rid\":17,\"full_update\":true,\"server_state\":{\"refresh_interval\":5000},\"torrents\":{\"" + key
                     + "\":{\"name\":\"" + name + "\",\"state\":\"stoppedDL\",\"category\":\"Media/Film\",\"tags\":\"preview\","
-                    + "\"added_on\":42,\"download_path\":\"\",\"content_path\":\"Z:/remote/file.bin\",\"auto_tmm\":false,"
+                    + "\"added_on\":42,\"dl_limit\":8192,\"up_limit\":-1,\"download_path\":\"\",\"content_path\":\"Z:/remote/file.bin\",\"auto_tmm\":false,"
                     + "\"save_path\":\"Z:/remote\",\"progress\":0.5}},\"trackers\":{\"https://tracker.invalid/path\":[\"" + key + "\"]}}";
         };
         a.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("First")},
@@ -556,10 +557,11 @@ namespace
         QCOMPARE(list->feed().counts().statuses[TorrentFilter::Stopped], 0);
         const auto editorIndex = a.requests.size();
         const auto localLimit = Session::instance()->globalUploadSpeedLimit();
-        a.responses.prepend({200, R"({"up_limit":1024,"dl_limit":0})"});
+        const QByteArray baseline = R"({"up_limit":0,"dl_limit":0,"queueing_enabled":false,"max_active_downloads":-1})";
+        a.responses.prepend({200, R"({"up_limit":1024,"dl_limit":0,"queueing_enabled":true,"max_active_downloads":5})"});
         a.responses.prepend({204});
-        a.responses.prepend({200, R"({"up_limit":0,"dl_limit":0})"});
-        a.responses.prepend({200, R"({"up_limit":0,"dl_limit":0})"});
+        a.responses.prepend({200, baseline});
+        a.responses.prepend({200, baseline});
         preferences->click();
         auto *editor = panel.findChild<QDialog *>(u"remotePreferences"_s);
         QVERIFY(editor && editor->isVisible());
@@ -568,14 +570,92 @@ namespace
         QTRY_VERIFY(upload->isEnabled());
         QVERIFY(!save->isEnabled());
         QVERIFY(!editor->findChild<QSpinBox *>(u"alt_up_limit"_s)->isEnabled());
+        auto *limitTabs = editor->findChild<QTabWidget *>(u"serverLimitTabs"_s);
+        QVERIFY(limitTabs && (limitTabs->count() == 2));
+        auto *queue = editor->findChild<QCheckBox *>(u"queueing_enabled"_s);
+        auto *activeDownloads = editor->findChild<QSpinBox *>(u"max_active_downloads"_s);
+        QVERIFY(queue && activeDownloads && queue->isEnabled() && !queue->isChecked());
+        QCOMPARE(activeDownloads->value(), -1);
         upload->setValue(1);
+        limitTabs->setCurrentIndex(1);
+        queue->click();
+        activeDownloads->setValue(5);
         QVERIFY(save->isEnabled());
         save->click();
         QTRY_COMPARE(a.requests.size(), editorIndex + 4);
         QTRY_VERIFY(!history->actions().isEmpty() && history->actions().first()->text().contains(u"Confirmed"));
         QCOMPARE(a.requests.at(editorIndex + 2).line, "POST /prefix/api/v2/app/setPreferences HTTP/1.1");
-        QCOMPARE(a.requests.at(editorIndex + 2).body, "json=%7B%22up_limit%22%3A1024%7D");
+        const auto patch = QJsonDocument::fromJson(QByteArray::fromPercentEncoding(a.requests.at(editorIndex + 2).body.sliced(5)));
+        QCOMPARE(patch.object().size(), 3);
+        QCOMPARE(patch.object().value(u"queueing_enabled"), QJsonValue(true));
+        QCOMPARE(patch.object().value(u"max_active_downloads").toInt(), 5);
+        QCOMPARE(patch.object().value(u"up_limit").toInt(), 1024);
         QCOMPARE(Session::instance()->globalUploadSpeedLimit(), localLimit);
+
+        const auto requestsBeforeDialogs = a.requests.size();
+        list->customContextMenuRequested({});
+        auto *rates = list->findChild<QMenu *>();
+        QVERIFY(rates);
+        QAction *downloadAction = nullptr;
+        for (auto *action : rates->actions())
+        {
+            if (action->text().contains(u"8 KiB/s"))
+                downloadAction = action;
+        }
+        QVERIFY(downloadAction);
+        rates->hide();
+        downloadAction->trigger();
+        auto *rateEditor = list->findChild<QDialog *>(u"remoteRateLimit"_s);
+        QVERIFY(rateEditor && rateEditor->isVisible());
+        auto *rateValue = rateEditor->findChild<QSpinBox *>(u"torrentRate"_s);
+        QVERIFY(rateValue && (rateValue->value() == 8));
+        auto *applyRate = rateEditor->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+        QVERIFY(!applyRate->isEnabled());
+        rateValue->setValue(0);
+        QVERIFY(applyRate->isEnabled());
+        rateEditor->reject();
+        QCOMPARE(a.requests.size(), requestsBeforeDialogs);
+
+        a.responses.prepend({200, R"([{"url":"** [DHT] **","tier":-1},{"url":"https://tracker.invalid/hidden","tier":0}])"});
+        auto *activeDetails = panel.findChild<RemoteDetails *>();
+        QVERIFY(activeDetails);
+        activeDetails->findChild<QTabBar *>()->setCurrentIndex(2);
+        auto *manageTrackers = activeDetails->findChild<QPushButton *>(u"manageTrackers"_s);
+        auto *trackerTable = activeDetails->findChild<QTableView *>();
+        QVERIFY(manageTrackers && trackerTable);
+        QTRY_VERIFY(manageTrackers->isVisible());
+        trackerTable->selectRow(0);
+        auto *trackerMenu = manageTrackers->menu();
+        trackerMenu->aboutToShow();
+        QCOMPARE(trackerMenu->actions().size(), 3);
+        QVERIFY(!trackerMenu->actions().last()->isEnabled());
+        trackerTable->selectRow(1);
+        trackerMenu->aboutToShow();
+        QVERIFY(trackerMenu->actions().last()->isEnabled());
+        trackerMenu->actions().at(1)->trigger();
+        auto *trackerDialog = activeDetails->findChild<QDialog *>(u"remoteTracker"_s);
+        QVERIFY(trackerDialog && trackerDialog->isVisible());
+        auto *address = trackerDialog->findChild<QLineEdit *>(u"trackerAddress"_s);
+        QVERIFY(address && address->text().isEmpty() && (address->echoMode() == QLineEdit::Password));
+        auto *trackerButtons = trackerDialog->findChild<QDialogButtonBox *>();
+        QVERIFY(!trackerButtons->button(QDialogButtonBox::Ok)->isEnabled());
+        address->setText(u"file:///tmp/invalid"_s);
+        QVERIFY(!trackerButtons->button(QDialogButtonBox::Ok)->isEnabled());
+        address->setText(u"https://example.invalid/announce"_s);
+        QVERIFY(trackerButtons->button(QDialogButtonBox::Ok)->isEnabled());
+        for (auto *label : trackerDialog->findChildren<QLabel *>())
+            QVERIFY(!label->text().contains(u"hidden"));
+        trackerTable->selectRow(0);
+        QVERIFY(!trackerDialog->isVisible());
+        QTRY_VERIFY(!activeDetails->findChild<QDialog *>(u"remoteTracker"_s));
+        trackerTable->selectRow(1);
+        trackerMenu->aboutToShow();
+        trackerMenu->actions().last()->trigger();
+        trackerDialog = activeDetails->findChild<QDialog *>(u"remoteTracker"_s);
+        QVERIFY(trackerDialog && trackerDialog->isVisible());
+        QVERIFY(trackerDialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Cancel)->isDefault());
+        trackerDialog->reject();
+        QCOMPARE(a.requests.size(), requestsBeforeDialogs + 1);
         // Confirm both steps against the mock. The server rejects the one write.
         auto info = QJsonDocument::fromJson(frame("Controls")).object().value(u"torrents").toObject()
                 .value(QString::fromLatin1(key)).toObject();

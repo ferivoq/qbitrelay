@@ -59,6 +59,9 @@ QString RemoteControls::actionName(const Action action)
     case Action::SetCategory: return tr("Set category");
     case Action::SetAutomatic: return tr("Automatic management");
     case Action::SetPreferences: return tr("Server preferences");
+    case Action::AddTracker: return tr("Add tracker");
+    case Action::EditTracker: return tr("Replace tracker");
+    case Action::RemoveTracker: return tr("Remove tracker");
     case Action::Start: return tr("Start");
     case Action::Stop: return tr("Stop");
     case Action::QueueUp: return tr("Move up");
@@ -95,6 +98,8 @@ QString RemoteControls::describe(const Remote::CommandResult &result)
             return tr("Could not verify metadata. No torrent added.");
         return tr("Not sent. Could not check the server. Review again.");
     case Outcome::Conflict:
+        if (Remote::isTrackerAction(result.action))
+            return tr("Check for a duplicate or a changed tracker list. No change sent.");
         if (result.action == Action::UploadTorrent)
             return tr("Server metadata differs from the preview. No torrent added.");
         return tr("Not sent. Server data changed. Reopen and review.");
@@ -145,20 +150,8 @@ void RemoteControls::menu(TransferListWidget &list, RemoteTransferFeed &feed)
                 return;
             if (Remote::needsReview(action))
                 review(list, feed, targets, action);
-            else if ((action == Action::DownloadLimit) || (action == Action::UploadLimit))
-            {
-                auto *dialog = new QInputDialog(&list);
-                dialog->setAttribute(Qt::WA_DeleteOnClose);
-                dialog->setWindowTitle(title);
-                dialog->setLabelText(tr("Per torrent in KiB/s (0 for unlimited)"));
-                dialog->setInputMode(QInputDialog::IntInput);
-                dialog->setIntRange(0, 2097151);
-                QObject::connect(dialog, &QInputDialog::intValueSelected, &feed, [&feed, action, targets](const int value)
-                {
-                    feed.submit({action, {}, value * 1024}, targets);
-                });
-                dialog->open();
-            }
+            else if (Remote::isRateAction(action))
+                rateLimit(list, feed, targets, action);
             else if ((action == Action::AddTag) || (action == Action::RemoveTag))
             {
                 auto *dialog = new QInputDialog(&list);
@@ -195,7 +188,13 @@ void RemoteControls::menu(TransferListWidget &list, RemoteTransferFeed &feed)
                 feed.submit({action}, targets);
         });
         item->setEnabled(feed.canSubmit(action));
-        if (Remote::needsReview(action) && !Remote::isEnabled(Remote::Feature::Management))
+        if (Remote::isRateAction(action))
+        {
+            const auto rates = feed.rates(action, targets);
+            item->setText(tr("%1…  ·  %2").arg(title, rateSummary(rates)));
+            item->setEnabled(item->isEnabled() && !rates.isEmpty());
+        }
+        else if (Remote::needsReview(action) && !Remote::isEnabled(Remote::Feature::Management))
             item->setToolTip(tr("Torrent management is disabled for this launch."));
         else if (Remote::needsReview(action) && feed.review(targets).isEmpty())
         {

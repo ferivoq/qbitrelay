@@ -13,6 +13,8 @@ add_library(qbt_desktop STATIC
     management.cpp
     profiles.h
     profiles.cpp
+    trackers.h
+    trackers.cpp
     uploadmetadata.h
     uploadmetadata.cpp
 )

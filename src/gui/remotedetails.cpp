@@ -28,19 +28,28 @@
 #include "remotedetails.h"
 
 #include <QAbstractProxyModel>
+#include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
+#include <QPushButton>
 #include <QTabBar>
 #include <QTableView>
 #include <QVBoxLayout>
 
 #include "base/utils/misc.h"
 #include "desktop/connection.h"
+#include "remotecontrols.h"
 #include "remotetransferfeed.h"
+#include "transferlistmodel.h"
 #include "transferlistwidget.h"
 
 using namespace Qt::Literals::StringLiterals;
+using Remote::Action;
 using Remote::Detail;
 
 class RemoteDetailsModel final : public QAbstractTableModel
@@ -50,13 +59,14 @@ class RemoteDetailsModel final : public QAbstractTableModel
 public:
     using QAbstractTableModel::QAbstractTableModel;
 
+    const QByteArray &trackerRevision() const { return m_revision; }
     const QList<int> &fileIds() const { return m_fileIds; }
 
     void replace(const Detail tab, const Remote::DetailRows &data)
     {
         m_fileIds = data.fileIds;
         // Preserve the viewport while a large files or peers tab refreshes.
-        if ((tab == m_tab) && !data.rows.isEmpty() && (m_rows.size() == data.rows.size()))
+        if ((tab == m_tab) && (data.trackerRevision == m_revision) && !data.rows.isEmpty() && (m_rows.size() == data.rows.size()))
         {
             m_rows = data.rows;
             emit dataChanged(index(0, 0), index(rowCount() - 1, columnCount() - 1), {Qt::DisplayRole});
@@ -65,6 +75,7 @@ public:
 
         beginResetModel();
         m_tab = tab;
+        m_revision = data.trackerRevision;
         m_rows = data.rows;
         switch (tab)
         {
@@ -75,7 +86,7 @@ public:
             m_headers = {tr("Server file"), tr("Size"), tr("Progress"), tr("Priority")};
             break;
         case Detail::Trackers:
-            m_headers = {tr("Tracker host"), tr("Status"), tr("Peers"), tr("Seeds"), tr("Leechers")};
+            m_headers = {tr("Tracker host"), tr("Status"), tr("Peers"), tr("Seeds"), tr("Leechers"), tr("Tier")};
             break;
         case Detail::Peers:
             m_headers = {tr("IP"), tr("Port"), tr("Client"), tr("Progress"), tr("Down Speed"), tr("Up Speed")};
@@ -130,6 +141,8 @@ public:
             return Utils::Misc::friendlyUnit(value.toLongLong(), true);
         if ((m_tab == Detail::Pieces) && (column == 2))
             return QStringList {tr("Missing"), tr("Downloading"), tr("Complete")}.value(value.toInt());
+        if ((m_tab == Detail::Trackers) && (column >= 2) && (value.toInt() < 0))
+            return (column == 5) ? QVariant() : QVariant(u"—"_s);
         if ((m_tab == Detail::Trackers) && (column == 1))
             return QStringList {tr("Disabled"), tr("Not contacted"), tr("Working"), tr("Updating"), tr("Error")}
                     .value(value.toInt(), tr("Unknown"));
@@ -143,6 +156,7 @@ private:
     QStringList m_headers;
     QList<QVariantList> m_rows;
     QList<int> m_fileIds;
+    QByteArray m_revision;
 };
 
 RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget &list, QWidget *parent)
@@ -150,13 +164,22 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
     , m_connection {connection}
     , m_list {list}
     , m_tabs {new QTabBar(this)}
+    , m_trackers {new QPushButton(tr("Manage trackers"), this)}
     , m_table {new QTableView(this)}
     , m_model {new RemoteDetailsModel(this)}
     , m_message {new QLabel(this)}
 {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(m_tabs);
+    auto *bar = new QHBoxLayout;
+    bar->addWidget(m_tabs, 1);
+    bar->addWidget(m_trackers);
+    layout->addLayout(bar);
+    m_trackers->hide();
+    m_trackers->setObjectName(u"manageTrackers"_s);
+    auto *trackerMenu = new QMenu(m_trackers);
+    m_trackers->setMenu(trackerMenu);
+    connect(trackerMenu, &QMenu::aboutToShow, this, [this, trackerMenu] { populateTrackers(trackerMenu); });
     layout->addWidget(m_message, 1);
     layout->addWidget(m_table, 1);
     m_tabs->setExpanding(false);
@@ -168,9 +191,18 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
     m_tabs->addTab(tr("Pieces"));
     m_table->setModel(m_model);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    connect(m_table->selectionModel(), &QItemSelectionModel::selectionChanged, &connection, &Remote::Connection::invalidateTrackerReview);
     m_table->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_table, &QWidget::customContextMenuRequested, this, [this](const QPoint &point)
     {
+        if (m_online && (m_tab == static_cast<int>(Detail::Trackers)))
+        {
+            auto *menu = new QMenu(m_table);
+            menu->setAttribute(Qt::WA_DeleteOnClose);
+            populateTrackers(menu);
+            menu->popup(m_table->viewport()->mapToGlobal(point));
+            return;
+        }
         if ((m_tab != static_cast<int>(Detail::Files)) || !m_online)
             return;
         auto *feed = qobject_cast<RemoteTransferFeed *>(&m_list.feed());
@@ -226,8 +258,137 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
 
         m_message->hide();
         m_model->replace(static_cast<Detail>(m_tab), data);
+        m_trackers->setVisible((m_tab == static_cast<int>(Detail::Trackers)) && Remote::isEnabled(Remote::Feature::Management));
         m_table->show();
     });
+}
+
+void RemoteDetails::populateTrackers(QMenu *menu)
+{
+    menu->clear();
+    auto *feed = qobject_cast<RemoteTransferFeed *>(&m_list.feed());
+    const auto revision = m_model->trackerRevision();
+    if (!feed || !m_online || !feed->contains(m_target) || !feed->canSubmit(Action::AddTracker)
+            || (m_list.selectedTargets() != QList<TransferTarget> {m_target}) || revision.isEmpty())
+    {
+        const auto hint = revision.isEmpty() ? tr("This tracker list is view-only.")
+                : tr("Select one torrent, enable controls and wait for pending actions.");
+        menu->addAction(hint)->setEnabled(false);
+        return;
+    }
+
+    const auto selected = m_table->selectionModel()->selectedRows();
+    const int row = (selected.size() == 1) ? selected.first().row() : -1;
+    const auto tier = m_model->index(row, 5).data();
+    for (const auto action : {Action::AddTracker, Action::EditTracker, Action::RemoveTracker})
+    {
+        auto *item = menu->addAction(RemoteControls::actionName(action) + u"…", this,
+                [this, action, row, target = m_target, revision]
+        {
+            if ((target == m_target) && (revision == m_model->trackerRevision()))
+                editTracker(action, row);
+        });
+        if (action != Action::AddTracker)
+            item->setEnabled(tier.isValid());
+    }
+}
+
+void RemoteDetails::editTracker(const Action action, const int row)
+{
+    auto *feed = qobject_cast<RemoteTransferFeed *>(&m_list.feed());
+    const auto revision = m_model->trackerRevision();
+    const auto valid = [this, feed, target = m_target, revision, row, action]
+    {
+        const auto rows = m_table->selectionModel()->selectedRows();
+        return m_online && feed && (m_target == target) && !revision.isEmpty() && (revision == m_model->trackerRevision())
+                && (m_list.selectedTargets() == QList<TransferTarget> {target}) && feed->contains(target)
+                && feed->canSubmit(action) && ((action == Action::AddTracker)
+                        || ((rows.size() == 1) && (rows.first().row() == row)));
+    };
+    if (!valid())
+        return;
+
+    const auto title = RemoteControls::actionName(action);
+    auto *dialog = new QDialog(this);
+    dialog->setObjectName(u"remoteTracker"_s);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(title);
+    dialog->setMinimumWidth(480);
+    auto *form = new QFormLayout(dialog);
+    const auto label = [form, dialog](const QString &text)
+    {
+        auto *line = new QLabel(dialog);
+        line->setTextFormat(Qt::PlainText);
+        line->setWordWrap(true);
+        line->setText(text);
+        form->addRow(line);
+        return line;
+    };
+    label(m_connection.serverLabel());
+    const auto name = m_list.currentIndex().siblingAtColumn(TransferListModel::TR_NAME).data().toString();
+    label(tr("Torrent — %1").arg(name))->setToolTip(m_target.id.toString());
+    if (action != Action::AddTracker)
+    {
+        const auto host = m_model->index(row, 0).data().toString();
+        const auto tier = m_model->index(row, 5).data().toString();
+        label(tr("Tracker %1 — %2 · Tier %3").arg(row + 1).arg(host, tier));
+    }
+
+    const bool remove = (action == Action::RemoveTracker);
+    QLineEdit *address = nullptr;
+    QLabel *destination = nullptr;
+    if (remove)
+        label(tr("Remove this tracker from the selected torrent? Removing its last tracker can prevent peer discovery."));
+    else
+    {
+        address = new QLineEdit(dialog);
+        address->setObjectName(u"trackerAddress"_s);
+        address->setMaxLength(4097);
+        address->setEchoMode(QLineEdit::Password);
+        address->setPlaceholderText(tr("Paste one HTTP, HTTPS or UDP tracker URL"));
+        form->addRow(tr("New tracker"), address);
+        auto *show = new QCheckBox(tr("Show new URL"), dialog);
+        form->addRow(show);
+        connect(show, &QCheckBox::toggled, dialog, [address](const bool visible)
+        {
+            address->setEchoMode(visible ? QLineEdit::Normal : QLineEdit::Password);
+        });
+        destination = label({});
+        label(tr("The server may announce this torrent to the new tracker. Only use trackers you trust, especially for private torrents."));
+    }
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    form->addRow(buttons);
+    auto *apply = buttons->button(QDialogButtonBox::Ok);
+    apply->setText(title);
+    apply->setEnabled(remove);
+    if (remove)
+        buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
+    if (address)
+    {
+        connect(address, &QLineEdit::textChanged, dialog, [apply, destination](const QString &text)
+        {
+            const bool allowed = Remote::validTracker(text);
+            apply->setEnabled(allowed);
+            destination->setText(allowed ? tr("New host — %1").arg(QUrl(text).host())
+                                         : tr("Enter one valid tracker URL without credentials or a fragment."));
+        });
+    }
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    connect(feed, &RemoteTransferFeed::retired, dialog, &QDialog::reject);
+    connect(&m_connection, &Remote::Connection::controlsRevoked, dialog, &QDialog::reject);
+    connect(m_model, &QAbstractItemModel::modelAboutToBeReset, dialog, &QDialog::reject);
+    connect(m_table->selectionModel(), &QItemSelectionModel::selectionChanged, dialog, &QDialog::reject);
+    connect(m_list.selectionModel(), &QItemSelectionModel::selectionChanged, dialog, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, [=, this]
+    {
+        if (!valid())
+            return dialog->reject();
+        Remote::Command change {action, {}, row, address ? address->text() : QString()};
+        change.trackerRevision = revision;
+        if (feed->submit(change, {m_target}))
+            dialog->accept();
+    });
+    dialog->open();
 }
 
 void RemoteDetails::setOnline(const bool online)
@@ -255,6 +416,7 @@ void RemoteDetails::hideEvent(QHideEvent *)
 
 void RemoteDetails::clear(const QString &message)
 {
+    m_trackers->hide();
     m_table->hide();
     m_model->replace(Detail::General, {});
     m_message->setText(message);

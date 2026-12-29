@@ -848,7 +848,7 @@ void SessionPanel::refresh()
     if (!Remote::isEnabled(Feature::Preferences))
         m_preferences->setToolTip(tr("Server preferences are disabled for this launch."));
     else
-        m_preferences->setToolTip(m_active && m_active->controlsEnabled() ? tr("Edit the server's speed limits.")
+        m_preferences->setToolTip(m_active && m_active->controlsEnabled() ? tr("Edit the server's speed limits and queueing settings.")
                 : tr("Enable controls to edit the server's speed limits."));
     m_preferences->setEnabled(m_page && !m_candidate && m_page->feed().canSubmit(Action::SetPreferences));
     m_controls->setVisible(m_active);
