@@ -1,6 +1,8 @@
 add_library(qbt_desktop STATIC
     connection.h
     connection.cpp
+    details.h
+    details.cpp
     maindata.h
     maindata.cpp
     profiles.h

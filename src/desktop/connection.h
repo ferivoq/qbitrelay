@@ -32,6 +32,7 @@
 #include <QObject>
 #include <QVersionNumber>
 
+#include "details.h"
 #include "maindata.h"
 #include "profiles.h"
 
@@ -129,12 +130,15 @@ namespace Remote
         void startSync();
         void setBackground(bool background);
         void acknowledge(const SyncToken &token, bool applied);
+        // An empty ID cancels the visible selection and resets its peer cursor.
+        void selectDetail(const QString &id = {}, Detail tab = Detail::General);
         void shutdown();
 
     signals:
         void changed(const Remote::ConnectionStatus &status);
         // Acknowledge only after the entire update has been applied on the receiver thread.
         void mainDataReceived(const Remote::SyncToken &token, const Remote::MainDataUpdate &update);
+        void detailReceived(const Remote::DetailRows &data);
         void drained();
 
     private:
@@ -145,6 +149,7 @@ namespace Remote
         ConnectionWorker *m_worker;
         ConnectionStatus m_status;
         quint64 m_generation = 0;
+        quint64 m_selection = 0;
     };
 }
 

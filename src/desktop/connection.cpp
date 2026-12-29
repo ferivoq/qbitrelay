@@ -162,6 +162,8 @@ namespace Remote
                 return recover();
 
             const bool first = !m_data.snapshot().rid || m_recovering;
+            if (m_data.pending()->full || m_data.pending()->removedTorrents.contains(m_detailId))
+                cancelDetail();
             m_data.commit();
             m_recovering = false;
             m_retries = 0;
@@ -169,10 +171,23 @@ namespace Remote
             if (first)
                 publish(State::Ready);
             schedulePoll();
+            readDetail();
+        }
+
+        void selectDetail(const SyncToken &token, const quint64 selection, const QString &id, const Detail tab)
+        {
+            cancelDetail();
+            if ((token.generation != m_generation) || (token.attempt != m_attempt) || !m_sync)
+                return;
+            m_selection = selection;
+            m_detailId = id;
+            m_tab = tab;
+            readDetail();
         }
 
         void close(const bool shutdown = false)
         {
+            cancelDetail();
             m_shutdown = shutdown;
             m_sync = false;
             m_poll->stop();
@@ -190,6 +205,7 @@ namespace Remote
         }
 
     signals:
+        void detailReceived(const Remote::SyncToken &token, quint64 selection, const Remote::DetailRows &result);
         void changed(const Remote::ConnectionStatus &status);
         void mainDataReceived(const Remote::SyncToken &token, const Remote::MainDataUpdate &update);
 
@@ -214,6 +230,7 @@ namespace Remote
 
         void recover()
         {
+            cancelDetail();
             m_data.discard();
             if (m_recovering)
                 return fail(Failure::UnexpectedResponse);
@@ -233,6 +250,7 @@ namespace Remote
         void clearTransport()
         {
             m_poll->stop();
+            cancelDetail();
             m_data = {};
             m_recovering = false;
             if (auto *reply = std::exchange(m_reply, nullptr))
@@ -296,6 +314,87 @@ namespace Remote
             m_retry->start(delay);
         }
 
+        static QNetworkRequest makeRequest(const QUrl &url, const bool json)
+        {
+            QNetworkRequest req {url};
+            req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+            req.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
+            req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+            req.setRawHeader("Accept", json ? "application/json" : "text/plain");
+            req.setRawHeader("Origin", url.adjusted(QUrl::RemovePath).toEncoded());
+            if (url.scheme() == u"https")
+            {
+                auto ssl = req.sslConfiguration();
+                ssl.setPeerVerifyMode(QSslSocket::VerifyPeer);
+                req.setSslConfiguration(ssl);
+            }
+
+            return req;
+        }
+
+        void cancelDetail()
+        {
+            if (auto *reply = std::exchange(m_detailReply, nullptr))
+            {
+                reply->disconnect(this);
+                reply->abort();
+                reply->deleteLater();
+            }
+            m_detailBody.clear();
+            m_detailReader = {};
+            m_detailId.clear();
+        }
+
+        void unavailable()
+        {
+            cancelDetail();
+            emit detailReceived(currentToken(), m_selection, {});
+        }
+
+        void readDetail()
+        {
+            if (m_detailId.isEmpty() || m_detailReply || !m_sync || m_recovering || m_data.pending())
+                return;
+            if (!m_data.snapshot().torrents.contains(m_detailId))
+                return unavailable();
+
+            const auto url = m_profile.endpoint.resolved(QUrl(m_detailReader.resource(m_tab, m_detailId)));
+            auto request = makeRequest(url, true);
+            request.setTransferTimeout(m_options.timeoutMs);
+            auto *reply = m_manager->get(request);
+            m_detailReply = reply;
+            reply->setReadBufferSize(64 * 1024);
+            QTimer::singleShot(m_options.timeoutMs, reply, [this, reply]
+            {
+                if (m_detailReply == reply)
+                    unavailable();
+            });
+            connect(reply, &QNetworkReply::readyRead, this, &ConnectionWorker::consumeDetail);
+            connect(reply, &QNetworkReply::finished, this, [this, reply]
+            {
+                if ((reply->error() != QNetworkReply::NoError)
+                        || (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200))
+                    return unavailable();
+                consumeDetail();
+                if (m_detailReply != reply)
+                    return;
+                m_detailReply = nullptr;
+                reply->deleteLater();
+                auto result = m_detailReader.parse(m_tab, std::exchange(m_detailBody, {}));
+                if (!result.available)
+                    return unavailable();
+                emit detailReceived(currentToken(), m_selection, result);
+            });
+        }
+
+        void consumeDetail()
+        {
+            constexpr int limit = 16 * 1024 * 1024;
+            if (m_detailReply->bytesAvailable() > (limit - m_detailBody.size()))
+                return unavailable();
+            m_detailBody += m_detailReply->readAll();
+        }
+
         void request(const Request type)
         {
             Q_ASSERT(!m_reply);
@@ -306,19 +405,7 @@ namespace Remote
             QUrl url = m_profile.endpoint.resolved(QUrl(path(type)));
             if (type == Request::MainData)
                 url.setQuery(u"rid=%1"_s.arg(m_recovering ? 0 : m_data.snapshot().rid));
-            QNetworkRequest req {url};
-            req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-            req.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
-            req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
-            req.setRawHeader("Accept", (type == Request::MainData) ? "application/json" : "text/plain");
-            req.setRawHeader("Origin", url.adjusted(QUrl::RemovePath).toEncoded());
-            if (url.scheme() == u"https")
-            {
-                auto ssl = req.sslConfiguration();
-                ssl.setPeerVerifyMode(QSslSocket::VerifyPeer);
-                req.setSslConfiguration(ssl);
-            }
-
+            auto req = makeRequest(url, type == Request::MainData);
             const int timeout = (type == Request::Logout) ? std::min(1000, m_options.timeoutMs) : m_options.timeoutMs;
             req.setTransferTimeout(timeout);
             if ((type == Request::Login) || (type == Request::Logout))
@@ -486,6 +573,12 @@ namespace Remote
         QTimer *const m_retry;
         QTimer *const m_poll;
         MainData m_data;
+        DetailReader m_detailReader;
+        Detail m_tab = Detail::General;
+        QNetworkReply *m_detailReply = nullptr;
+        QByteArray m_detailBody;
+        QString m_detailId;
+        quint64 m_selection = 0;
         quint64 m_sequence = 0;
         bool m_sync = false;
         bool m_recovering = false;
@@ -526,6 +619,13 @@ Connection::Connection(ProfileStore &profiles, QObject *parent, ConnectionOption
     {
         if ((token.generation == m_generation) && (token.attempt == m_status.attempt) && (token.profileId == m_status.profileId))
             emit mainDataReceived(token, update);
+    });
+    connect(m_worker, &ConnectionWorker::detailReceived, this
+            , [this](const SyncToken &token, const quint64 selection, const DetailRows &result)
+    {
+        if ((selection == m_selection) && (m_status.state == State::Ready)
+                && (token.generation == m_generation) && (token.attempt == m_status.attempt))
+            emit detailReceived(result);
     });
     connect(&profiles, &ProfileStore::invalidated, this, [this](const QUuid &id)
     {
@@ -640,6 +740,19 @@ void Connection::acknowledge(const SyncToken &token, const bool applied)
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, token, applied]
     {
         worker->acknowledge(token, applied);
+    }, Qt::QueuedConnection);
+}
+
+void Connection::selectDetail(const QString &id, const Detail tab)
+{
+    ++m_selection;
+    if (!m_worker || (m_status.state != State::Ready))
+        return;
+
+    const SyncToken token {m_status.profileId, m_generation, m_status.attempt};
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, token, selection = m_selection, id, tab]
+    {
+        worker->selectDetail(token, selection, id, tab);
     }, Qt::QueuedConnection);
 }
 

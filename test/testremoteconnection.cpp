@@ -463,6 +463,66 @@ private slots:
         QCOMPARE(f.server.requests.size(), 5);
     }
 
+    void detailSelection()
+    {
+        Fixture f;
+        QVERIFY(f.init());
+        const QString key(40, u'a');
+        const Response full {200, R"({"rid":77,"full_update":true,"server_state":{"refresh_interval":5000},)"
+                R"("torrents":{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{"name":"preview","state":"downloading"}}})"};
+        f.server.responses = {LOGIN, API, APP, full,
+                {200, R"({"rid":21,"full_update":true,"peers":{"one":{"client":"a","port":12},"two":{"client":"b"}}})"},
+                {200, R"({"rid":78})"},
+                {200, R"({"rid":22,"peers":{"one":{"port":34}},"peers_removed":["two"]})"},
+                {200, R"({"save_path":"late"})", {}, 450}, {200, "[0,0,1,2,2]"},
+                {302, {}, "Location: /other\r\n"}, {204}};
+        Connection connection {f.profiles};
+        connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token)
+        {
+            connection.acknowledge(token, true);
+        });
+        connection.open(f.profile.id, f.password);
+        QTRY_COMPARE(connection.status().state, State::Negotiated);
+        connection.startSync();
+        QTRY_COMPARE(connection.status().state, State::Ready);
+        const auto &requests = f.server.requests;
+        QSignalSpy details {&connection, &Connection::detailReceived};
+        connection.selectDetail(key, Detail::Peers);
+        QTRY_COMPARE(details.size(), 1);
+        QVERIFY(requests.last().line.endsWith("&rid=0 HTTP/1.1"));
+        QVERIFY(requests.last().headers.value("cookie") == requests.at(3).headers.value("cookie"));
+        connection.refresh();
+        QTRY_COMPARE(details.size(), 2);
+        QVERIFY(requests.at(5).line.contains("maindata?rid=77 "));
+        QVERIFY(requests.at(6).line.endsWith("&rid=21 HTTP/1.1"));
+        const auto peers = details.last().first().value<DetailRows>();
+        QCOMPARE(peers.rows.size(), 1);
+        QCOMPARE(peers.rows.first().at(1).toInt(), 34);
+        QCOMPARE(peers.rows.first().at(2).toString(), u"a"_s);
+        connection.selectDetail(key, Detail::General);
+        QTRY_COMPARE(requests.size(), 8);
+        connection.selectDetail(key, Detail::Pieces);
+        QTRY_COMPARE(details.size(), 3);
+        const auto pieces = details.last().first().value<DetailRows>();
+        QCOMPARE(pieces.rows.size(), 3);
+        QCOMPARE(pieces.rows.last().first().toInt(), 3);
+        QTest::qWait(500);
+        QCOMPARE(details.size(), 3);
+        connection.selectDetail(key, Detail::Files);
+        QTRY_COMPARE(details.size(), 4);
+        QVERIFY(!details.last().first().value<DetailRows>().available);
+        connection.selectDetail(QString(40, u'b'), Detail::Peers);
+        QTRY_COMPARE(details.size(), 5);
+        QVERIFY(!details.last().first().value<DetailRows>().available);
+        QCOMPARE(requests.size(), 10);
+        QCOMPARE(connection.status().state, State::Ready);
+        QSignalSpy drained {&connection, &Connection::drained};
+        connection.shutdown();
+        QTRY_COMPARE(drained.size(), 1);
+        QCOMPARE(requests.size(), 11);
+        QVERIFY(requests.last().line.startsWith("POST /proxy/qbt/api/v2/auth/logout "));
+    }
+
     void syncAcknowledgement()
     {
         Fixture f;
@@ -779,6 +839,23 @@ private slots:
         connection.startSync();
         QTRY_VERIFY_WITH_TIMEOUT(((frames >= 2) && haveRow && haveCategory) || (connection.status().state == State::Failed), 12000);
         QCOMPARE(connection.status().state, State::Ready);
+        QSignalSpy detail {&connection, &Connection::detailReceived};
+        for (const auto tab : {Detail::General, Detail::Files, Detail::Trackers, Detail::Peers, Detail::WebSeeds, Detail::Pieces})
+        {
+            detail.clear();
+            connection.selectDetail(id, tab);
+            QTRY_VERIFY_WITH_TIMEOUT(!detail.isEmpty(), 5000);
+            const auto response = detail.first().first().value<DetailRows>();
+            QVERIFY2(response.available, qPrintable(QString::number(static_cast<int>(tab))));
+            if (tab == Detail::Files)
+            {
+                QCOMPARE(response.rows.size(), 1);
+                QCOMPARE(response.rows.first().first().toString(), u"sample.bin"_s);
+            }
+            if (tab == Detail::Pieces)
+                QCOMPARE(response.rows.size(), 1);
+        }
+        connection.selectDetail();
         QSignalSpy drained {&connection, &Connection::drained};
         connection.shutdown();
         QTRY_COMPARE(drained.size(), 1);
