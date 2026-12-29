@@ -166,7 +166,7 @@ void TransferFeed::remove(const BitTorrent::TorrentID &id)
         return;
 
     const int index = m_index.value(id).row;
-    emit aboutToRemove(index);
+    emit aboutToRemove(index, index);
     m_index.remove(id);
     const auto row = m_rows.takeAt(index);
     m_counts.adjust(row, -1);
@@ -174,5 +174,50 @@ void TransferFeed::remove(const BitTorrent::TorrentID &id)
         m_index[m_rows.at(i).id].row = i;
     emit removed();
     emit rowRemoved(row);
+    emit batchFinished();
+}
+
+void TransferFeed::removeBatch(const QSet<BitTorrent::TorrentID> &ids)
+{
+    const auto count = std::ranges::count_if(ids, [this](const auto &id) { return hasRow(id); });
+    if (count == 0)
+        return;
+    if (count == 1)
+    {
+        remove(*std::ranges::find_if(ids, [this](const auto &id) { return hasRow(id); }));
+        return;
+    }
+
+    // Group scattered removals at the end so the source index and sorted proxy
+    // only have to process one structural change. Keep the surviving order.
+    const int first = m_rows.size() - count;
+    if (first > 0)
+    {
+        emit aboutToReorder();
+        std::stable_partition(m_rows.begin(), m_rows.end(), [&ids](const TransferRow &row)
+        {
+            return !ids.contains(row.id);
+        });
+        QList<int> newPositions(m_rows.size());
+        for (int i = 0; i < m_rows.size(); ++i)
+        {
+            auto &position = m_index[m_rows.at(i).id];
+            newPositions[position.row] = i;
+            position.row = i;
+        }
+        emit reordered(newPositions);
+    }
+
+    emit aboutToRemove(first, m_rows.size() - 1);
+    const auto retired = m_rows.sliced(first);
+    m_rows.resize(first);
+    for (const auto &row : retired)
+    {
+        m_index.remove(row.id);
+        m_counts.adjust(row, -1);
+    }
+    emit removed();
+    for (const auto &row : retired)
+        emit rowRemoved(row);
     emit batchFinished();
 }

@@ -132,7 +132,9 @@ public:
 signals:
     void aboutToInsert(int first, int last);
     void inserted();
-    void aboutToRemove(int index);
+    void aboutToReorder();
+    void reordered(const QList<int> &newPositions);
+    void aboutToRemove(int first, int last);
     void removed();
     void rowsChanged(int first, int last);
 
@@ -151,6 +153,7 @@ protected:
     void upsert(QList<TransferRow> rows);
     void rekey(const BitTorrent::TorrentID &previous, TransferRow row);
     void remove(const BitTorrent::TorrentID &id);
+    void removeBatch(const QSet<BitTorrent::TorrentID> &ids);
 
 private:
     virtual bool execute(TransferAction action, const QList<TransferTarget> &targets, const QString &value) = 0;

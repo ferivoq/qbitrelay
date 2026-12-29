@@ -127,9 +127,23 @@ TransferListModel::TransferListModel(TransferFeed &feed, QObject *parent)
         beginInsertRows({}, first, last);
     });
     connect(&feed, &TransferFeed::inserted, this, [this] { endInsertRows(); });
-    connect(&feed, &TransferFeed::aboutToRemove, this, [this](const int row)
+    connect(&feed, &TransferFeed::aboutToReorder, this, [this]
     {
-        beginRemoveRows({}, row, row);
+        emit layoutAboutToBeChanged();
+    });
+    connect(&feed, &TransferFeed::reordered, this, [this](const QList<int> &positions)
+    {
+        const auto previous = persistentIndexList();
+        QModelIndexList current;
+        current.reserve(previous.size());
+        for (const QModelIndex &item : previous)
+            current.append(index(positions.at(item.row()), item.column()));
+        changePersistentIndexList(previous, current);
+        emit layoutChanged();
+    });
+    connect(&feed, &TransferFeed::aboutToRemove, this, [this](const int first, const int last)
+    {
+        beginRemoveRows({}, first, last);
     });
     connect(&feed, &TransferFeed::removed, this, [this] { endRemoveRows(); });
     connect(&feed, &TransferFeed::rowsChanged, this, [this](const int first, const int last)

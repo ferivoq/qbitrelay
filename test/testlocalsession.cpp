@@ -203,6 +203,7 @@ namespace
     public:
         using TransferFeed::rekey;
         using TransferFeed::remove;
+        using TransferFeed::removeBatch;
         using TransferFeed::upsert;
 
         QStringList categories() const override { return {CATEGORY, CATEGORY + u"/child"_s}; }
@@ -412,6 +413,55 @@ private slots:
         feed.upsert({second});
         QVERIFY(!feed.dispatch(TransferAction::Start, {feed.target(0), replacement}));
         QCOMPARE(feed.calls, 3);
+        QCOMPARE(reset.size(), 0);
+    }
+
+    void testScatteredRemovals() const
+    {
+        const QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const LocalProfile profile {root, {}};
+        Preferences::initInstance();
+        UIThemeManager::initInstance();
+        const auto cleanup = qScopeGuard([]
+        {
+            UIThemeManager::freeInstance();
+            Preferences::freeInstance();
+        });
+
+        FakeFeed feed;
+        TransferListModel model {feed};
+        TransferListSortModel proxy;
+        proxy.setSourceModel(&model);
+        proxy.sort(TransferListModel::TR_NAME, Qt::DescendingOrder);
+        QAbstractItemModelTester sourceTester {&model};
+        QAbstractItemModelTester proxyTester {&proxy};
+        QItemSelectionModel selection {&proxy};
+        QSignalSpy reset {&model, &QAbstractItemModel::modelReset};
+        QSignalSpy removed {&model, &QAbstractItemModel::rowsRemoved};
+        QSignalSpy finished {&feed, &TransferFeed::batchFinished};
+        feed.upsert({makeRow(1), makeRow(2), makeRow(3), makeRow(4), makeRow(5)});
+        const auto target = feed.target(3);
+        const auto deleted = feed.target(0);
+        const QPersistentModelIndex kept {model.index(3, TransferListModel::TR_NAME)};
+        const QPersistentModelIndex gone {model.index(2, TransferListModel::TR_NAME)};
+        selection.select(proxy.mapFromSource(kept), QItemSelectionModel::Select);
+        selection.select(proxy.mapFromSource(gone), QItemSelectionModel::Select);
+        finished.clear();
+        feed.removeBatch({deleted.id, makeRow(3).id, makeRow(5).id, makeRow(99).id});
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(removed.size(), 1);
+        QCOMPARE(model.rowCount(), 2);
+        QCOMPARE(kept.row(), 1);
+        QCOMPARE(feed.target(1), target);
+        QVERIFY(!gone.isValid());
+        QVERIFY(!feed.contains(deleted));
+        QCOMPARE(selection.selectedIndexes(), QModelIndexList {proxy.mapFromSource(kept)});
+        QCOMPARE(feed.counts().statuses[TorrentFilter::Stopped], 2);
+        feed.removeBatch({makeRow(2).id, target.id});
+        QVERIFY(!kept.isValid());
+        QVERIFY(!selection.hasSelection());
+        QCOMPARE(model.rowCount(), 0);
         QCOMPARE(reset.size(), 0);
     }
 
