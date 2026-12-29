@@ -1,0 +1,268 @@
+/*
+ * qBitRelay remote desktop
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ *
+ * In addition, as a special exception, the copyright holders give permission to
+ * link this program with the OpenSSL project's "OpenSSL" library (or with
+ * modified versions of it that use the same license as the "OpenSSL" library),
+ * and distribute the linked executables. You must obey the GNU General Public
+ * License in all respects for all of the code used other than "OpenSSL".  If you
+ * modify file(s), you may extend this exception to your version of the file(s),
+ * but you are not obligated to do so. If you do not wish to do so, delete this
+ * exception statement from your version.
+ */
+
+#include "remotecontrols.h"
+
+#include <QCheckBox>
+#include <QCursor>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QInputDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPushButton>
+
+#include "remotetransferfeed.h"
+#include "transferlistwidget.h"
+
+using namespace Qt::Literals::StringLiterals;
+using Remote::Action;
+using Remote::Outcome;
+
+QString RemoteControls::actionName(const Action action)
+{
+    switch (action)
+    {
+    case Action::Start: return tr("Start");
+    case Action::Stop: return tr("Stop");
+    case Action::QueueUp: return tr("Move up");
+    case Action::QueueDown: return tr("Move down");
+    case Action::QueueTop: return tr("Move to top");
+    case Action::QueueBottom: return tr("Move to bottom");
+    case Action::Recheck: return tr("Force recheck");
+    case Action::Reannounce: return tr("Force reannounce");
+    case Action::DownloadLimit: return tr("Download limit");
+    case Action::UploadLimit: return tr("Upload limit");
+    case Action::AddTag: return tr("Add tag");
+    case Action::RemoveTag: return tr("Remove tag");
+    case Action::FilePriority: return tr("File priority");
+    case Action::AddMagnet: return tr("Add magnet");
+    case Action::UploadTorrent: return tr("Upload torrent");
+    case Action::PauseSession: return tr("Pause server session");
+    case Action::ResumeSession: return tr("Resume server session");
+    }
+    Q_UNREACHABLE();
+}
+
+QString RemoteControls::describe(const Remote::CommandResult &result)
+{
+    switch (result.outcome)
+    {
+    case Outcome::Sending: return tr("Waiting for server…");
+    case Outcome::Invalid: return tr("Not sent. Check the selection and input (maximum 100 items).");
+    case Outcome::Duplicate: return tr("Already on this server. Nothing sent.");
+    case Outcome::Rejected: return tr("Server rejected the request.");
+    case Outcome::Accepted: return tr("Accepted by server. Result unconfirmed.");
+    case Outcome::Pending: return tr("Add pending. Check the list before trying again.");
+    case Outcome::Confirmed: return tr("Confirmed");
+    case Outcome::Partial: return tr("%1 of %2 confirmed. Check the remaining items.")
+            .arg(result.total - result.unconfirmed.size()).arg(result.total);
+    case Outcome::Unknown: return tr("Outcome unknown. Check the server before trying again.");
+    }
+    Q_UNREACHABLE();
+}
+
+void RemoteControls::menu(TransferListWidget &list, RemoteTransferFeed &feed)
+{
+    const auto targets = list.selectedTargets();
+    if (targets.isEmpty())
+        return;
+
+    auto *menu = new QMenu(&list);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->setToolTipsVisible(true);
+    if (!feed.canSubmit(Action::Start) || (targets.size() > Remote::Command::MAX_TARGETS))
+    {
+        menu->addAction((targets.size() > Remote::Command::MAX_TARGETS) ? tr("Select up to 100 torrents")
+                : tr("Enable controls on a connected server and wait for pending actions"))->setEnabled(false);
+        menu->popup(QCursor::pos());
+        return;
+    }
+
+    const auto add = [&list, &feed, targets](QMenu *parent, const Action action)
+    {
+        const auto title = actionName(action);
+        auto *item = parent->addAction(title, &feed, [&list, &feed, targets, action, title]
+        {
+            if (!feed.canSubmit(action))
+                return;
+            if ((action == Action::DownloadLimit) || (action == Action::UploadLimit))
+            {
+                auto *dialog = new QInputDialog(&list);
+                dialog->setAttribute(Qt::WA_DeleteOnClose);
+                dialog->setWindowTitle(title);
+                dialog->setLabelText(tr("Per torrent in KiB/s (0 for unlimited)"));
+                dialog->setInputMode(QInputDialog::IntInput);
+                dialog->setIntRange(0, 2097151);
+                QObject::connect(dialog, &QInputDialog::intValueSelected, &feed, [&feed, action, targets](const int value)
+                {
+                    feed.submit({action, {}, value * 1024}, targets);
+                });
+                dialog->open();
+            }
+            else if ((action == Action::AddTag) || (action == Action::RemoveTag))
+            {
+                auto *dialog = new QInputDialog(&list);
+                dialog->setAttribute(Qt::WA_DeleteOnClose);
+                dialog->setWindowTitle(title);
+                dialog->setLabelText(tr("One tag (no commas)"));
+                QStringList tags;
+                for (const auto &tag : feed.tags())
+                    tags.append(tag.toString());
+                tags.sort(Qt::CaseInsensitive);
+                tags.prepend(QString());
+                dialog->setComboBoxItems(tags);
+                dialog->setComboBoxEditable(true);
+                QObject::connect(dialog, &QInputDialog::textValueSelected, &feed, [&feed, action, targets](const QString &text)
+                {
+                    feed.submit({action, {}, 0, text.trimmed()}, targets);
+                });
+                dialog->open();
+            }
+            else if (action == Action::Recheck)
+            {
+                auto *dialog = new QMessageBox(QMessageBox::Question, title, tr("Recheck the selected torrents on the server?"),
+                        QMessageBox::Yes | QMessageBox::No, &list);
+                dialog->setDefaultButton(QMessageBox::No);
+                dialog->setAttribute(Qt::WA_DeleteOnClose);
+                QObject::connect(dialog, &QMessageBox::finished, &feed, [&feed, action, targets](const int answer)
+                {
+                    if (answer == QMessageBox::Yes)
+                        feed.submit({action}, targets);
+                });
+                dialog->open();
+            }
+            else
+                feed.submit({action}, targets);
+        });
+        item->setEnabled(feed.canSubmit(action));
+    };
+
+    add(menu, Action::Start);
+    add(menu, Action::Stop);
+    auto *queue = menu->addMenu(tr("Queue"));
+    if (!feed.canSubmit(Action::QueueUp))
+    {
+        queue->setEnabled(false);
+        queue->menuAction()->setToolTip(tr("Queueing is disabled or unavailable on this server."));
+    }
+    for (const auto action : {Action::QueueTop, Action::QueueUp, Action::QueueDown, Action::QueueBottom})
+        add(queue, action);
+    menu->addSeparator();
+    for (const auto action : {Action::DownloadLimit, Action::UploadLimit, Action::AddTag, Action::RemoveTag})
+        add(menu, action);
+    menu->addSeparator();
+    add(menu, Action::Recheck);
+    add(menu, Action::Reannounce);
+    menu->popup(QCursor::pos());
+}
+
+void RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QString &server, const bool upload)
+{
+    const auto action = upload ? Action::UploadTorrent : Action::AddMagnet;
+    if (!feed.canSubmit(action))
+        return;
+
+    auto *dialog = new QDialog(parent);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("%1 — %2").arg(actionName(action), server));
+    auto *form = new QFormLayout(dialog);
+    auto *target = new QLabel(dialog);
+    target->setTextFormat(Qt::PlainText);
+    target->setText(tr("Server — %1").arg(server));
+    form->addRow(target);
+    auto *source = new QLineEdit(dialog);
+    source->setObjectName(u"remoteSource"_s);
+    source->setMinimumWidth(360);
+    if (upload)
+    {
+        auto *choose = new QPushButton(tr("Choose .torrent…"), dialog);
+        source->setReadOnly(true);
+        form->addRow(choose, source);
+        QObject::connect(choose, &QPushButton::clicked, dialog, [dialog, source]
+        {
+            auto *picker = new QFileDialog(dialog, tr("Select a local torrent file"), {}, tr("Torrent files (*.torrent)"));
+            picker->setAttribute(Qt::WA_DeleteOnClose);
+            picker->setFileMode(QFileDialog::ExistingFile);
+            QObject::connect(picker, &QFileDialog::fileSelected, source, &QLineEdit::setText);
+            picker->open();
+        });
+        form->addRow(new QLabel(tr("Only the torrent metadata is uploaded. The original file stays on this computer."), dialog));
+    }
+    else
+    {
+        source->setPlaceholderText(u"magnet:?xt=urn:btih:…"_s);
+        form->addRow(tr("Magnet link"), source);
+    }
+    auto *path = new QLineEdit(dialog);
+    path->setMaxLength(4096);
+    path->setPlaceholderText(tr("Leave empty for server defaults"));
+    form->addRow(tr("Server save path"), path);
+    auto *stopped = new QCheckBox(tr("Add stopped"), dialog);
+    stopped->setChecked(true);
+    form->addRow(stopped);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    form->addRow(buttons);
+    auto *send = buttons->button(QDialogButtonBox::Ok);
+    send->setText(upload ? tr("Upload to server") : tr("Add to server"));
+    send->setEnabled(false);
+    QObject::connect(source, &QLineEdit::textChanged, dialog, [send, upload](const QString &text)
+    {
+        send->setEnabled(upload ? !text.isEmpty() : text.trimmed().startsWith(u"magnet:?"));
+    });
+    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [&feed, action, source, path, stopped, dialog]
+    {
+        const auto input = (action == Action::UploadTorrent) ? source->text() : source->text().trimmed();
+        if (feed.submit({action, {}, 0, input, {}, path->text(), stopped->isChecked()}))
+            dialog->accept();
+        else
+            QMessageBox::warning(dialog, tr("Not sent"), tr("Check the server connection and enable controls."));
+    });
+    dialog->open();
+}
+
+void RemoteControls::changeSession(QWidget *parent, RemoteTransferFeed &feed, const QString &server, const bool pause)
+{
+    const auto action = pause ? Action::PauseSession : Action::ResumeSession;
+    if (!feed.canSubmit(action))
+        return;
+    auto *dialog = new QMessageBox(QMessageBox::Question, actionName(action), {}, QMessageBox::Yes | QMessageBox::No, parent);
+    dialog->setTextFormat(Qt::PlainText);
+    dialog->setText((pause ? tr("Pause the entire session on %1?") : tr("Resume the entire session on %1?")).arg(server));
+    dialog->setDefaultButton(QMessageBox::No);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    QObject::connect(dialog, &QDialog::finished, &feed, [&feed, action](const int answer)
+    {
+        if (answer == QMessageBox::Yes)
+            feed.submit({action});
+    });
+    dialog->open();
+}

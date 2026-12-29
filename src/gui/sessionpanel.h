@@ -33,11 +33,13 @@
 #include "desktop/profiles.h"
 
 class IGUIApplication;
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QPushButton;
 class QStackedWidget;
 class RemotePage;
+class RemoteTransferFeed;
 class TransferListWidget;
 
 namespace Remote
@@ -56,11 +58,15 @@ public:
     ~SessionPanel() override;
 
     TransferListWidget *remoteList() const;
+    RemoteTransferFeed *remoteFeed() const;
+    void addRemote(bool upload);
+    void changeRemoteSession(bool pause);
     QString remoteTitle() const;
     bool shutdown();
 
 signals:
     void bindingChanged();
+    void controlsChanged();
     void drained();
 
 private:
@@ -80,6 +86,8 @@ private:
     Remote::MemorySecrets m_secrets;
     Remote::ProfileStore m_profiles;
     QComboBox *m_selector;
+    QCheckBox *m_controls;
+    QComboBox *m_results;
     QLabel *m_status;
     QLabel *m_notice;
     QPushButton *m_manage;

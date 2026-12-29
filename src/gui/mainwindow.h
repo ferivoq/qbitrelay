@@ -207,6 +207,7 @@ private:
     void showFiltersSidebar(bool show);
     void applyTransferListFilter();
     void updateSessionActions();
+    void updateRemoteActions();
     void refreshWindowTitle();
     void refreshTrayIconTooltip();
 

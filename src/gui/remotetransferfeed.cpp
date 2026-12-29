@@ -203,6 +203,68 @@ namespace
     }
 }
 
+namespace
+{
+    std::optional<Remote::Action> remoteAction(const TransferAction action)
+    {
+        switch (action)
+        {
+        case TransferAction::Start: return Remote::Action::Start;
+        case TransferAction::Stop: return Remote::Action::Stop;
+        case TransferAction::QueueUp: return Remote::Action::QueueUp;
+        case TransferAction::QueueDown: return Remote::Action::QueueDown;
+        case TransferAction::QueueTop: return Remote::Action::QueueTop;
+        case TransferAction::QueueBottom: return Remote::Action::QueueBottom;
+        case TransferAction::Recheck: return Remote::Action::Recheck;
+        case TransferAction::Reannounce: return Remote::Action::Reannounce;
+        case TransferAction::AddTag: return Remote::Action::AddTag;
+        case TransferAction::RemoveTag: return Remote::Action::RemoveTag;
+        default: return {};
+        }
+    }
+}
+
+void RemoteTransferFeed::bind(Remote::Connection *connection, const Remote::SyncToken &token)
+{
+    m_connection = connection;
+    m_token = token;
+}
+
+bool RemoteTransferFeed::supports(const TransferAction action) const
+{
+    const auto mapped = remoteAction(action);
+    return mapped && canSubmit(*mapped);
+}
+
+bool RemoteTransferFeed::canSubmit(const Remote::Action action) const
+{
+    return m_connection && m_connection->controlsEnabled() && !m_connection->commandPending()
+            && Remote::supportsCommand(action, m_connection->status().server.apiVersion, m_statistics);
+}
+
+bool RemoteTransferFeed::execute(const TransferAction action, const QList<TransferTarget> &targets, const QString &value)
+{
+    const auto mapped = remoteAction(action);
+    return mapped && submit({*mapped, {}, 0, value}, targets);
+}
+
+bool RemoteTransferFeed::submit(Remote::Command command, const QList<TransferTarget> &targets)
+{
+    if (!canSubmit(command.action) || m_pending.rid || !command.targets.isEmpty())
+        return false;
+
+    for (const auto &target : targets)
+    {
+        if (!contains(target))
+            return false;
+        const QString key = target.id.toString();
+        command.targets.append({key, m_incarnations.value(key)});
+        if (command.targets.size() > Remote::Command::MAX_TARGETS)
+            break; // The worker rejects the entire oversized batch.
+    }
+    return m_connection->submit(m_token, command);
+}
+
 TagSet RemoteTransferFeed::tags() const
 {
     TagSet result;
@@ -310,6 +372,7 @@ void RemoteTransferFeed::apply(const Remote::MainDataUpdate &update)
         const auto id = BitTorrent::TorrentID::fromString(key);
         if (const auto *row = findRow(id))
             changeRefs(*row, -1);
+        m_incarnations.remove(key);
         removed.insert(id);
         changed.remove(key);
     }
@@ -329,6 +392,8 @@ void RemoteTransferFeed::applySlice()
         const auto *old = findRow(id);
         if (!old && (it == m_pending.torrents.cend()))
             continue;
+        if (it != m_pending.torrents.cend())
+            m_incarnations.insert(key, it->incarnation);
         auto row = (it != m_pending.torrents.cend()) ? project(id, it.value()) : *old;
         if (!old || (row.category != old->category) || (row.tags != old->tags))
         {

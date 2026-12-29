@@ -63,6 +63,7 @@
 #include "mainwindow.h"
 #include "optionsdialog.h"
 #include "previewselectdialog.h"
+#include "remotetransferfeed.h"
 #include "speedlimitdialog.h"
 #include "torrentcategorydialog.h"
 #include "torrentcontentlayoutdialog.h"
@@ -245,6 +246,9 @@ QModelIndex TransferListWidget::mapToSource(const QModelIndex &index) const
 
 void TransferListWidget::torrentDoubleClicked()
 {
+    if (!isLocal())
+        return;
+
     const QModelIndexList selectedIndexes = selectionModel()->selectedRows();
     if ((selectedIndexes.size() != 1) || !selectedIndexes.first().isValid())
         return;
@@ -300,6 +304,9 @@ QList<TransferTarget> TransferListWidget::selectedTargets() const
 
 QList<TransferTarget> TransferListWidget::visibleTargets() const
 {
+    if (qobject_cast<RemoteTransferFeed *>(&m_feed))
+        return {};
+
     QList<TransferTarget> targets;
     targets.reserve(m_sortFilterModel->rowCount());
     for (int i = 0; i < m_sortFilterModel->rowCount(); ++i)
@@ -688,6 +695,21 @@ void TransferListWidget::recheckSelectedTorrents()
     const auto targets = selectedTargets();
     if (targets.isEmpty() || !m_feed.supports(TransferAction::Recheck))
         return;
+
+    if (!isLocal())
+    {
+        auto *dialog = new QMessageBox(QMessageBox::Question, tr("Recheck confirmation"),
+                tr("Recheck the selected torrents on the server?"), QMessageBox::Yes | QMessageBox::No, this);
+        dialog->setDefaultButton(QMessageBox::No);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        connect(dialog, &QMessageBox::finished, this, [this, targets](const int answer)
+        {
+            if (answer == QMessageBox::Yes)
+                m_feed.dispatch(TransferAction::Recheck, targets);
+        });
+        dialog->open();
+        return;
+    }
 
     if (Preferences::instance()->confirmTorrentRecheck())
     {

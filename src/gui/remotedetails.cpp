@@ -30,12 +30,14 @@
 #include <QAbstractProxyModel>
 #include <QHeaderView>
 #include <QLabel>
+#include <QMenu>
 #include <QTabBar>
 #include <QTableView>
 #include <QVBoxLayout>
 
 #include "base/utils/misc.h"
 #include "desktop/connection.h"
+#include "remotetransferfeed.h"
 #include "transferlistwidget.h"
 
 using namespace Qt::Literals::StringLiterals;
@@ -48,8 +50,11 @@ class RemoteDetailsModel final : public QAbstractTableModel
 public:
     using QAbstractTableModel::QAbstractTableModel;
 
+    const QList<int> &fileIds() const { return m_fileIds; }
+
     void replace(const Detail tab, const Remote::DetailRows &data)
     {
+        m_fileIds = data.fileIds;
         // Preserve the viewport while a large files or peers tab refreshes.
         if ((tab == m_tab) && !data.rows.isEmpty() && (m_rows.size() == data.rows.size()))
         {
@@ -110,6 +115,17 @@ public:
             return Utils::Misc::friendlyUnit(value.toLongLong());
         if (((m_tab == Detail::Files) && (column == 2)) || ((m_tab == Detail::Peers) && (column == 3)))
             return tr("%1%").arg(value.toDouble() * 100, 0, 'f', 1);
+        if ((m_tab == Detail::Files) && (column == 3))
+        {
+            switch (value.toInt())
+            {
+            case 0: return tr("Do not download");
+            case 1: return tr("Normal");
+            case 6: return tr("High");
+            case 7: return tr("Maximum");
+            default: return tr("Unknown");
+            }
+        }
         if ((m_tab == Detail::Peers) && (column >= 4))
             return Utils::Misc::friendlyUnit(value.toLongLong(), true);
         if ((m_tab == Detail::Pieces) && (column == 2))
@@ -126,6 +142,7 @@ private:
     Detail m_tab = Detail::General;
     QStringList m_headers;
     QList<QVariantList> m_rows;
+    QList<int> m_fileIds;
 };
 
 RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget &list, QWidget *parent)
@@ -150,6 +167,45 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
     m_tabs->addTab(tr("Web Seeds"));
     m_tabs->addTab(tr("Pieces"));
     m_table->setModel(m_model);
+    m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_table->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_table, &QWidget::customContextMenuRequested, this, [this](const QPoint &point)
+    {
+        if ((m_tab != static_cast<int>(Detail::Files)) || !m_online)
+            return;
+        auto *feed = qobject_cast<RemoteTransferFeed *>(&m_list.feed());
+        if (!feed || !feed->contains(m_target))
+            return;
+
+        auto *menu = new QMenu(m_table);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        const auto rows = m_table->selectionModel()->selectedRows();
+        if (!feed->canSubmit(Remote::Action::FilePriority))
+            menu->addAction(tr("Enable controls and wait for pending actions"))->setEnabled(false);
+        else if (m_model->fileIds().isEmpty())
+            menu->addAction(tr("Server file indexes unavailable"))->setEnabled(false);
+        else if (rows.isEmpty() || (rows.size() > Remote::Command::MAX_TARGETS))
+            menu->addAction(tr("Select 1–100 files"))->setEnabled(false);
+        else
+        {
+            QList<int> files;
+            for (const auto &row : rows)
+                files.append(m_model->fileIds().at(row.row()));
+            const auto option = [this, feed, menu, files](const QString &title, const int priority)
+            {
+                menu->addAction(title, this, [this, feed, target = m_target, files, priority]
+                {
+                    if ((m_target == target) && (m_tab == static_cast<int>(Detail::Files)))
+                        feed->submit({Remote::Action::FilePriority, {}, priority, {}, files}, {target});
+                });
+            };
+            option(tr("Do not download"), 0);
+            option(tr("Normal"), 1);
+            option(tr("High"), 6);
+            option(tr("Maximum"), 7);
+        }
+        menu->popup(m_table->viewport()->mapToGlobal(point));
+    });
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->verticalHeader()->hide();
     m_table->horizontalHeader()->setStretchLastSection(true);

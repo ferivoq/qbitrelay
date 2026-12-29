@@ -41,12 +41,14 @@
 #include <QPushButton>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QTime>
 #include <QVBoxLayout>
 
 #include "base/path.h"
 #include "base/profile.h"
 #include "base/utils/misc.h"
 #include "desktop/connection.h"
+#include "remotecontrols.h"
 #include "remotedetails.h"
 #include "remotetransferfeed.h"
 #include "transferlistfilterswidget.h"
@@ -97,6 +99,8 @@ public:
         connect(&m_feed, &RemoteTransferFeed::applied, this, [this]
         {
             m_connection.acknowledge(m_token, true);
+            if (m_online)
+                m_feed.bind(&m_connection, m_token);
             m_lastUpdate = QDateTime::currentDateTime();
             if (!m_list)
                 build();
@@ -113,10 +117,13 @@ public:
 
     void setOnline(const bool online)
     {
+        m_online = online;
+        m_feed.bind(online ? &m_connection : nullptr, m_token);
         setEnabled(online);
         m_details->setOnline(online);
     }
 
+    RemoteTransferFeed &feed() { return m_feed; }
     TransferListWidget *list() const { return m_list; }
     QString lastUpdate() const { return m_lastUpdate.toString(Qt::ISODate); }
 
@@ -139,6 +146,10 @@ private:
         auto *vertical = new QSplitter(Qt::Vertical, right);
         column->addWidget(vertical, 1);
         m_list = new TransferListWidget(m_app, vertical, m_feed);
+        connect(m_list, &QWidget::customContextMenuRequested, this, [this]
+        {
+            RemoteControls::menu(*m_list, m_feed);
+        });
         m_details = new RemoteDetails(m_connection, *m_list, vertical);
         vertical->setSizes({450, 180});
         vertical->setCollapsible(0, false);
@@ -173,6 +184,7 @@ private:
     // Destroy the list and its filters before their feed.
     QSplitter m_splitter {this};
     SyncToken m_token;
+    bool m_online = false;
     QDateTime m_lastUpdate;
     TransferListWidget *m_list = nullptr;
     RemoteDetails *m_details = nullptr;
@@ -184,6 +196,8 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
     , m_app {app}
     , m_profiles {specialFolderLocation(SpecialFolder::Config).data(), m_secrets}
     , m_selector {new QComboBox(this)}
+    , m_controls {new QCheckBox(tr("Enable controls"), this)}
+    , m_results {new QComboBox(this)}
     , m_status {plainLabel(this)}
     , m_notice {plainLabel(this)}
     , m_manage {new QPushButton(tr("Servers…"), this)}
@@ -200,9 +214,22 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
     bar->addWidget(m_selector);
     bar->addWidget(m_manage);
     bar->addWidget(m_status, 1);
+    bar->addWidget(m_controls);
     bar->addWidget(m_retry);
     bar->addWidget(m_cancel);
     layout->addWidget(m_notice);
+    layout->addWidget(m_results);
+    m_results->setObjectName(u"commandHistory"_s);
+    m_results->setAccessibleName(tr("Recent remote actions"));
+    m_results->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_results->hide();
+    m_controls->setObjectName(u"remoteControls"_s);
+    connect(m_controls, &QCheckBox::clicked, this, [this](const bool enabled)
+    {
+        if (m_active && !m_candidate)
+            m_active->setControlsEnabled(enabled);
+        refresh();
+    });
     layout->addWidget(m_stack, 1);
     m_stack->addWidget(local);
     m_selector->setObjectName(u"sessionSelector"_s);
@@ -403,9 +430,33 @@ void SessionPanel::select(const QUuid &id)
         return;
     }
 
+    if (m_active)
+        m_active->setControlsEnabled(false);
+    const auto profile = m_profiles.find(id);
+    if (!profile)
+    {
+        refresh();
+        return;
+    }
     auto *connection = new Connection(m_profiles, this);
     m_candidate = connection;
     ++m_connections;
+    connect(connection, &Connection::commandChanged, this, [this, label = profile->label](const CommandResult &result)
+    {
+        const QString message = tr("%1 · %2 — %3 — %4").arg(QTime::currentTime().toString(), label,
+                RemoteControls::actionName(result.action), RemoteControls::describe(result));
+        const int index = m_results->findData(result.id);
+        if (index >= 0)
+            m_results->removeItem(index);
+        m_results->insertItem(0, message, result.id);
+        if (!result.unconfirmed.isEmpty())
+            m_results->setItemData(0, tr("Unconfirmed IDs — %1").arg(result.unconfirmed.join(u", "_s)), Qt::ToolTipRole);
+        if (m_results->count() > 100)
+            m_results->removeItem(100);
+        m_results->setCurrentIndex(0);
+        m_results->show();
+        refresh();
+    });
     connect(connection, &Connection::drained, this, [this, connection]
     {
         connection->deleteLater();
@@ -460,6 +511,7 @@ void SessionPanel::select(const QUuid &id)
     });
     connection->setBackground(!isVisible());
     connection->open(id);
+    refresh();
 }
 
 void SessionPanel::stateChanged(Connection *connection, const ConnectionStatus &status)
@@ -505,6 +557,8 @@ void SessionPanel::install(Connection *connection, RemotePage *page)
         stop(m_active);
     m_page = page;
     m_active = connection;
+    if (connection)
+        connection->setControlsEnabled(false);
     if (m_candidate == connection)
     {
         m_candidate = nullptr;
@@ -538,6 +592,13 @@ void SessionPanel::refresh()
 {
     m_retry->setVisible(m_active && !m_candidate);
     m_cancel->setVisible(m_candidate);
+    m_controls->setVisible(m_active);
+    m_controls->setChecked(m_active && m_active->controlsEnabled());
+    const bool ready = m_active && !m_candidate && (m_active->status().state == State::Ready);
+    m_controls->setEnabled(ready && supportsControls(m_active->status().server.apiVersion));
+    m_controls->setToolTip(ready && !m_controls->isEnabled()
+            ? tr("This Web API version has not been verified for remote controls.")
+            : tr("Allow changes on the selected server until you switch or reconnect."));
     m_manage->setVisible(!m_active && !m_candidate);
     m_selector->setCurrentIndex(m_active ? m_selector->findData(m_active->status().profileId) : 0);
     if (!m_active)
@@ -550,7 +611,8 @@ void SessionPanel::refresh()
         const auto &status = m_active->status();
         const auto state = (status.state == State::Ready) ? tr("Connected")
                 : ((status.state == State::Failed) ? tr("Stale — %1").arg(failureText(status.failure)) : tr("Stale — reconnecting"));
-        m_status->setText(tr("Read only · %1 · Updated %2").arg(state, m_page->lastUpdate()));
+        m_status->setText(tr("%1 · %2 · Updated %3").arg(m_active->controlsEnabled() ? tr("Controls enabled") : tr("Read only"),
+                state, m_page->lastUpdate()));
         m_status->setToolTip(tr("The local session continues running. Select Local to manage saved servers."));
     }
     if (m_candidate)
@@ -561,6 +623,24 @@ void SessionPanel::refresh()
                 .arg(profile ? profile->label : QString()));
         m_notice->show();
     }
+    emit controlsChanged();
+}
+
+RemoteTransferFeed *SessionPanel::remoteFeed() const
+{
+    return m_page ? &m_page->feed() : nullptr;
+}
+
+void SessionPanel::addRemote(const bool upload)
+{
+    if (m_page && !m_candidate)
+        RemoteControls::add(m_page, m_page->feed(), m_selector->currentText(), upload);
+}
+
+void SessionPanel::changeRemoteSession(const bool pause)
+{
+    if (m_page && !m_candidate)
+        RemoteControls::changeSession(m_page, m_page->feed(), m_selector->currentText(), pause);
 }
 
 TransferListWidget *SessionPanel::remoteList() const

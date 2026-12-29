@@ -47,6 +47,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QPushButton>
 #include <QLabel>
 #include <QLineEdit>
 #include <QTabBar>
@@ -437,13 +439,64 @@ namespace
             }
         }
 
+        // A new connection always starts read-only, even for an already known server.
+        a.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("Controls")},
+                {200, "{\"save_path\":\"remote\"}"}, {204},
+                {200, "{\"rid\":18,\"torrents\":{\"" + key + "\":{\"state\":\"stalledDL\"}}}"},
+                {200, "{\"save_path\":\"remote\"}"}, {204, {}, {}, 1500}};
+        selector->activated(1);
+        QTRY_COMPARE(switches.size(), 4);
+        auto *controls = panel.findChild<QCheckBox *>(u"remoteControls"_s);
+        auto *history = panel.findChild<QComboBox *>(u"commandHistory"_s);
+        QVERIFY(controls && history);
+        QVERIFY(!controls->isChecked());
+        auto *list = panel.remoteList();
+        QVERIFY(list);
+        list->setCurrentIndex(list->model()->index(0, TransferListModel::TR_NAME));
+        list->selectAll();
+        QTRY_COMPARE(a.requests.size(), 8);
+        controls->click();
+        QVERIFY(list->feed().supports(TransferAction::Start));
+        list->startVisibleTorrents();
+        list->stopVisibleTorrents();
+        QVERIFY(!history->isVisible());
+        QVERIFY(!list->feed().supports(TransferAction::QueueTop));
+        QVERIFY(!list->feed().dispatch(TransferAction::Stop, {target}));
+        QVERIFY(!list->feed().dispatch(TransferAction::Remove, {list->feed().target(0)}));
+        panel.addRemote(false);
+        auto *input = panel.findChild<QLineEdit *>(u"remoteSource"_s);
+        QVERIFY(input);
+        input->setText(u"https://example.invalid/local"_s);
+        auto *add = qobject_cast<QDialog *>(input->window());
+        QVERIFY(add);
+        QVERIFY(!add->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->isEnabled());
+        add->reject();
+        list->startSelectedTorrents();
+        QVERIFY(!list->feed().supports(TransferAction::Stop));
+        QTRY_COMPARE(a.requests.size(), 11);
+        QTRY_VERIFY(history->currentText().contains(u"Confirmed"));
+        QCOMPARE(a.requests.at(8).line, "POST /prefix/api/v2/torrents/start HTTP/1.1");
+        QCOMPARE(a.requests.at(8).body, "hashes=" + key);
+        QCOMPARE(list->feed().counts().statuses[TorrentFilter::Stopped], 0);
+        list->stopSelectedTorrents();
+        QTRY_COMPARE(a.requests.size(), 12);
+        QCOMPARE(a.requests.last().line, "POST /prefix/api/v2/torrents/stop HTTP/1.1");
+        QCOMPARE(a.requests.last().body, "hashes=" + key);
+        selector->activated(0);
+        QTRY_VERIFY(history->currentText().contains(u"unknown"));
+        QCOMPARE(history->count(), 2);
+        QCOMPARE(switches.size(), 5);
+        QVERIFY(!controls->isChecked());
+        QVERIFY(torrent->isRunning());
+        QCOMPARE(a.requests.size(), 12);
+
         a.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("Late"), {}, 1500}};
         selector->activated(1);
-        QTRY_COMPARE(a.requests.size(), 7);
+        QTRY_COMPARE(a.requests.size(), 15);
         QSignalSpy drained {&panel, &SessionPanel::drained};
         QVERIFY(!panel.shutdown());
         QTRY_COMPARE(drained.size(), 1);
-        QCOMPARE(switches.size(), 3);
+        QCOMPARE(switches.size(), 5);
     }
 #endif
 }

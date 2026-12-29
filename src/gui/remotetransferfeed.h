@@ -27,7 +27,7 @@
 
 #pragma once
 
-#include "desktop/maindata.h"
+#include "desktop/connection.h"
 #include "transferfeed.h"
 
 class RemoteTransferFeed final : public TransferFeed
@@ -40,7 +40,10 @@ public:
 
     QStringList categories() const override { return m_categories.keys(); }
     TagSet tags() const override;
-    bool supports(TransferAction) const override { return false; }
+    bool supports(TransferAction action) const override;
+    void bind(Remote::Connection *connection, const Remote::SyncToken &token);
+    bool canSubmit(Remote::Action action) const;
+    bool submit(Remote::Command command, const QList<TransferTarget> &targets = {});
     void apply(const Remote::MainDataUpdate &update);
     const Remote::ServerState &statistics() const { return m_statistics; }
 
@@ -48,13 +51,16 @@ signals:
     void applied();
 
 private:
-    bool execute(TransferAction, const QList<TransferTarget> &, const QString &) override { return false; }
+    bool execute(TransferAction action, const QList<TransferTarget> &targets, const QString &value) override;
     void categoryRef(const QString &category, int delta);
     void tagRef(const Tag &tag, int delta);
     void changeRefs(const TransferRow &row, int delta);
     void updateTrackers(const QString &url, const QSet<QString> &members, QSet<QString> &changed);
     void applySlice();
 
+    Remote::Connection *m_connection = nullptr;
+    Remote::SyncToken m_token;
+    QHash<QString, quint64> m_incarnations;
     Remote::MainDataUpdate m_pending;
     Remote::ServerState m_statistics;
     QStringList m_changed;

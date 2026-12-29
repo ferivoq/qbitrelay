@@ -100,6 +100,7 @@
 #include "trackerlist/trackerlistwidget.h"
 #include "transferlistfilterswidget.h"
 #include "transferlistmodel.h"
+#include "remotetransferfeed.h"
 #include "sessionpanel.h"
 #include "transferlistwidget.h"
 #include "ui_mainwindow.h"
@@ -203,6 +204,8 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     m_ui->actionResumeSession->setVisible(BitTorrent::Session::instance()->isPaused());
     connect(BitTorrent::Session::instance(), &BitTorrent::Session::paused, this, [this]
     {
+        if (m_sessions && m_sessions->remoteList())
+            return;
         m_ui->actionPauseSession->setVisible(false);
         m_ui->actionResumeSession->setVisible(true);
         refreshWindowTitle();
@@ -210,6 +213,8 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     });
     connect(BitTorrent::Session::instance(), &BitTorrent::Session::resumed, this, [this]
     {
+        if (m_sessions && m_sessions->remoteList())
+            return;
         m_ui->actionPauseSession->setVisible(true);
         m_ui->actionResumeSession->setVisible(false);
         refreshWindowTitle();
@@ -305,6 +310,7 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
 
     m_sessions = new SessionPanel(app, m_tabs, this);
     m_ui->centralWidgetLayout->addWidget(m_sessions);
+    connect(m_sessions, &SessionPanel::controlsChanged, this, &MainWindow::updateRemoteActions);
     connect(m_sessions, &SessionPanel::bindingChanged, this, &MainWindow::updateSessionActions);
     connect(m_sessions, &SessionPanel::drained, this, [] { QCoreApplication::exit(); });
 
@@ -343,8 +349,19 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     };
     bindTransferAction(m_ui->actionStart, &TransferListWidget::startSelectedTorrents);
     bindTransferAction(m_ui->actionStop, &TransferListWidget::stopSelectedTorrents);
-    bindTransferAction(m_ui->actionPauseSession, &TransferListWidget::pauseSession);
-    bindTransferAction(m_ui->actionResumeSession, &TransferListWidget::resumeSession);
+    const auto changeSession = [this](const bool pause)
+    {
+        if (!m_sessions->isEnabled())
+            return;
+        if (m_sessions->remoteList())
+            m_sessions->changeRemoteSession(pause);
+        else if (pause)
+            m_transferListWidget->pauseSession();
+        else
+            m_transferListWidget->resumeSession();
+    };
+    connect(m_ui->actionPauseSession, &QAction::triggered, this, [changeSession] { changeSession(true); });
+    connect(m_ui->actionResumeSession, &QAction::triggered, this, [changeSession] { changeSession(false); });
     bindTransferAction(m_ui->actionOpenDestinationFolder, &TransferListWidget::openSelectedTorrentsFolder);
     bindTransferAction(m_ui->actionDelete, &TransferListWidget::softDeleteSelectedTorrents);
     bindTransferAction(m_ui->actionTopQueuePos, &TransferListWidget::topQueuePosSelectedTorrents);
@@ -1392,7 +1409,7 @@ bool MainWindow::event(QEvent *e)
 void MainWindow::on_actionOpen_triggered()
 {
     if (m_sessions && m_sessions->remoteList())
-        return;
+        return m_sessions->addRemote(true);
 
     Preferences *const pref = Preferences::instance();
     // Open File Open Dialog
@@ -1741,7 +1758,7 @@ void MainWindow::on_actionSearchWidget_triggered()
 void MainWindow::on_actionDownloadFromURL_triggered()
 {
     if (m_sessions && m_sessions->remoteList())
-        return;
+        return m_sessions->addRemote(false);
 
     if (!m_downloadFromURLDialog)
     {
@@ -1946,6 +1963,42 @@ void MainWindow::applyTransferListFilter()
     m_transferListWidget->applyFilter(m_columnFilterEdit->text(), m_columnFilterComboBox->currentData().value<TransferListModel::Column>());
 }
 
+void MainWindow::updateRemoteActions()
+{
+    auto *feed = m_sessions->remoteFeed();
+    if (!feed)
+        return;
+
+    using Remote::Action;
+    const bool paused = feed->statistics().paused.value_or(false);
+    const bool queue = feed->statistics().queueing.value_or(false);
+    const auto update = [feed](QAction *item, const Action action)
+    {
+        item->setEnabled(feed->canSubmit(action));
+    };
+    update(m_ui->actionStart, Action::Start);
+    update(m_ui->actionStop, Action::Stop);
+    update(m_ui->actionOpen, Action::UploadTorrent);
+    update(m_ui->actionDownloadFromURL, Action::AddMagnet);
+    update(m_ui->actionPauseSession, Action::PauseSession);
+    update(m_ui->actionResumeSession, Action::ResumeSession);
+    const auto tip = feed->statistics().paused ? tr("Affects the entire server session. Confirmation required.")
+            : tr("Session controls require Web API 2.16.2 and a reported session state.");
+    m_ui->actionPauseSession->setToolTip(tip);
+    m_ui->actionResumeSession->setToolTip(tip);
+    m_ui->actionPauseSession->setVisible(!paused);
+    m_ui->actionResumeSession->setVisible(paused);
+    for (auto *action : {m_ui->actionTopQueuePos, m_ui->actionBottomQueuePos,
+            m_ui->actionIncreaseQueuePos, m_ui->actionDecreaseQueuePos})
+    {
+        action->setVisible(queue);
+        update(action, Action::QueueUp);
+    }
+    m_queueSeparator->setVisible(queue);
+    m_queueSeparatorMenu->setVisible(queue);
+    refreshWindowTitle();
+}
+
 void MainWindow::updateSessionActions()
 {
     const bool remote = m_sessions->remoteList();
@@ -1953,10 +2006,8 @@ void MainWindow::updateSessionActions()
     {
         const QList<QAction *> actions
         {
-            m_ui->actionOpen, m_ui->actionDownloadFromURL, m_ui->actionCreateTorrent, m_ui->actionOptions,
-            m_ui->actionStart, m_ui->actionStop, m_ui->actionPauseSession, m_ui->actionResumeSession,
-            m_ui->actionOpenDestinationFolder, m_ui->actionDelete, m_ui->actionTopQueuePos, m_ui->actionBottomQueuePos,
-            m_ui->actionIncreaseQueuePos, m_ui->actionDecreaseQueuePos, m_ui->actionSetGlobalSpeedLimits,
+            m_ui->actionCreateTorrent, m_ui->actionOptions, m_ui->actionOpenDestinationFolder, m_ui->actionDelete,
+            m_ui->actionSetGlobalSpeedLimits,
             m_ui->actionUseAlternativeSpeedLimits, m_ui->actionStatistics, m_ui->actionSearchWidget, m_ui->actionRSSReader,
             m_ui->actionExecutionLogs, m_ui->actionShowStatusbar, m_ui->actionShowFiltersSidebar, m_ui->actionSpeedInTitleBar,
             m_ui->actionManageCookies, m_ui->actionManagePlugins, m_ui->menuPlugins->menuAction(),
@@ -1972,9 +2023,26 @@ void MainWindow::updateSessionActions()
             }
         }
         m_columnFilterAction->setVisible(false);
+        updateRemoteActions();
     }
     else
     {
+        for (auto *action : {m_ui->actionOpen, m_ui->actionDownloadFromURL, m_ui->actionStart, m_ui->actionStop,
+                m_ui->actionPauseSession, m_ui->actionResumeSession})
+            action->setEnabled(true);
+        const auto *session = BitTorrent::Session::instance();
+        m_ui->actionPauseSession->setToolTip({});
+        m_ui->actionResumeSession->setToolTip({});
+        m_ui->actionPauseSession->setVisible(!session->isPaused());
+        m_ui->actionResumeSession->setVisible(session->isPaused());
+        for (auto *action : {m_ui->actionTopQueuePos, m_ui->actionBottomQueuePos,
+                m_ui->actionIncreaseQueuePos, m_ui->actionDecreaseQueuePos})
+        {
+            action->setVisible(session->isQueueingSystemEnabled());
+            action->setEnabled(true);
+        }
+        m_queueSeparator->setVisible(session->isQueueingSystemEnabled());
+        m_queueSeparatorMenu->setVisible(session->isQueueingSystemEnabled());
         for (auto *action : std::as_const(m_suspendedActions))
             action->setEnabled(true);
         m_suspendedActions.clear();

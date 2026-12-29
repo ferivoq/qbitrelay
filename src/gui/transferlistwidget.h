@@ -59,6 +59,7 @@ class TransferListWidget final : public GUIApplicationComponent<QTreeView>
 public:
     TransferListWidget(IGUIApplication *app, QWidget *parent, TransferFeed &feed);
     ~TransferListWidget() override;
+    QList<TransferTarget> selectedTargets() const;
     TransferFeed &feed() const { return m_feed; }
     bool isLocal() const { return m_localFeed != nullptr; }
     TransferListModel *getSourceModel() const;
@@ -137,7 +138,6 @@ private:
     void exportTorrent();
     void confirmRemoveAllTagsForSelection();
     TagSet askTagsForSelection(const QString &dialogTitle);
-    QList<TransferTarget> selectedTargets() const;
     QList<TransferTarget> visibleTargets() const;
     BitTorrent::Torrent *localTorrent(const QModelIndex &source) const;
     QList<BitTorrent::Torrent *> localTorrents(const QList<TransferTarget> &targets) const;
