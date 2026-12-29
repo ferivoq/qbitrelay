@@ -2,7 +2,7 @@
 
 Research snapshot taken 2026-12-29. Use [release-5.3.2 at 63f3794](https://github.com/qbittorrent/qBittorrent/tree/63f379494f2a95a49a977b235e5f48f06e883877) as the first integration base. It is a tagged release with a known build configuration and Web API 2.16.2. Compare periodically with [master at 5bb7661](https://github.com/qbittorrent/qBittorrent/tree/5bb766141be56ac2597f5457b99c6129b32514ee), identified as 5.4.0alpha1 in its [version header](https://github.com/qbittorrent/qBittorrent/blob/5bb766141be56ac2597f5457b99c6129b32514ee/src/base/version.h.in). All source paths below refer to 5.3.2 unless marked otherwise.
 
-The starter qBitRelay repository contains project documentation and artwork. The reference checkouts and build are separate. No upstream code has been imported, patched, installed as an application or rebranded. See the [fork comparison](REMOTE_FORK_ANALYSIS.md), [design proposal](ARCHITECTURE.md) and [implementation gates](IMPLEMENTATION_PLAN.md).
+This document records M0, when the starter repository contained project documentation and artwork and the reference builds used separate checkouts. For the integrated source and current tests, see the [M1 regression record](LOCAL_REGRESSION.md). See also the [fork comparison](REMOTE_FORK_ANALYSIS.md), [design proposal](ARCHITECTURE.md) and [implementation gates](IMPLEMENTATION_PLAN.md).
 
 ## Build verification
 

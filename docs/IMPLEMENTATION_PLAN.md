@@ -1,6 +1,6 @@
 # Implementation plan
 
-**Review point — Phase 1 ends with this research and build record.** No remote feature, source import or branding change has been made. The proposed starting point is [stock 5.3.2](UPSTREAM_ANALYSIS.md), with an independent [desktop backend boundary](ARCHITECTURE.md). The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
+**M1 is in progress.** The integration line now descends from [stock 5.3.2](UPSTREAM_ANALYSIS.md). The [local regression record](LOCAL_REGRESSION.md) tracks what has run and what remains open. The [desktop backend boundary](ARCHITECTURE.md) is still a proposal. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
 
 ## Decisions for review
 
@@ -9,7 +9,7 @@
 | Source line | Preserve upstream Git ancestry from `release-5.3.2`. Track newer stable tags and test master separately. | Re-evaluate the pin if a newer supported release is available at integration. Re-run the baseline first. |
 | Session lifetime | Keep one local engine running. Show one active target. Save multiple profiles. | A remote-only startup mode would need an audit of every startup service that assumes `Session::restored`. |
 | Compatibility | Validate Web API 2.11.2 through 2.16.2 using the 5.x samples below. Newer untested 2.x is read-only where validated. | Add other versions only with a tested endpoint and payload matrix. |
-| Credential storage | Start with session-only credentials. Evaluate optional QtKeychain before enabling “Remember”. | Require a working secure provider on each supported platform where persistence is offered. |
+| Credential storage | Start with session-only credentials. Evaluate optional QtKeychain before enabling "Remember". | Require a working secure provider on each supported platform where persistence is offered. |
 | Shipping order | Local parity, remote read-only, bounded writes, then destructive and administrative features. | A capability may ship later if its result cannot be represented safely. |
 
 ## Milestones and dependencies
@@ -128,4 +128,4 @@ The order reflects technical dependencies. M3 and M4 can be developed independen
 | Server or desktop overload | Poll overlap, backlog, repeated full updates, growing object count | Apply backpressure, bound details, slow polling, profile decode and batch notifications. |
 | Upstream merge cost | Growing changes in application lifecycle, session headers or copied forms | Keep integration points narrow. Recheck the GUI inventory and replay the local and protocol suites at each stable update. |
 
-**First implementation change after review.** Preserve upstream ancestry and the project files, establish the CI baseline, then submit a local-only characterization test for transfer-list roles and selection. No network code is needed to validate that first extraction.
+**Next review.** Confirm the Windows and macOS results against the same source revision before closing M1. At the start of M2, address the [flat-list parent index issue](LOCAL_REGRESSION.md#known-model-issue) in a focused change and run the model tester before extracting the list adapter.

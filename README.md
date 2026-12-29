@@ -1,11 +1,12 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
-
 # qBitRelay
+
+![qBitRelay icon](assets/icon.svg)
 
 Created in [T3 Code](https://t3.codes).
 
 qBitRelay is a native C++/Qt fork of qBittorrent. The current milestone establishes a local regression baseline on [qBittorrent 5.3.2](https://github.com/qbittorrent/qBittorrent/tree/release-5.3.2). The application retains the upstream name and local behavior. Remote desktop management is planned.
 
+- [Local regression tests and build results](docs/LOCAL_REGRESSION.md)
 - [Implementation plan](docs/IMPLEMENTATION_PLAN.md)
 - [Architecture proposal](docs/ARCHITECTURE.md)
 - [Upstream analysis and build instructions](docs/UPSTREAM_ANALYSIS.md)
@@ -13,9 +14,9 @@ qBitRelay is a native C++/Qt fork of qBittorrent. The current milestone establis
 
 The following README, badges, support channels and signing information belong to upstream qBittorrent. Report qBitRelay-specific issues to this project.
 
----
+-----------------------------------------------------
 
-# qBittorrent - A BitTorrent client in Qt
+## qBittorrent - A BitTorrent client in Qt
 
 [![GitHub Actions CI Status](https://github.com/qbittorrent/qBittorrent/actions/workflows/ci_ubuntu.yaml/badge.svg)](https://github.com/qbittorrent/qBittorrent/actions)
 [![Coverity Status](https://scan.coverity.com/projects/5494/badge.svg)](https://scan.coverity.com/projects/5494)
@@ -36,26 +37,26 @@ The database is licensed under the [Creative Commons Attribution 4.0 Internation
 [IP to Country Lite database]: https://db-ip.com/db/download/ip-to-country-lite
 [libtorrent]: https://libtorrent.org/
 
-## Installation
+### Installation
 
 Refer to the [INSTALL] file.
 
 [INSTALL]: INSTALL
 
-## License
+### License
 
 Refer to the [COPYING] file.
 
 [COPYING]: COPYING
 
-## PGP Public Key
+### PGP Public Key
 
 Starting from v3.3.4 all source tarballs and binaries are signed. \
 The key currently used is 4096R/[5B7CC9A2](https://pgp.mit.edu/pks/lookup?op=get&search=0x6E4A2D025B7CC9A2) with fingerprint `D8F3DA77AAC6741053599C136E4A2D025B7CC9A2`. \
 You can also [download it](https://github.com/qbittorrent/qBittorrent/raw/master/5B7CC9A2.asc). \
 **PREVIOUSLY** the following key was used to sign the v3.3.4 source tarballs and v3.3.4 Windows installer **only**: 4096R/[520EC6F6](https://pgp.mit.edu/pks/lookup?op=get&search=0xA1ACCAE4520EC6F6) with fingerprint `F4A5FD201B117B1C2AB590E2A1ACCAE4520EC6F6`.
 
-## Misc
+### Misc
 
 For more information please visit:
 <https://www.qbittorrent.org>

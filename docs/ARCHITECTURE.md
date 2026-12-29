@@ -34,7 +34,7 @@ Use QObject signals for ongoing streams and typed, asynchronous results for disc
 
 | Boundary | Inputs and outputs | Rules |
 | --- | --- | --- |
-| Session controller | Selected profile, connection state, current binding, capabilities | One command target. Owns connection attempts and switch cancellation. No writable global “current session”. |
+| Session controller | Selected profile, connection state, current binding, capabilities | One command target. Owns connection attempts and switch cancellation. No writable global "current session". |
 | Transfer feed | Initial snapshot followed by ordered batches of upserts, removals, collection changes and session stats | A row carries typed values, optional fields and identifiers. Synchronous render, sort and filter reads only touch local memory. |
 | Detail provider | Target, torrent key, tab, selection revision → data, unavailable or error | Properties, files, peers, trackers, web seeds and pieces have separate lifetimes. No background per-row subscriptions. |
 | Command service | Frozen targets, typed parameters, unique request ID → pending, accepted, confirmed, rejected, cancelled before dispatch or outcome unknown | Check policy in both UI and dispatch. HTTP success can mean accepted only. Keep partial results per target. |
@@ -115,7 +115,7 @@ Treat server paths as opaque remote text, preserving separators, drive letters, 
 
 **Every command** captures its target, generation, explicit deduplicated IDs, row incarnations and payload before dispatch. Gate menu, keyboard, inline editing, drag/drop, tray and context actions via the same policy. Reject empty, malformed, missing or wildcard targets at the dispatch boundary. Disable conflicting actions while pending. Reconcile results using subsequent state, with a bounded confirmation deadline. Avoid optimistic success when an operation cannot be observed.
 
-For removal, show server name and address, count, affected names and paths. Default to keeping content. Require a separate, explicit confirmation for deleting server files, independent of local “don't ask again” preferences. Freeze the original set and revalidate it, including changed paths, before sending `torrents/delete` with explicit `hashes` and `deleteFiles`. Invalidate the prompt on a switch, loss of freshness or target change. Never serialize `all`. A disappeared row confirms removal from the list only. The API cannot prove the filesystem outcome or atomically exclude another client's edit. Report that limit. Treat relocation and auto-management changes as consequential operations too.
+For removal, show server name and address, count, affected names and paths. Default to keeping content. Require a separate, explicit confirmation for deleting server files, independent of local "don't ask again" preferences. Freeze the original set and revalidate it, including changed paths, before sending `torrents/delete` with explicit `hashes` and `deleteFiles`. Invalidate the prompt on a switch, loss of freshness or target change. Never serialize `all`. A disappeared row confirms removal from the list only. The API cannot prove the filesystem outcome or atomically exclude another client's edit. Report that limit. Treat relocation and auto-management changes as consequential operations too.
 
 ## Scale and observability
 

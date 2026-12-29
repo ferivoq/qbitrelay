@@ -8,21 +8,22 @@ M1 integrates the complete history of qBittorrent `release-5.3.2` and establishe
 
 Read the relevant documents before changing the project.
 
-- [Upstream analysis and reproducible baseline](docs/UPSTREAM_ANALYSIS.md)
-- [Remote fork review](docs/REMOTE_FORK_ANALYSIS.md)
-- [Desktop architecture and safety rules](docs/ARCHITECTURE.md)
-- [Milestones, dependencies and acceptance tests](docs/IMPLEMENTATION_PLAN.md)
+* [Local regression harness and verification record](docs/LOCAL_REGRESSION.md)
+* [Upstream analysis and reproducible baseline](docs/UPSTREAM_ANALYSIS.md)
+* [Remote fork review](docs/REMOTE_FORK_ANALYSIS.md)
+* [Desktop architecture and safety rules](docs/ARCHITECTURE.md)
+* [Milestones, dependencies and acceptance tests](docs/IMPLEMENTATION_PLAN.md)
 
 Keep the upstream remote separate from the project publishing remote. Preserve both sets of contributor guidance and upstream notices when merging new releases. Never overwrite staged files or rewrite history as part of an update.
 
 ## Engineering rules
 
-- Follow the upstream [coding guidelines](https://github.com/qbittorrent/qBittorrent/blob/release-5.3.2/CODING_GUIDELINES.md), local file conventions, EditorConfig and build flags. Use C++20, Qt Widgets, typed signals, receiver contexts, explicit ownership and the existing translation system. Leave generated files and translation catalogs to their normal tooling.
-- Keep patches small and reviewable. Separate upstream merges, functional changes, renames and formatting. Avoid new dependencies unless their cost and cross-platform packaging are justified. No Electron, embedded WebViews, forked copies of whole dialogs or custom server extensions.
-- Keep `BitTorrent::Session` and its lifecycle local. Use the desktop binding for user-selected targets. Never pass live torrent pointers through asynchronous boundaries. Keep local automation, IPC, inbound WebUI, resume storage, completion hooks and power decisions isolated from remote selections.
-- Keep models on the GUI thread. Never block it on networking or secret storage. Respect QObject thread affinity. Bound work, cancel obsolete requests and reject old connection or selection generations. Test removal-only sync, empty full updates and identical IDs on different servers.
-- Scope all writes to explicit targets and check capabilities at dispatch. Never replay a mutation with an uncertain result. Default to keeping content. Require separate confirmation to delete server files. Do not interpret remote paths as local files.
-- Keep credentials in memory or an approved OS secret store. Never put secrets, cookies, tracker passkeys, private payloads or real profiles into settings, diagnostics, commits or fixtures. Preserve TLS and server security checks.
+* Follow the upstream [coding guidelines](https://github.com/qbittorrent/qBittorrent/blob/release-5.3.2/CODING_GUIDELINES.md), local file conventions, EditorConfig and build flags. Use C++20, Qt Widgets, typed signals, receiver contexts, explicit ownership and the existing translation system. Leave generated files and translation catalogs to their normal tooling.
+* Keep patches small and reviewable. Separate upstream merges, functional changes, renames and formatting. Avoid new dependencies unless their cost and cross-platform packaging are justified. No Electron, embedded WebViews, forked copies of whole dialogs or custom server extensions.
+* Keep `BitTorrent::Session` and its lifecycle local. Use the desktop binding for user-selected targets. Never pass live torrent pointers through asynchronous boundaries. Keep local automation, IPC, inbound WebUI, resume storage, completion hooks and power decisions isolated from remote selections.
+* Keep models on the GUI thread. Never block it on networking or secret storage. Respect QObject thread affinity. Bound work, cancel obsolete requests and reject old connection or selection generations. Test removal-only sync, empty full updates and identical IDs on different servers.
+* Scope all writes to explicit targets and check capabilities at dispatch. Never replay a mutation with an uncertain result. Default to keeping content. Require separate confirmation to delete server files. Do not interpret remote paths as local files.
+* Keep credentials in memory or an approved OS secret store. Never put secrets, cookies, tracker passkeys, private payloads or real profiles into settings, diagnostics, commits or fixtures. Preserve TLS and server security checks.
 
 ## Build and verification
 
@@ -34,7 +35,7 @@ cmake --build ../build-qbitrelay --parallel 4
 env -u DISPLAY QT_QPA_PLATFORM=offscreen ctest --test-dir ../build-qbitrelay/test --output-on-failure --no-tests=error
 ```
 
-Verify the test count. Adjust parallelism for available memory and use the test location from the actual upstream revision. Run focused Qt tests for changed behavior, then the relevant [platform and protocol matrix](docs/IMPLEMENTATION_PLAN.md#test-matrix-and-proposed-performance-gates). Use isolated temporary profiles, loopback test servers and synthetic data. Never exercise destructive actions against user data. Report exact commands, outcomes and untested configurations.
+Expect 24 CTest entries at the M1 pin. Run the new suite alone with `ctest --test-dir ../build-qbitrelay/test -L local-session --output-on-failure --no-tests=error`. CTest locates the actual application for the Linux restart test. Adjust parallelism for available memory and use the test location from the actual upstream revision. Run focused Qt tests for changed behavior, then the relevant [platform and protocol matrix](docs/IMPLEMENTATION_PLAN.md#test-matrix-and-proposed-performance-gates). Use isolated temporary profiles, loopback test servers and synthetic data. Never exercise destructive actions against user data. Report exact commands, outcomes and untested configurations.
 
 ## Contribution and operations
 
@@ -46,9 +47,9 @@ Stay local for development and tests. The user's VPS rules require explicit task
 
 The following guidance comes from the upstream qBittorrent project.
 
-# Policy and Guidelines for AI Operations
+## Policy and Guidelines for AI Operations
 
-## Project Background
+### Project Background
 
 Read [README.md] first if you need a project overview. \
 For BitTorrent protocol, consult [Wikipedia article] for a high-level overview and [bittorrent.org] for protocol specification.
@@ -57,11 +58,11 @@ For BitTorrent protocol, consult [Wikipedia article] for a high-level overview a
 [README.md]: README.md
 [Wikipedia article]: https://en.wikipedia.org/wiki/BitTorrent
 
-## Communication
+### Communication
 
 Use clear, appropriate English for non-native readers.
 
-## Code Review Guidelines
+### Code Review Guidelines
 
 * Respect project configuration. Avoid reading excluded files unless it is strictly necessary to complete the
   task. Do not review or suggest changes for files/directories excluded in:
@@ -86,14 +87,14 @@ Use clear, appropriate English for non-native readers.
 
 [CODING_GUIDELINES.md]: CODING_GUIDELINES.md
 
-## Contribution Policy
+### Contribution Policy
 
 This project strongly discourages issue reports and pull requests authored or submitted by AI agents. \
 All issue reports and pull requests should be created and submitted by a human contributor. \
 Do not create/submit issues, pull requests or any engagement to the community on behalf of the user. \
 AI may be used for assistance, but a human must review, take responsibility for, and submit the final changes.
 
-## Document Purpose
+### Document Purpose
 
 This document provides policy and guidelines for AI operations. \
 Do not expect this file to contain detailed instructions for compilation and testing.
