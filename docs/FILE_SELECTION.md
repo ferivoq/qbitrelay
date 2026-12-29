@@ -5,7 +5,7 @@ The Linux preview adds file selection to both remote **Open** and the [file-mana
 ## Using the preview
 
 1. Open a `.torrent` and choose a saved server, or use **Open** while managing that server. Check the target. Choosing a file loads the preview on this computer.
-2. Uncheck unwanted files. Use the filter to narrow the list. **Select visible** and **Clear visible** affect only matching files. The count and size cover the entire selection. Select rows to assign **Skip**, **Normal**, **High** or **Maximum**. **Reset** restores server defaults.
+2. Uncheck unwanted files or [whole folders](ORGANIZATION.md#select-files-and-folders). Use the filter to narrow the list. **Select visible** and **Clear visible** affect only matching files. The count and size cover the entire selection. Select rows to assign **Skip**, **Normal**, **High** or **Maximum**. **Reset** restores server defaults.
 3. Choose **Upload to server**. An explicit selection replaces the server's default filename exclusions for this torrent. The app requires at least one wanted file and locks **Add stopped** on for custom selections.
 4. Look for **File priorities verified** in the session bar or **History**. Select the torrent and choose **Start** when ready. If confirmation is missing, inspect the server's list and **Files** tab first. An interrupted add may already be present. The client never resends it automatically.
 

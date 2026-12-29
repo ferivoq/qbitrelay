@@ -8,11 +8,13 @@ qBitRelay is a native C++/Qt fork of [qBittorrent 5.3.2](https://github.com/qbit
 
 Open a `.torrent` from your file manager and choose **Add to** in the [destination picker](docs/DAILY_USE.md#open-a-torrent-file). Select Local or a saved server, review its settings and confirm the upload. Remote adds support categories, tags, names, content layout, download order and queue position. Local transfers continue running.
 
-On tested qBittorrent 5.2.4 and 5.3.2 servers, uncheck files or set their priorities before uploading. Custom selections are added stopped. Check **History** for verification and press **Start** when ready.
+On tested qBittorrent 5.2.4 and 5.3.2 servers, uncheck files or whole folders and set priorities before uploading. Custom selections are added stopped. Check **History** for verification and press **Start** when ready.
 
 Right-click a remote selection to review moves, category changes, automatic management or removal. Removal keeps files by default. Deleting server files requires a separate confirmation. The menu shows your current download and upload limits, including mixed values across a selection.
 
-In [M11](docs/TRACKERS_AND_LIMITS.md), select one torrent and open **Trackers → Manage trackers** to add, replace or remove a tracker. **Server preferences…** has separate **Speed** and **Queueing** tabs. Changes apply to the selected server.
+[M12](docs/ORGANIZATION.md) adds a searchable folder tree in **Files** and more server details in **General**. Press **F2** on a remote torrent to change its display name. Right-click a row under **Categories** or **Tags** in the sidebar to manage server labels.
+
+For [tracker management](docs/TRACKERS_AND_LIMITS.md), select one torrent and open **Trackers → Manage trackers** to add, replace or remove a tracker. **Server preferences…** has separate **Speed** and **Queueing** tabs. Changes apply to the selected server.
 
 Press **Ctrl+F** (**⌘F** on macOS) to search the remote list. **Esc** clears the search and returns to the table. **History** shows recent command results. Hover over the connection status to check the server and Web API versions.
 
@@ -20,6 +22,7 @@ The Linux GUI executable is `qbitrelay`. The desktop uses its own default settin
 
 [Compare main with upstream master](https://github.com/ferivoq/qbitrelay/compare/qbittorrent:master...ferivoq:main). GitHub counts commits unique to the stable release branch alongside qBitRelay changes.
 
+- [M12 folder selection, renaming, categories, tags and details](docs/ORGANIZATION.md)
 - [M11 tracker management, speed limits and server queueing](docs/TRACKERS_AND_LIMITS.md)
 - [M10 file selection, supported servers and verification](docs/FILE_SELECTION.md)
 - [M9 sign-in, controls, torrent destinations and verification](docs/DAILY_USE.md)

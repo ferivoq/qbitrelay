@@ -1,6 +1,6 @@
 # M7 · Server files and preferences
 
-For the expanded server editor and tracker changes, see [M11](TRACKERS_AND_LIMITS.md). The settings below describe the initial M7 scope.
+For display names, categories and tags, see [M12](ORGANIZATION.md). For the expanded server editor and tracker changes, see [M11](TRACKERS_AND_LIMITS.md). The settings below describe the initial M7 scope.
 
 ## Using the preview
 

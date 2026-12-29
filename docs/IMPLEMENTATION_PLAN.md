@@ -1,6 +1,6 @@
 # Implementation plan
 
-**[M11](TRACKERS_AND_LIMITS.md) is the current preview.** [M10](FILE_SELECTION.md) covers file selection before upload. [M9](DAILY_USE.md) covers sign-in, keychain integration and destinations. The [M8 record](RELEASE_QUALIFICATION.md) distinguishes the tested Linux preview from the remaining native release gates. The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [M7 record](REMOTE_MANAGEMENT.md) covers reviewed file operations and server preferences. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
+**[M12](ORGANIZATION.md) is the current preview.** [M11](TRACKERS_AND_LIMITS.md) covers trackers, speed limits and server queueing. [M10](FILE_SELECTION.md) covers file selection before upload. [M9](DAILY_USE.md) covers sign-in, keychain integration and destinations. The [M8 record](RELEASE_QUALIFICATION.md) distinguishes the tested Linux preview from the remaining native release gates. The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [M7 record](REMOTE_MANAGEMENT.md) covers reviewed file operations and server preferences. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
 
 ## Decisions for review
 
@@ -127,6 +127,16 @@ The order reflects technical dependencies. M3 and M4 can be developed independen
 - Extend the server settings allowlist with bandwidth options, queue limits and slow-torrent thresholds. Test strict JSON types, missing values, conflicts and local isolation.
 
 **Exit.** Stock servers retain the expected tracker set, rate and preference values. A stale selection or changed baseline prevents dispatch. Lost replies never cause a second write. See [M11 verification](TRACKERS_AND_LIMITS.md#verification).
+
+### M12 · Folder selection, names, categories, tags and torrent properties
+
+**Depends on** M4 acknowledged sync, M5 detail reads, M6 commands, M7 reviews and server paths, M8 feature switches and M10 ordered file selection.
+
+- Share one Qt tree model between remote upload and Files. Keep the original API order, deduplicate overlapping selections and update progress without rebuilding unchanged paths. Test filtering, partial folders, missing indexes and 20,000 upload files.
+- Review one display name against the current server record. Create category and tag definitions. Prevent changes to occupied categories, parent categories or used tags. Recheck membership and existing settings before dispatch.
+- Show a fixed set of torrent properties with native units. Keep local sessions, profiles and filesystem operations unchanged.
+
+**Exit.** Confirm the new commands on all four supported Web API versions and verify a remote upload against the server's stored priorities. A stale review, a changed definition or a new assignment blocks the affected write. Verify cancellation, response loss and local isolation. See [M12 verification](ORGANIZATION.md#verification).
 
 ## Test matrix and proposed performance gates
 
