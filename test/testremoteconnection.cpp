@@ -346,9 +346,13 @@ private slots:
         Connection connection {f.profiles};
         connection.open(f.profile.id, f.password);
         QTRY_COMPARE(connection.status().state, State::Failed);
-        QCOMPARE(connection.status().failure, failure);
+        // A dropped login must not be retried by the transport, even on older Qt.
         QCOMPARE(f.server.requests.size(), 1);
+        QCOMPARE(connection.status().failure, failure);
         QVERIFY(!connection.status().server.canReadMainData);
+        QSignalSpy drained {&connection, &Connection::drained};
+        connection.shutdown();
+        QTRY_COMPARE(drained.size(), 1);
     }
 
     void incompatibleVersions()
