@@ -38,6 +38,7 @@ class QComboBox;
 class QLabel;
 class QPushButton;
 class QStackedWidget;
+class QToolButton;
 class RemotePage;
 class RemoteTransferFeed;
 class TransferListWidget;
@@ -89,6 +90,7 @@ private:
     QCheckBox *m_controls;
     QPushButton *m_preferences;
     QComboBox *m_results;
+    QToolButton *m_history;
     QLabel *m_status;
     QLabel *m_notice;
     QPushButton *m_manage;

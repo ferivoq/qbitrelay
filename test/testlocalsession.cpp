@@ -25,6 +25,7 @@
  * exception statement from your version.
  */
 
+#include <algorithm>
 #include <optional>
 
 #include <QCoreApplication>
@@ -35,6 +36,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QProcess>
 #include <QSettings>
 #include <QSignalSpy>
@@ -56,6 +58,7 @@
 #include <QSpinBox>
 #include <QTabBar>
 #include <QTableView>
+#include <QToolButton>
 #include <QItemSelectionModel>
 #include <QScopeGuard>
 #endif
@@ -291,9 +294,11 @@ namespace
         RemoteHttpServer a;
         RemoteHttpServer b;
         RemoteHttpServer rejected;
+        RemoteHttpServer late;
         QVERIFY(a.listen(QHostAddress::LocalHost));
         QVERIFY(b.listen(QHostAddress::LocalHost));
         QVERIFY(rejected.listen(QHostAddress::LocalHost));
+        QVERIFY(late.listen(QHostAddress::LocalHost));
         const auto key = torrent->id().toString().toLatin1();
         const auto frame = [&key](const QByteArray &name) -> QByteArray
         {
@@ -315,7 +320,7 @@ namespace
         Remote::MemorySecrets secrets;
         Remote::ProfileStore profiles {specialFolderLocation(SpecialFolder::Config).data(), secrets};
         QVERIFY(profiles.load());
-        for (const auto *server : {&a, &b, &rejected})
+        for (const auto *server : {&a, &b, &rejected, &late})
         {
             Remote::ServerProfile profile;
             profile.id = QUuid::createUuid();
@@ -337,7 +342,7 @@ namespace
         auto *notice = panel.findChild<QLabel *>(u"sessionNotice"_s);
         QVERIFY(selector && status && notice);
         QSignalSpy switches {&panel, &SessionPanel::bindingChanged};
-        QCOMPARE(selector->count(), 4);
+        QCOMPARE(selector->count(), 5);
         QCOMPARE(selector->currentIndex(), 0);
         QVERIFY(local->isVisible());
         QDialog dialog;
@@ -361,6 +366,16 @@ namespace
         QVERIFY(first->feed().tags().contains(Tag(u"preview"_s)));
         QCOMPARE(first->feed().rows().first().trackers.size(), 1);
         QVERIFY(status->text().contains(u"Updated"));
+        QVERIFY(!panel.remoteTitle().contains(u"Updated"));
+        auto *filter = panel.findChild<QLineEdit *>(u"remoteFilter"_s);
+        auto *count = panel.findChild<QLabel *>(u"remoteResultCount"_s);
+        QVERIFY(filter && count);
+        filter->setText(u"missing"_s);
+        QTRY_COMPARE(first->model()->rowCount(), 0);
+        QCOMPARE(count->text(), u"0 of 1"_s);
+        filter->clear();
+        QTRY_COMPARE(first->model()->rowCount(), 1);
+        QCOMPARE(count->text(), u"Torrents 1"_s);
         QVERIFY(!notice->isVisible());
         const auto target = first->feed().target(0);
         QCOMPARE(target.id, torrent->id());
@@ -376,7 +391,8 @@ namespace
         QCOMPARE(selector->currentIndex(), 1);
         first->setCurrentIndex(first->model()->index(0, TransferListModel::TR_NAME));
         first->selectAll();
-        QTRY_COMPARE(a.requests.size(), 4);
+        QTRY_VERIFY(a.requests.size() >= 4);
+        QVERIFY(a.requests.last().line.startsWith("GET /prefix/api/v2/torrents/properties?"));
         first->stopSelectedTorrents();
         first->pauseSession();
         first->openSelectedTorrentsFolder();
@@ -444,6 +460,8 @@ namespace
         }
 
         // A new connection always starts read-only, even for an already known server.
+        // Filtering can select the same row again and schedule another read on the old page.
+        const auto controlsIndex = a.requests.size();
         a.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("Controls")},
                 {200, "{\"save_path\":\"remote\"}"}, {204},
                 {200, "{\"rid\":18,\"torrents\":{\"" + key + "\":{\"state\":\"stalledDL\"}}}"},
@@ -458,7 +476,7 @@ namespace
         QVERIFY(list);
         list->setCurrentIndex(list->model()->index(0, TransferListModel::TR_NAME));
         list->selectAll();
-        QTRY_COMPARE(a.requests.size(), 8);
+        QTRY_COMPARE(a.requests.size(), controlsIndex + 4);
         controls->click();
         QVERIFY(list->feed().supports(TransferAction::Start));
         list->startVisibleTorrents();
@@ -493,7 +511,7 @@ namespace
         a.responses.prepend({200, R"({"save_path":"remote"})"});
         list->selectAll();
         QVERIFY(!history->isVisible());
-        QTRY_COMPARE(a.requests.size(), 9);
+        QTRY_COMPARE(a.requests.size(), controlsIndex + 5);
         QVERIFY(a.requests.last().line.startsWith("GET /prefix/api/v2/torrents/properties?"));
         panel.addRemote(false);
         auto *input = panel.findChild<QLineEdit *>(u"remoteSource"_s);
@@ -504,16 +522,17 @@ namespace
         QVERIFY(!add->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->isEnabled());
         auto *path = add->findChild<QLineEdit *>(u"serverPath"_s);
         auto *browse = add->findChild<QPushButton *>(u"browseServer"_s);
-        auto *directories = add->findChild<QListWidget *>();
+        const QPointer<QListWidget> directories = add->findChild<QListWidget *>();
         QVERIFY(path && browse && directories);
         a.responses.prepend({200, R"(["/media"])"});
         browse->click();
-        QTRY_COMPARE(directories->count(), 1);
+        QTRY_VERIFY(!directories || (directories->count() == 1));
+        QVERIFY(directories);
         QVERIFY(path->text().isEmpty());
         QVERIFY(a.requests.last().line.startsWith("GET /prefix/api/v2/app/getDirectoryContent?mode=dirs&dirPath="));
         a.responses.prepend({200, "[]"});
         directories->itemActivated(directories->item(0));
-        QTRY_COMPARE(a.requests.size(), 11);
+        QTRY_COMPARE(a.requests.size(), controlsIndex + 7);
         QCOMPARE(path->text(), u"/media"_s);
         add->reject();
         const auto startIndex = a.requests.size();
@@ -523,6 +542,13 @@ namespace
         QTRY_VERIFY(history->currentText().contains(u"Confirmed"));
         QCOMPARE(a.requests.at(startIndex).line, "POST /prefix/api/v2/torrents/start HTTP/1.1");
         QCOMPARE(a.requests.at(startIndex).body, "hashes=" + key);
+        auto *toggle = panel.findChild<QToolButton *>(u"toggleHistory"_s);
+        QVERIFY(toggle && toggle->isChecked());
+        toggle->click();
+        QVERIFY(!history->isVisible());
+        toggle->click();
+        QVERIFY(history->isVisible());
+        QCOMPARE(history->count(), 1);
         QCOMPARE(list->feed().counts().statuses[TorrentFilter::Stopped], 0);
         const auto editorIndex = a.requests.size();
         const auto localLimit = Session::instance()->globalUploadSpeedLimit();
@@ -583,13 +609,38 @@ namespace
         QVERIFY(torrent->isRunning());
         QCOMPARE(a.requests.size(), stopIndex + 1);
 
-        a.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("Late"), {}, 1500}};
-        selector->activated(1);
-        QTRY_COMPARE(a.requests.size(), stopIndex + 4);
+        // Repeat real page replacement on demand, retaining only weak references.
+        const int rounds = std::clamp(qEnvironmentVariableIntValue("QBITRELAY_SWITCHES"), 0, 100);
+        for (int i = 0; i < rounds; ++i)
+        {
+            const bool useFirst = ((i % 2) == 0);
+            auto &server = useFirst ? a : b;
+            server.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("Rolling")}};
+            const QPointer<TransferListWidget> previous = panel.remoteList();
+            const QPointer<QAbstractItemModel> model = previous ? previous->model() : nullptr;
+            selector->activated(useFirst ? 1 : 2);
+            QTRY_COMPARE(switches.size(), 6 + i);
+            QTRY_VERIFY(!previous && !model);
+            QTRY_COMPARE(panel.findChildren<Remote::Connection *>().size(), 1);
+            QVERIFY(!controls->isChecked());
+            QVERIFY(panel.remoteList() && !panel.remoteList()->feed().contains(target));
+            controls->click();
+        }
+        if (rounds)
+        {
+            selector->activated(0);
+            QTRY_VERIFY(panel.findChildren<Remote::Connection *>().isEmpty());
+            QVERIFY(local->isVisible() && torrent->isRunning());
+        }
+        const auto beforeClose = switches.size();
+        late.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("Late"), {}, 1500}};
+        selector->activated(4);
+        QTRY_COMPARE(late.requests.size(), 3);
+        QVERIFY(late.requests.last().line.startsWith("GET /prefix/api/v2/sync/maindata?rid=0 "));
         QSignalSpy drained {&panel, &SessionPanel::drained};
         QVERIFY(!panel.shutdown());
         QTRY_COMPARE(drained.size(), 1);
-        QCOMPARE(switches.size(), 5);
+        QCOMPARE(switches.size(), beforeClose);
     }
 #endif
 }

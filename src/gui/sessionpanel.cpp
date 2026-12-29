@@ -39,9 +39,12 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QShortcut>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStyle>
 #include <QTime>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include "base/path.h"
@@ -53,6 +56,7 @@
 #include "remotetransferfeed.h"
 #include "transferlistfilterswidget.h"
 #include "transferlistwidget.h"
+#include "uithememanager.h"
 
 using namespace Qt::Literals::StringLiterals;
 using namespace Remote;
@@ -126,7 +130,7 @@ public:
 
     RemoteTransferFeed &feed() { return m_feed; }
     TransferListWidget *list() const { return m_list; }
-    QString lastUpdate() const { return m_lastUpdate.toString(Qt::ISODate); }
+    QString lastUpdate() const { return m_lastUpdate.time().toString(Qt::ISODate); }
 
 signals:
     void refreshed();
@@ -141,9 +145,18 @@ private:
         auto *column = new QVBoxLayout(right);
         column->setContentsMargins(0, 0, 0, 0);
         auto *search = new QLineEdit(right);
-        search->setPlaceholderText(tr("Filter torrents by name"));
+        search->setObjectName(u"remoteFilter"_s);
+        search->setAccessibleName(tr("Filter remote torrents by name"));
+        search->setPlaceholderText(tr("Filter torrents by name (%1)").arg(QKeySequence(QKeySequence::Find).toString(QKeySequence::NativeText)));
         search->setClearButtonEnabled(true);
-        column->addWidget(search);
+        search->addAction(UIThemeManager::instance()->getIcon(u"edit-find"_s), QLineEdit::LeadingPosition);
+        auto *filterBar = new QHBoxLayout;
+        filterBar->addWidget(search, 1);
+        m_count = new QLabel(right);
+        m_count->setObjectName(u"remoteResultCount"_s);
+        m_count->setTextFormat(Qt::PlainText);
+        filterBar->addWidget(m_count);
+        column->addLayout(filterBar);
         auto *vertical = new QSplitter(Qt::Vertical, right);
         column->addWidget(vertical, 1);
         m_list = new TransferListWidget(m_app, vertical, m_feed);
@@ -156,6 +169,23 @@ private:
             if (m_online)
                 m_connection.invalidateReview();
         });
+        const auto *find = new QShortcut(QKeySequence::Find, this);
+        connect(find, &QShortcut::activated, search, [search]
+        {
+            search->setFocus(Qt::ShortcutFocusReason);
+            search->selectAll();
+        });
+        auto *escape = new QShortcut(Qt::Key_Escape, search);
+        escape->setContext(Qt::WidgetShortcut);
+        connect(escape, &QShortcut::activated, search, [this, search]
+        {
+            search->clear();
+            m_list->setFocus(Qt::ShortcutFocusReason);
+        });
+        auto *model = m_list->model();
+        connect(model, &QAbstractItemModel::rowsInserted, this, &RemotePage::updateCount);
+        connect(model, &QAbstractItemModel::rowsRemoved, this, &RemotePage::updateCount);
+        connect(model, &QAbstractItemModel::modelReset, this, &RemotePage::updateCount);
         m_details = new RemoteDetails(m_connection, *m_list, vertical);
         vertical->setSizes({450, 180});
         vertical->setCollapsible(0, false);
@@ -171,17 +201,25 @@ private:
         layout->addWidget(m_stats);
     }
 
+    void updateCount()
+    {
+        const auto total = m_feed.rows().size();
+        const int shown = m_list->model()->rowCount();
+        m_count->setText((shown == total) ? tr("Torrents %1").arg(total) : tr("%1 of %2").arg(shown).arg(total));
+    }
+
     void updateStats()
     {
+        updateCount();
         const auto &stats = m_feed.statistics();
         const auto size = [](const std::optional<qint64> &value, const bool speed)
         {
             return (value && (*value >= 0)) ? Utils::Misc::friendlyUnit(*value, speed) : tr("Unavailable");
         };
-        m_stats->setText(tr("Torrents %1    ↓ %2    ↑ %3    Free space %4    DHT nodes %5    %6")
-                .arg(m_feed.rows().size()).arg(size(stats.downloadSpeed, true), size(stats.uploadSpeed, true),
-                        size(stats.freeSpace, false), stats.dhtNodes ? QString::number(*stats.dhtNodes) : tr("Unavailable"),
-                        stats.connectionStatus.value_or(QString())));
+        m_stats->setText(tr("↓ %1    ↑ %2    ·    Free space %3    ·    DHT nodes %4")
+                .arg(size(stats.downloadSpeed, true), size(stats.uploadSpeed, true),
+                        size(stats.freeSpace, false), stats.dhtNodes ? QString::number(*stats.dhtNodes) : tr("Unavailable")));
+        m_stats->setToolTip(tr("Server peer connection status — %1").arg(stats.connectionStatus.value_or(tr("Unavailable")).toHtmlEscaped()));
     }
 
     IGUIApplication *m_app;
@@ -195,6 +233,7 @@ private:
     TransferListWidget *m_list = nullptr;
     RemoteDetails *m_details = nullptr;
     QLabel *m_stats = nullptr;
+    QLabel *m_count = nullptr;
 };
 
 SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent)
@@ -205,6 +244,7 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
     , m_controls {new QCheckBox(tr("Enable controls"), this)}
     , m_preferences {new QPushButton(tr("Server preferences…"), this)}
     , m_results {new QComboBox(this)}
+    , m_history {new QToolButton(this)}
     , m_status {plainLabel(this)}
     , m_notice {plainLabel(this)}
     , m_manage {new QPushButton(tr("Servers…"), this)}
@@ -217,10 +257,20 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
     layout->setContentsMargins(0, 0, 0, 0);
     auto *bar = new QHBoxLayout;
     layout->addLayout(bar);
-    bar->addWidget(new QLabel(tr("Session"), this));
+    auto *sessionLabel = new QLabel(tr("&Session"), this);
+    sessionLabel->setBuddy(m_selector);
+    bar->addWidget(sessionLabel);
     bar->addWidget(m_selector);
     bar->addWidget(m_manage);
     bar->addWidget(m_status, 1);
+    m_history->setObjectName(u"toggleHistory"_s);
+    m_history->setCheckable(true);
+    m_history->setText(tr("History"));
+    m_history->setToolTip(tr("Show or hide recent remote actions"));
+    m_history->setAccessibleName(tr("Show recent remote actions"));
+    m_history->hide();
+    bar->addWidget(m_history);
+    connect(m_history, &QToolButton::toggled, m_results, &QWidget::setVisible);
     bar->addWidget(m_preferences);
     bar->addWidget(m_controls);
     m_preferences->setObjectName(u"serverPreferences"_s);
@@ -236,6 +286,7 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
     m_results->setObjectName(u"commandHistory"_s);
     m_results->setAccessibleName(tr("Recent remote actions"));
     m_results->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_results->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     m_results->hide();
     m_controls->setObjectName(u"remoteControls"_s);
     connect(m_controls, &QCheckBox::clicked, this, [this](const bool enabled)
@@ -249,6 +300,7 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
     m_selector->setObjectName(u"sessionSelector"_s);
     m_selector->setAccessibleName(tr("Session"));
     m_selector->setMinimumContentsLength(14);
+    m_retry->setIcon(UIThemeManager::instance()->getIcon(u"view-refresh"_s));
     m_selector->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_status->setObjectName(u"sessionStatus"_s);
     m_notice->setObjectName(u"sessionNotice"_s);
@@ -328,6 +380,7 @@ void SessionPanel::editProfile(ServerProfile profile)
     auto *user = new QLineEdit(profile.username, &dialog);
     auto *anonymous = new QCheckBox(tr("Connect without a password"), &dialog);
     auto *http = new QCheckBox(tr("Allow unencrypted HTTP to this host"), &dialog);
+    name->setPlaceholderText(tr("e.g. Home server"));
     url->setPlaceholderText(u"https://example.org/qbittorrent/"_s);
     name->setMaxLength(128);
     url->setMaxLength(2048);
@@ -338,7 +391,17 @@ void SessionPanel::editProfile(ServerProfile profile)
     form->addRow(anonymous);
     form->addRow(http);
     auto *warning = plainLabel(&dialog);
-    warning->setText(tr("HTTP exposes credentials and transfer data to the network. Use HTTPS outside loopback."));
+    dialog.setMinimumWidth(420);
+    const auto updateTransport = [url, warning, http]
+    {
+        const bool unencrypted = url->text().trimmed().startsWith(u"http://", Qt::CaseInsensitive);
+        http->setVisible(unencrypted);
+        warning->setText(unencrypted
+                ? tr("HTTP exposes credentials and transfer data. Use HTTPS outside loopback.")
+                : tr("Enter the base address of the server Web UI, including any proxy prefix."));
+    };
+    connect(url, &QLineEdit::textChanged, &dialog, updateTransport);
+    updateTransport();
     form->addRow(warning);
     connect(anonymous, &QCheckBox::toggled, user, &QWidget::setDisabled);
     anonymous->setChecked(profile.authentication == Authentication::Anonymous);
@@ -393,6 +456,8 @@ void SessionPanel::promptPassword(Connection *connection, const ServerProfile &p
     form->addRow(tr("Password"), password);
     auto *remember = new QCheckBox(tr("Remember until the application exits"), dialog);
     remember->setEnabled(profile.endpoint.scheme() == u"https");
+    if (!remember->isEnabled())
+        remember->setToolTip(tr("Remembering a password requires HTTPS."));
     form->addRow(remember);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
     form->addRow(buttons);
@@ -469,13 +534,31 @@ void SessionPanel::select(const QUuid &id)
         const int index = m_results->findData(result.id);
         if (index >= 0)
             m_results->removeItem(index);
-        m_results->insertItem(0, message, result.id);
+        QStyle::StandardPixmap icon = QStyle::SP_MessageBoxInformation;
+        switch (result.outcome)
+        {
+        case Outcome::Confirmed:
+            icon = QStyle::SP_DialogApplyButton;
+            break;
+        case Outcome::Rejected:
+        case Outcome::Invalid:
+        case Outcome::Partial:
+        case Outcome::Unknown:
+        case Outcome::Conflict:
+        case Outcome::Unavailable:
+            icon = QStyle::SP_MessageBoxWarning;
+            break;
+        default:
+            break;
+        }
+        m_results->insertItem(0, style()->standardIcon(icon), message, result.id);
         if (!result.unconfirmed.isEmpty())
             m_results->setItemData(0, tr("Unconfirmed items — %1").arg(result.unconfirmed.join(u", "_s)), Qt::ToolTipRole);
         if (m_results->count() > 100)
             m_results->removeItem(100);
         m_results->setCurrentIndex(0);
-        m_results->show();
+        m_history->show();
+        m_history->setChecked(true);
         refresh();
     });
     connect(connection, &Connection::drained, this, [this, connection]
@@ -614,9 +697,11 @@ void SessionPanel::refresh()
     m_retry->setVisible(m_active && !m_candidate);
     m_cancel->setVisible(m_candidate);
     m_preferences->setVisible(m_active);
-    m_preferences->setToolTip(Remote::isEnabled(Feature::Preferences)
-            ? tr("Enable controls to edit the server's speed limits.")
-            : tr("Server preferences are disabled for this launch."));
+    if (!Remote::isEnabled(Feature::Preferences))
+        m_preferences->setToolTip(tr("Server preferences are disabled for this launch."));
+    else
+        m_preferences->setToolTip(m_active && m_active->controlsEnabled() ? tr("Edit the server's speed limits.")
+                : tr("Enable controls to edit the server's speed limits."));
     m_preferences->setEnabled(m_page && !m_candidate && m_page->feed().canSubmit(Action::SetPreferences));
     m_controls->setVisible(m_active);
     m_controls->setChecked(m_active && m_active->controlsEnabled());
@@ -642,7 +727,10 @@ void SessionPanel::refresh()
                 : ((status.state == State::Failed) ? tr("Stale — %1").arg(failureText(status.failure)) : tr("Stale — reconnecting"));
         m_status->setText(tr("%1 · %2 · Updated %3").arg(m_active->controlsEnabled() ? tr("Controls enabled") : tr("Read only"),
                 state, m_page->lastUpdate()));
-        m_status->setToolTip(tr("The local session continues running. Select Local to manage saved servers."));
+        m_status->setToolTip(status.state == State::Ready
+                ? tr("qBittorrent %1 · Web API %2\nLocal transfers continue running. Select Local to manage saved servers.")
+                        .arg(status.server.applicationVersion.toHtmlEscaped(), status.server.apiVersion.toString())
+                : tr("Updates have stopped. Changes are disabled until reconnection."));
     }
     if (m_candidate)
     {
@@ -681,7 +769,9 @@ QString SessionPanel::remoteTitle() const
 {
     if (!m_active)
         return {};
-    return tr("%1 — %2").arg(m_selector->currentText(), m_status->text());
+    const auto state = (m_active->status().state == State::Ready) ? tr("Connected") : tr("Stale");
+    return tr("%1 — %2 · %3").arg(m_selector->currentText(),
+            m_active->controlsEnabled() ? tr("Controls enabled") : tr("Read only"), state);
 }
 
 void SessionPanel::showEvent(QShowEvent *)
