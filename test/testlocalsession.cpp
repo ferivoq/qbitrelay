@@ -1092,6 +1092,10 @@ private slots:
             env.insert(QString::fromLatin1(key), root.path());
         env.insert(u"QT_QPA_PLATFORM"_s, u"offscreen"_s);
         env.insert(u"LC_ALL"_s, u"C.UTF-8"_s);
+        // The isolated client must not contact the host's session or power manager.
+        const QString privateBus = u"unix:path="_s + root.filePath(u"absent-bus"_s);
+        env.insert(u"DBUS_SESSION_BUS_ADDRESS"_s, privateBus);
+        env.insert(u"DBUS_SYSTEM_BUS_ADDRESS"_s, privateBus);
 
         for (const bool restart : {false, true})
         {

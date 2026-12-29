@@ -41,6 +41,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QList>
+#include <QThread>
 #include <QUrl>
 
 #include "base/asyncfilestorage.h"
@@ -88,11 +89,14 @@ Feed::Feed(Session *session, const QUuid &uid, const QString &url, const QString
 
     m_serializer = new Private::FeedSerializer;
     m_serializer->moveToThread(m_session->workingThread());
+    // At shutdown the worker can stop before it receives the queued destroyed signal.
+    connect(m_session->workingThread(), &QThread::finished, m_serializer, &QObject::deleteLater);
     connect(this, &Feed::destroyed, m_serializer, &Private::FeedSerializer::deleteLater);
     connect(m_serializer, &Private::FeedSerializer::loadingFinished, this, &Feed::handleArticleLoadFinished);
 
     m_parser = new Private::Parser(m_lastBuildDate);
     m_parser->moveToThread(m_session->workingThread());
+    connect(m_session->workingThread(), &QThread::finished, m_parser, &QObject::deleteLater);
     connect(this, &Feed::destroyed, m_parser, &Private::Parser::deleteLater);
     connect(m_parser, &Private::Parser::finished, this, &Feed::handleParsingFinished);
 
@@ -236,9 +240,9 @@ void Feed::handleDownloadFinished(const Net::DownloadResult &result)
         LogMsg(tr("RSS feed at '%1' is successfully downloaded. Starting to parse it.")
                 .arg(result.url));
         // Parse the download RSS
-        QMetaObject::invokeMethod(m_parser, [this, data = result.data]()
+        QMetaObject::invokeMethod(m_parser, [parser = m_parser, data = result.data]()
         {
-            m_parser->parse(data);
+            parser->parse(data);
         });
     }
     else
