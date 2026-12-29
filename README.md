@@ -4,12 +4,13 @@
 
 Created in [T3 Code](https://t3.codes).
 
-qBitRelay is a native C++/Qt fork of [qBittorrent 5.3.2](https://github.com/qbittorrent/qBittorrent/tree/release-5.3.2). The desktop starts on **Local**. Use **Servers… → Add server…** to save a Web UI endpoint, then select it under **Session** to browse the remote list, filters, statistics and six detail tabs. Remote access is read only in this preview. Local transfers continue running.
+qBitRelay is a native C++/Qt fork of [qBittorrent 5.3.2](https://github.com/qbittorrent/qBittorrent/tree/release-5.3.2). The desktop starts on **Local**. Use **Servers… → Add server…** to save a Web UI endpoint, then select it under **Session** to browse the remote list, filters, statistics and six detail tabs. Remote sessions open read-only. Select **Enable controls** on a supported server to manage selected torrents or add a magnet or torrent file. Local transfers continue running.
 
-The Linux GUI executable is `qbitrelay`. The desktop uses its own default settings and data directories. Explicit profiles retain their original layout, including the M5 preview AppImage. The headless executable remains `qbittorrent-nox`.
+The Linux GUI executable is `qbitrelay`. The desktop uses its own default settings and data directories. Explicit profiles retain their original layout, including the M5 and M6 preview AppImages. The headless executable remains `qbittorrent-nox`.
 
 [Compare main with upstream master](https://github.com/ferivoq/qbitrelay/compare/qbittorrent:master...ferivoq:main). GitHub counts commits unique to the stable release branch alongside qBitRelay changes.
 
+- [M6 remote controls, supported servers and verification](docs/REMOTE_CONTROLS.md)
 - [M5 desktop preview, setup and verification](docs/REMOTE_DESKTOP.md)
 - [M4 synchronization, compatibility and scale results](docs/REMOTE_SYNC.md)
 - [M3 profiles, Web API connections and tests](docs/REMOTE_CONNECTIONS.md)

@@ -1,5 +1,7 @@
 # M5 · Read-only remote sessions
 
+This record describes M5. [M6](REMOTE_CONTROLS.md) adds opt-in remote commands while retaining the read-only default.
+
 The desktop starts on **Local**. Selecting a saved server changes the native transfer view and leaves the local BitTorrent engine running. A saved profile never initiates a connection at startup. The headless build has no outbound desktop client.
 
 ## Try the preview

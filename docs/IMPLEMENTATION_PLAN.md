@@ -1,6 +1,6 @@
 # Implementation plan
 
-**M5 is implemented and tested on Linux.** The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
+**M6 is implemented and tested on Linux.** The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
 
 ## Decisions for review
 
@@ -74,7 +74,7 @@ The order reflects technical dependencies. M3 and M4 can be developed independen
 
 ### M6 · Non-destructive control and adding
 
-**Depends on** M5 and per-action capability tests.
+**Depends on** M5 and per-action capability tests. See [M6 behavior and verification](REMOTE_CONTROLS.md).
 
 - Start with explicit-ID start/stop, then queue changes, recheck, reannounce, limits, tags and file priorities. Group requests by compatible parameters and bound batch sizes. Validate file indexes against selected torrent metadata. Separate session pause from torrent stop.
 - Adapt existing add controls for magnet submission and deliberate multipart upload. Keep local metadata and priority logic local. Support server-selected save paths, stopped adds, duplicates, partial failures and pending results. Avoid automatically forwarding local source URLs or deleting local input files.
