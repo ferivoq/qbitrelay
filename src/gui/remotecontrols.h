@@ -57,10 +57,12 @@ public:
     static QDialog *add(QWidget *parent, RemoteTransferFeed &feed, const QString &server, bool upload,
             const UploadPreview &preview = {});
     static void review(TransferListWidget &list, RemoteTransferFeed &feed, const QList<TransferTarget> &targets, Remote::Action action);
+    static void labelMenu(QWidget *parent, RemoteTransferFeed &feed, bool tag, const QString &name);
     static void preferences(QWidget *parent, RemoteTransferFeed &feed);
     static void changeSession(QWidget *parent, RemoteTransferFeed &feed, const QString &server, bool pause);
 
 private:
+    static void editLabel(QWidget *parent, RemoteTransferFeed &feed, Remote::Action action, const QString &name);
     static QString rateSummary(const QMap<QString, int> &rates);
     static void rateLimit(TransferListWidget &list, RemoteTransferFeed &feed, const QList<TransferTarget> &targets, Remote::Action action);
     static QLineEdit *serverPath(QDialog *dialog, QFormLayout *form, RemoteTransferFeed &feed);

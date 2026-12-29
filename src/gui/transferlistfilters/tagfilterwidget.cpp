@@ -35,6 +35,8 @@
 #include "base/bittorrent/session.h"
 #include "base/global.h"
 #include "gui/autoexpandabledialog.h"
+#include "gui/remotecontrols.h"
+#include "gui/remotetransferfeed.h"
 #include "gui/transferlistwidget.h"
 #include "gui/uithememanager.h"
 #include "gui/utils.h"
@@ -80,7 +82,16 @@ TagFilterWidget::TagFilterWidget(TransferListWidget *transferList, QWidget *pare
 
     connect(this, &TagFilterWidget::collapsed, this, &TagFilterWidget::callUpdateGeometry);
     connect(this, &TagFilterWidget::expanded, this, &TagFilterWidget::callUpdateGeometry);
-    connect(this, &TagFilterWidget::customContextMenuRequested, this, &TagFilterWidget::showMenu);
+    if (auto *feed = qobject_cast<RemoteTransferFeed *>(&transferList->feed()))
+    {
+        connect(this, &QWidget::customContextMenuRequested, this, [this, feed]
+        {
+            const auto tag = currentTag();
+            RemoteControls::labelMenu(this, *feed, true, tag ? tag->toString() : QString());
+        });
+    }
+    else
+        connect(this, &TagFilterWidget::customContextMenuRequested, this, &TagFilterWidget::showMenu);
     connect(selectionModel(), &QItemSelectionModel::currentRowChanged, this
             , &TagFilterWidget::onCurrentRowChanged);
     connect(model(), &QAbstractItemModel::modelReset, this, &TagFilterWidget::callUpdateGeometry);

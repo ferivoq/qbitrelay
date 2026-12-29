@@ -308,6 +308,13 @@ bool RemoteTransferFeed::submit(Remote::Command command, const QList<TransferTar
     return m_connection->submit(m_token, command);
 }
 
+bool RemoteTransferFeed::unusedLabel(const QString &name, const bool tag) const
+{
+    // One reference is the server definition. Children and member torrents contribute more.
+    return tag ? (m_reportedTags.contains(name) && (m_tags.value(name) == 1))
+               : (m_reportedCategories.contains(name) && (m_categories.value(name) == 1));
+}
+
 TagSet RemoteTransferFeed::tags() const
 {
     TagSet result;
@@ -382,10 +389,8 @@ void RemoteTransferFeed::apply(const Remote::MainDataUpdate &update)
     for (auto it = update.categories.cbegin(); it != update.categories.cend(); ++it)
     {
         if (!m_reportedCategories.contains(it.key()))
-        {
-            m_reportedCategories.insert(it.key());
             categoryRef(categoryName(it.key()), 1);
-        }
+        m_reportedCategories.insert(it.key(), it.value());
     }
     for (const auto &name : update.removedTags)
     {

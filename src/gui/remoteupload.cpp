@@ -29,7 +29,6 @@
 
 #include <utility>
 
-#include <QAbstractTableModel>
 #include <QComboBox>
 #include <QFuture>
 #include <QHeaderView>
@@ -37,147 +36,23 @@
 #include <QLineEdit>
 #include <QPromise>
 #include <QPushButton>
-#include <QSortFilterProxyModel>
 #include <QThreadPool>
 #include <QTreeView>
 #include <QVBoxLayout>
 
 #include "base/utils/misc.h"
+#include "remotefiletree.h"
 
 using namespace Qt::Literals::StringLiterals;
-
-class UploadFiles final : public QAbstractTableModel
-{
-public:
-    explicit UploadFiles(QObject *parent)
-        : QAbstractTableModel(parent)
-    {
-    }
-
-    void reset(Remote::UploadMetadata metadata, const bool editable)
-    {
-        beginResetModel();
-        m_metadata = std::move(metadata);
-        m_editable = editable;
-        m_priorities.clear();
-        m_bytes = 0;
-        m_count = m_metadata.files.size();
-        for (const auto &file : std::as_const(m_metadata.files))
-            m_bytes += file.size;
-        endResetModel();
-    }
-
-    int rowCount(const QModelIndex &parent = {}) const override
-    {
-        return parent.isValid() ? 0 : m_metadata.files.size();
-    }
-
-    int columnCount(const QModelIndex &parent) const override
-    {
-        return parent.isValid() ? 0 : (m_editable ? 3 : 2);
-    }
-
-    QVariant headerData(const int section, const Qt::Orientation orientation, const int role) const override
-    {
-        if ((orientation != Qt::Horizontal) || (role != Qt::DisplayRole))
-            return {};
-        if (section == 0)
-            return RemoteUpload::tr("File");
-        return (section == 1) ? RemoteUpload::tr("Size") : RemoteUpload::tr("Priority");
-    }
-
-    Qt::ItemFlags flags(const QModelIndex &index) const override
-    {
-        auto result = QAbstractTableModel::flags(index);
-        if (m_editable && (index.column() == 0))
-            result |= Qt::ItemIsUserCheckable;
-        return result;
-    }
-
-    QVariant data(const QModelIndex &index, const int role) const override
-    {
-        if (!index.isValid())
-            return {};
-        const int priority = m_priorities.value(index.row(), 1);
-        if (m_editable && (index.column() == 0) && (role == Qt::CheckStateRole))
-            return priority ? Qt::Checked : Qt::Unchecked;
-        if (role != Qt::DisplayRole)
-            return {};
-        const auto &file = m_metadata.files.at(index.row());
-        if (index.column() == 0)
-            return file.path;
-        if (index.column() == 1)
-            return Utils::Misc::friendlyUnit(file.size);
-        if (m_priorities.isEmpty())
-            return RemoteUpload::tr("Server default");
-        switch (priority)
-        {
-        case 0: return RemoteUpload::tr("Skip");
-        case 6: return RemoteUpload::tr("High");
-        case 7: return RemoteUpload::tr("Maximum");
-        default: return RemoteUpload::tr("Normal");
-        }
-    }
-
-    bool setData(const QModelIndex &index, const QVariant &value, const int role) override
-    {
-        if (!m_editable || !index.isValid() || (index.column() != 0) || (role != Qt::CheckStateRole))
-            return false;
-        prioritize({index}, (value.toInt() == Qt::Checked) ? 1 : 0);
-        return true;
-    }
-
-    void prioritize(const QModelIndexList &rows, const int priority, const bool preserveWanted = false)
-    {
-        if (!m_editable || !rowCount())
-            return;
-        const bool first = m_priorities.isEmpty();
-        if (first)
-            m_priorities.fill(1, rowCount());
-        const auto update = [this, priority, preserveWanted](const int row)
-        {
-            int &previous = m_priorities[row];
-            if (preserveWanted && previous)
-                return;
-            const int delta = (priority != 0) - (previous != 0);
-            m_count += delta;
-            m_bytes += delta * m_metadata.files.at(row).size;
-            previous = priority;
-        };
-        if (rows.isEmpty())
-        {
-            for (int i = 0; i < rowCount(); ++i)
-                update(i);
-        }
-        else
-        {
-            for (const auto &row : rows)
-                update(row.row());
-        }
-        const bool single = !first && (rows.size() == 1);
-        emit dataChanged(index(single ? rows.first().row() : 0, 0), index(single ? rows.first().row() : rowCount() - 1, 2));
-    }
-
-    const Remote::UploadMetadata &metadata() const { return m_metadata; }
-    const QList<int> &priorities() const { return m_priorities; }
-    int count() const { return m_count; }
-    qint64 bytes() const { return m_bytes; }
-
-private:
-    Remote::UploadMetadata m_metadata;
-    QList<int> m_priorities;
-    qint64 m_bytes = 0;
-    int m_count = 0;
-    bool m_editable = false;
-};
 
 RemoteUpload::RemoteUpload(const QVersionNumber &api, const QString &expectedId, QWidget *parent)
     : QWidget(parent)
     , m_supported {Remote::supportsFileSelection(api)}
     , m_expectedId {expectedId}
-    , m_model {new UploadFiles(this)}
+    , m_model {new RemoteFileTree(this)}
     , m_view {new QTreeView(this)}
     , m_tools {new QWidget(this)}
+    , m_filter {new QLineEdit(m_tools)}
     , m_summary {new QLabel(this)}
     , m_hint {new QLabel(this)}
 {
@@ -206,22 +81,17 @@ RemoteUpload::RemoteUpload(const QVersionNumber &api, const QString &expectedId,
     priority->addItem(tr("Maximum"), 7);
     priority->setEnabled(false);
     bar->addWidget(priority);
-    auto *filter = new QLineEdit(this);
-    filter->setObjectName(u"uploadFilter"_s);
-    filter->setClearButtonEnabled(true);
-    filter->setPlaceholderText(tr("Filter files…"));
-    bar->addWidget(filter, 1);
+    m_filter->setObjectName(u"uploadFilter"_s);
+    m_filter->setClearButtonEnabled(true);
+    m_filter->setPlaceholderText(tr("Filter files…"));
+    bar->addWidget(m_filter, 1);
     layout->addWidget(m_tools);
 
-    auto *proxy = new QSortFilterProxyModel(this);
-    proxy->setSourceModel(m_model);
-    proxy->setFilterCaseSensitivity(Qt::CaseInsensitive);
     m_view->setObjectName(u"uploadFiles"_s);
     m_view->setAccessibleName(tr("Files in this torrent"));
-    m_view->setModel(proxy);
+    m_view->setModel(m_model);
     m_view->setAlternatingRowColors(true);
     m_view->setUniformRowHeights(true);
-    m_view->setRootIsDecorated(false);
     m_view->setTextElideMode(Qt::ElideMiddle);
     m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_view->header()->setStretchLastSection(false);
@@ -232,31 +102,24 @@ RemoteUpload::RemoteUpload(const QVersionNumber &api, const QString &expectedId,
     m_hint->setWordWrap(true);
     layout->addWidget(m_hint);
 
-    connect(filter, &QLineEdit::textChanged, proxy, &QSortFilterProxyModel::setFilterFixedString);
-    connect(m_model, &QAbstractItemModel::modelReset, filter, &QLineEdit::clear);
-    connect(m_model, &QAbstractItemModel::dataChanged, this, &RemoteUpload::refresh);
-    connect(filter, &QLineEdit::textChanged, this, [all, none](const QString &text)
+    connect(m_filter, &QLineEdit::textChanged, m_model, &RemoteFileTree::setFilter);
+    connect(m_model, &QAbstractItemModel::modelReset, this, [this, priority]
+    {
+        if (m_model->rowCount() == 1)
+            m_view->expand(m_model->index(0, 0));
+        priority->setEnabled(false);
+    });
+    connect(m_model, &RemoteFileTree::prioritiesChanged, this, &RemoteUpload::refresh);
+    connect(m_filter, &QLineEdit::textChanged, this, [all, none](const QString &text)
     {
         all->setText(text.isEmpty() ? tr("Select all") : tr("Select visible"));
         none->setText(text.isEmpty() ? tr("Select none") : tr("Clear visible"));
     });
-    const auto setVisiblePriority = [this, proxy](const int value)
-    {
-        if (!proxy->rowCount())
-            return;
-        QModelIndexList rows;
-        if (proxy->rowCount() != m_model->rowCount())
-        {
-            rows.reserve(proxy->rowCount());
-            for (int i = 0; i < proxy->rowCount(); ++i)
-                rows.append(proxy->mapToSource(proxy->index(i, 0)));
-        }
-        m_model->prioritize(rows, value, value != 0);
-    };
-    connect(all, &QPushButton::clicked, this, [setVisiblePriority] { setVisiblePriority(1); });
-    connect(none, &QPushButton::clicked, this, [setVisiblePriority] { setVisiblePriority(0); });
+    connect(all, &QPushButton::clicked, this, [this] { m_model->prioritize({}, 1, true); });
+    connect(none, &QPushButton::clicked, this, [this] { m_model->prioritize({}, 0); });
     connect(reset, &QPushButton::clicked, this, [this]
     {
+        m_filter->clear();
         m_model->reset(m_model->metadata(), true);
         refresh();
     });
@@ -264,11 +127,9 @@ RemoteUpload::RemoteUpload(const QVersionNumber &api, const QString &expectedId,
     {
         priority->setEnabled(m_view->selectionModel()->hasSelection());
     });
-    connect(priority, &QComboBox::activated, this, [this, priority, proxy](const int entry)
+    connect(priority, &QComboBox::activated, this, [this, priority](const int entry)
     {
-        QModelIndexList rows;
-        for (const auto &row : m_view->selectionModel()->selectedRows())
-            rows.append(proxy->mapToSource(row));
+        const auto rows = m_view->selectionModel()->selectedRows();
         if (entry && !rows.isEmpty())
             m_model->prioritize(rows, priority->itemData(entry).toInt());
         priority->setCurrentIndex(0);
@@ -278,6 +139,7 @@ RemoteUpload::RemoteUpload(const QVersionNumber &api, const QString &expectedId,
 void RemoteUpload::load(const QString &path)
 {
     const quint64 generation = ++m_generation;
+    m_filter->clear();
     m_model->reset({}, false);
     m_view->hide();
     m_tools->hide();
@@ -317,7 +179,7 @@ void RemoteUpload::load(const QString &path)
 
 void RemoteUpload::refresh()
 {
-    const int count = m_model->rowCount();
+    const int count = m_model->metadata().files.size();
     m_summary->setText(count ? tr("%1 of %2 files · %3").arg(m_model->count()).arg(count).arg(Utils::Misc::friendlyUnit(m_model->bytes()))
                              : tr("File selection is unavailable above %1 files.").arg(Remote::UploadMetadata::MAX_SELECTION));
     if (!m_supported || !count)

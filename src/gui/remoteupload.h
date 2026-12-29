@@ -32,8 +32,9 @@
 #include "desktop/commands.h"
 
 class QLabel;
+class QLineEdit;
 class QTreeView;
-class UploadFiles;
+class RemoteFileTree;
 
 class RemoteUpload final : public QWidget
 {
@@ -57,9 +58,10 @@ private:
     const bool m_supported;
     const QString m_expectedId;
     quint64 m_generation = 0;
-    UploadFiles *m_model;
+    RemoteFileTree *m_model;
     QTreeView *m_view;
     QWidget *m_tools;
+    QLineEdit *m_filter;
     QLabel *m_summary;
     QLabel *m_hint;
 };

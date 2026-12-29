@@ -27,8 +27,11 @@
 
 #include "remotedetails.h"
 
+#include <algorithm>
+
 #include <QAbstractProxyModel>
 #include <QCheckBox>
+#include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -37,13 +40,17 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QTabBar>
 #include <QTableView>
+#include <QTreeView>
 #include <QVBoxLayout>
 
+#include "base/types.h"
 #include "base/utils/misc.h"
 #include "desktop/connection.h"
 #include "remotecontrols.h"
+#include "remotefiletree.h"
 #include "remotetransferfeed.h"
 #include "transferlistmodel.h"
 #include "transferlistwidget.h"
@@ -60,12 +67,23 @@ public:
     using QAbstractTableModel::QAbstractTableModel;
 
     const QByteArray &trackerRevision() const { return m_revision; }
-    const QList<int> &fileIds() const { return m_fileIds; }
+
+    bool general() const { return m_tab == Detail::General; }
+
+    void setPropertyColumns(const int pairs)
+    {
+        if (m_pairs == pairs)
+            return;
+        if (general())
+            beginResetModel();
+        m_pairs = pairs;
+        if (general())
+            endResetModel();
+    }
 
     void replace(const Detail tab, const Remote::DetailRows &data)
     {
-        m_fileIds = data.fileIds;
-        // Preserve the viewport while a large files or peers tab refreshes.
+        // Preserve the viewport while a large peers tab refreshes.
         if ((tab == m_tab) && (data.trackerRevision == m_revision) && !data.rows.isEmpty() && (m_rows.size() == data.rows.size()))
         {
             m_rows = data.rows;
@@ -83,8 +101,7 @@ public:
             m_headers = {tr("Property"), tr("Value")};
             break;
         case Detail::Files:
-            m_headers = {tr("Server file"), tr("Size"), tr("Progress"), tr("Priority")};
-            break;
+            Q_UNREACHABLE();
         case Detail::Trackers:
             m_headers = {tr("Tracker host"), tr("Status"), tr("Peers"), tr("Seeds"), tr("Leechers"), tr("Tier")};
             break;
@@ -101,42 +118,52 @@ public:
         endResetModel();
     }
 
-    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : m_rows.size(); }
-    int columnCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : m_headers.size(); }
+    int rowCount(const QModelIndex &parent = {}) const override
+    {
+        if (parent.isValid())
+            return 0;
+        return general() ? ((m_rows.size() + m_pairs - 1) / m_pairs) : m_rows.size();
+    }
+
+    int columnCount(const QModelIndex &parent = {}) const override
+    {
+        if (parent.isValid())
+            return 0;
+        return general() ? (2 * m_pairs) : m_headers.size();
+    }
 
     QVariant headerData(const int section, const Qt::Orientation orientation, const int role) const override
     {
         if ((role == Qt::DisplayRole) && (orientation == Qt::Horizontal))
-            return m_headers.value(section);
+            return m_headers.value(general() ? (section % 2) : section);
         return {};
     }
 
     QVariant data(const QModelIndex &index, const int role) const override
     {
-        if (!index.isValid() || (role != Qt::DisplayRole))
+        if (!index.isValid())
             return {};
         const int row = index.row();
         const int column = index.column();
-        if ((m_tab == Detail::General) && !column)
-            return m_properties.value(row);
-        const auto value = m_rows.at(row).value((m_tab == Detail::General) ? 0 : column);
+        if (general())
+        {
+            const int field = (row * m_pairs) + (column / 2);
+            if ((field >= m_rows.size()) || ((role != Qt::DisplayRole) && (role != Qt::ToolTipRole)))
+                return {};
+            const auto &property = Remote::generalFields().at(field);
+            if ((column % 2) == 0)
+                return tr(property.label);
+            const auto &value = m_rows.at(field).first();
+            const auto text = value.isValid() ? propertyValue(property.format, value) : tr("Unavailable");
+            return (role == Qt::ToolTipRole) ? u"<qt>%1</qt>"_s.arg(text.toHtmlEscaped()) : text;
+        }
+        if (role != Qt::DisplayRole)
+            return {};
+        const auto value = m_rows.at(row).value(column);
         if (!value.isValid())
             return tr("Unavailable");
-        if (((m_tab == Detail::Files) && (column == 1)) || ((m_tab == Detail::General) && (row >= 1) && (row <= 3)))
-            return Utils::Misc::friendlyUnit(value.toLongLong());
-        if (((m_tab == Detail::Files) && (column == 2)) || ((m_tab == Detail::Peers) && (column == 3)))
+        if ((m_tab == Detail::Peers) && (column == 3))
             return tr("%1%").arg(value.toDouble() * 100, 0, 'f', 1);
-        if ((m_tab == Detail::Files) && (column == 3))
-        {
-            switch (value.toInt())
-            {
-            case 0: return tr("Do not download");
-            case 1: return tr("Normal");
-            case 6: return tr("High");
-            case 7: return tr("Maximum");
-            default: return tr("Unknown");
-            }
-        }
         if ((m_tab == Detail::Peers) && (column >= 4))
             return Utils::Misc::friendlyUnit(value.toLongLong(), true);
         if ((m_tab == Detail::Pieces) && (column == 2))
@@ -150,12 +177,45 @@ public:
     }
 
 private:
-    const QStringList m_properties {tr("Server save path"), tr("Total size"), tr("Downloaded"), tr("Uploaded"),
-            tr("Completed pieces"), tr("Total pieces"), tr("Connections"), tr("Active time (seconds)")};
+    static QString propertyValue(const Remote::GeneralField::Format format, const QVariant &value)
+    {
+        using Format = Remote::GeneralField::Format;
+        const auto number = value.toLongLong();
+        switch (format)
+        {
+        case Format::Path:
+        case Format::Hash:
+            return value.toString().isEmpty() ? tr("Not set") : value.toString();
+        case Format::Private:
+            return value.toBool() ? tr("Yes") : tr("No");
+        case Format::Size:
+            return (number < 0) ? tr("Unavailable") : Utils::Misc::friendlyUnit(number);
+        case Format::Duration:
+            return Utils::Misc::userFriendlyDuration(number);
+        case Format::Eta:
+            return Utils::Misc::userFriendlyDuration(number, MAX_ETA);
+        case Format::Limit:
+            if (number <= 0)
+                return tr("Unlimited");
+            [[fallthrough]];
+        case Format::Speed:
+            return (number < 0) ? tr("Unavailable") : Utils::Misc::friendlyUnit(number, true);
+        case Format::Count:
+            return (number < 0) ? tr("Unavailable") : QLocale().toString(number);
+        case Format::Date:
+            return (number > 0) ? QLocale().toString(QDateTime::fromSecsSinceEpoch(number), QLocale::ShortFormat) : u"—"_s;
+        case Format::Ratio:
+            return (value.toDouble() < 0) ? u"∞"_s : QLocale().toString(value.toDouble(), 'f', 2);
+        case Format::Progress:
+            return tr("%1%").arg(QLocale().toString(value.toDouble() * 100, 'f', 1));
+        }
+        Q_UNREACHABLE();
+    }
+
+    int m_pairs = 1;
     Detail m_tab = Detail::General;
     QStringList m_headers;
     QList<QVariantList> m_rows;
-    QList<int> m_fileIds;
     QByteArray m_revision;
 };
 
@@ -167,6 +227,9 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
     , m_trackers {new QPushButton(tr("Manage trackers"), this)}
     , m_table {new QTableView(this)}
     , m_model {new RemoteDetailsModel(this)}
+    , m_fileFilter {new QLineEdit(this)}
+    , m_files {new QTreeView(this)}
+    , m_tree {new RemoteFileTree(this)}
     , m_message {new QLabel(this)}
 {
     auto *layout = new QVBoxLayout(this);
@@ -174,6 +237,10 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
     auto *bar = new QHBoxLayout;
     bar->addWidget(m_tabs, 1);
     bar->addWidget(m_trackers);
+    bar->addWidget(m_fileFilter);
+    m_fileFilter->setPlaceholderText(tr("Filter server files…"));
+    m_fileFilter->setClearButtonEnabled(true);
+    connect(m_fileFilter, &QLineEdit::textChanged, m_tree, &RemoteFileTree::setFilter);
     layout->addLayout(bar);
     m_trackers->hide();
     m_trackers->setObjectName(u"manageTrackers"_s);
@@ -182,6 +249,23 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
     connect(trackerMenu, &QMenu::aboutToShow, this, [this, trackerMenu] { populateTrackers(trackerMenu); });
     layout->addWidget(m_message, 1);
     layout->addWidget(m_table, 1);
+    layout->addWidget(m_files, 1);
+    m_files->setObjectName(u"remoteFiles"_s);
+    m_files->setModel(m_tree);
+    m_files->setUniformRowHeights(true);
+    m_files->setAlternatingRowColors(true);
+    m_files->setTextElideMode(Qt::ElideMiddle);
+    m_files->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_files->header()->setStretchLastSection(false);
+    connect(m_tree, &QAbstractItemModel::modelReset, this, [this]
+    {
+        if (!m_tree->rowCount())
+            return;
+        if (m_tree->rowCount() == 1)
+            m_files->expand(m_tree->index(0, 0));
+        m_files->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+        m_files->header()->resizeSection(3, 145);
+    });
     m_tabs->setExpanding(false);
     m_tabs->addTab(tr("General"));
     m_tabs->addTab(tr("Files"));
@@ -201,33 +285,35 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
             menu->setAttribute(Qt::WA_DeleteOnClose);
             populateTrackers(menu);
             menu->popup(m_table->viewport()->mapToGlobal(point));
-            return;
         }
+    });
+    m_files->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_files, &QWidget::customContextMenuRequested, this, [this](const QPoint &point)
+    {
         if ((m_tab != static_cast<int>(Detail::Files)) || !m_online)
             return;
         auto *feed = qobject_cast<RemoteTransferFeed *>(&m_list.feed());
         if (!feed || !feed->contains(m_target))
             return;
 
-        auto *menu = new QMenu(m_table);
+        auto *menu = new QMenu(m_files);
         menu->setAttribute(Qt::WA_DeleteOnClose);
-        const auto rows = m_table->selectionModel()->selectedRows();
+        const auto files = m_tree->selectedFiles(m_files->selectionModel()->selectedRows());
         if (!feed->canSubmit(Remote::Action::FilePriority))
             menu->addAction(tr("Enable controls and wait for pending actions"))->setEnabled(false);
-        else if (m_model->fileIds().isEmpty())
+        else if (!m_tree->hasFileIds())
             menu->addAction(tr("Server file indexes unavailable"))->setEnabled(false);
-        else if (rows.isEmpty() || (rows.size() > Remote::Command::MAX_TARGETS))
+        else if (files.isEmpty() || (files.size() > Remote::Command::MAX_TARGETS))
             menu->addAction(tr("Select 1–100 files"))->setEnabled(false);
         else
         {
-            QList<int> files;
-            for (const auto &row : rows)
-                files.append(m_model->fileIds().at(row.row()));
             const auto option = [this, feed, menu, files](const QString &title, const int priority)
             {
                 menu->addAction(title, this, [this, feed, target = m_target, files, priority]
                 {
-                    if ((m_target == target) && (m_tab == static_cast<int>(Detail::Files)))
+                    if (m_online && (m_target == target) && (m_tab == static_cast<int>(Detail::Files))
+                            && (m_list.selectedTargets() == QList<TransferTarget> {target}) && m_tree->hasFileIds()
+                            && (m_tree->selectedFiles(m_files->selectionModel()->selectedRows()) == files))
                         feed->submit({Remote::Action::FilePriority, {}, priority, {}, files}, {target});
                 });
             };
@@ -236,12 +322,40 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
             option(tr("High"), 6);
             option(tr("Maximum"), 7);
         }
-        menu->popup(m_table->viewport()->mapToGlobal(point));
+        menu->popup(m_files->viewport()->mapToGlobal(point));
     });
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->verticalHeader()->hide();
     m_table->horizontalHeader()->setStretchLastSection(true);
     m_table->horizontalHeader()->setDefaultSectionSize(135);
+    connect(m_model, &QAbstractItemModel::modelReset, this, [this]
+    {
+        if (!m_model->rowCount())
+            return;
+        const bool general = m_model->general();
+        auto *header = m_table->horizontalHeader();
+        header->setVisible(!general);
+        header->setStretchLastSection(!general);
+        header->setSectionResizeMode(QHeaderView::Interactive);
+        m_table->setAlternatingRowColors(general);
+        m_table->setShowGrid(!general);
+        m_table->setSelectionBehavior(general ? QAbstractItemView::SelectItems : QAbstractItemView::SelectRows);
+        if (general)
+        {
+            m_table->verticalHeader()->setDefaultSectionSize(m_table->fontMetrics().height() + 6);
+            for (int i = 0; i < m_model->columnCount(); i += 2)
+            {
+                header->setSectionResizeMode(i, QHeaderView::ResizeToContents);
+                header->setSectionResizeMode(i + 1, QHeaderView::Stretch);
+            }
+        }
+        else
+        {
+            m_table->verticalHeader()->resetDefaultSectionSize();
+            for (int i = 0; i < m_model->columnCount(); ++i)
+                header->resizeSection(i, header->defaultSectionSize());
+        }
+    });
     m_message->setAlignment(Qt::AlignCenter);
     clear(tr("Select a torrent to see details."));
 
@@ -257,6 +371,13 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
             return clear(data.available ? tr("No entries") : tr("Unavailable"));
 
         m_message->hide();
+        if (m_tab == static_cast<int>(Detail::Files))
+        {
+            m_tree->updateFiles(data);
+            m_fileFilter->show();
+            m_files->show();
+            return;
+        }
         m_model->replace(static_cast<Detail>(m_tab), data);
         m_trackers->setVisible((m_tab == static_cast<int>(Detail::Trackers)) && Remote::isEnabled(Remote::Feature::Management));
         m_table->show();
@@ -391,6 +512,13 @@ void RemoteDetails::editTracker(const Action action, const int row)
     dialog->open();
 }
 
+void RemoteDetails::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    const int pairWidth = 48 * std::max(1, fontMetrics().averageCharWidth());
+    m_model->setPropertyColumns(std::clamp(event->size().width() / pairWidth, 1, 3));
+}
+
 void RemoteDetails::setOnline(const bool online)
 {
     m_online = online;
@@ -418,6 +546,11 @@ void RemoteDetails::clear(const QString &message)
 {
     m_trackers->hide();
     m_table->hide();
+    m_fileFilter->hide();
+    m_fileFilter->clear();
+    m_files->hide();
+    if (m_tree->rowCount())
+        m_tree->reset({}, false);
     m_model->replace(Detail::General, {});
     m_message->setText(message);
     m_message->show();

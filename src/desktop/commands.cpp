@@ -51,6 +51,12 @@ namespace
     {
         switch (action)
         {
+        case Action::Rename: return u"torrents/rename"_s;
+        case Action::CreateCategory: return u"torrents/createCategory"_s;
+        case Action::EditCategory: return u"torrents/editCategory"_s;
+        case Action::DeleteCategory: return u"torrents/removeCategories"_s;
+        case Action::CreateTag: return u"torrents/createTags"_s;
+        case Action::DeleteTag: return u"torrents/deleteTags"_s;
         case Action::AddTracker: return u"torrents/addTrackers"_s;
         case Action::EditTracker: return u"torrents/editTracker"_s;
         case Action::RemoveTracker: return u"torrents/removeTrackers"_s;
@@ -293,7 +299,7 @@ bool Remote::isRateAction(const Action action)
 
 bool Remote::needsReview(const Action action)
 {
-    return (action == Action::Remove) || (action == Action::DeleteFiles) || (action == Action::Move)
+    return (action == Action::Rename) || (action == Action::Remove) || (action == Action::DeleteFiles) || (action == Action::Move)
             || (action == Action::SetCategory) || (action == Action::SetAutomatic);
 }
 
@@ -305,6 +311,8 @@ bool Remote::matchesReview(const Command &command, const QByteArray &body)
         return result.available && command.limits.matches(result.limits);
     }
 
+    if (isLabelAction(command.action))
+        return matchesLabel(command, body);
     const auto rows = QJsonDocument::fromJson(body).array();
     if (rows.isEmpty() || (rows.size() != command.targets.size()))
         return false;
@@ -354,7 +362,7 @@ bool Remote::supportsCommand(const Action action, const QVersionNumber &api, con
 {
     if (!supportsControls(api))
         return false;
-    if (needsReview(action))
+    if (needsReview(action) || isLabelAction(action))
         return isEnabled(Feature::Management);
     if (isTrackerAction(action))
         return isEnabled(Feature::Details) && isEnabled(Feature::Management);
@@ -387,6 +395,8 @@ Outcome Remote::prepare(const Command &command, const MainDataSnapshot &snapshot
     request.resource = resource(action);
     if (request.resource.isEmpty())
         return Outcome::Invalid;
+    if (isLabelAction(action))
+        return prepareLabel(command, snapshot, request);
     if ((action == Action::AddMagnet) || (action == Action::UploadTorrent))
         return prepareAdd(command, snapshot, request);
     if ((action == Action::PauseSession) || (action == Action::ResumeSession))
@@ -429,6 +439,11 @@ Outcome Remote::prepare(const Command &command, const MainDataSnapshot &snapshot
         request.preflight = u"torrents/info?" + QString::fromLatin1(request.body);
     switch (action)
     {
+    case Action::Rename:
+        if ((ids.size() != 1) || !validName(command.text) || (command.text == command.targets.first().review->name))
+            return Outcome::Invalid;
+        request.body = "hash=" + ids.first().toLatin1() + "&name=" + QUrl::toPercentEncoding(command.text);
+        break;
     case Action::Remove:
         request.body += "&deleteFiles=false";
         break;
@@ -538,6 +553,9 @@ QStringList Remote::unconfirmedTargets(const Command &command, const Submission 
             const auto position = request.positions.value(target.id);
             switch (command.action)
             {
+            case Action::Rename:
+                confirmed = (row.name == command.text);
+                break;
             case Action::Move:
                 confirmed = (row.automatic == false) && row.savePath && (row.state != u"moving")
                         && (ServerPath {*row.savePath}.comparable() == ServerPath {command.serverPath}.comparable());

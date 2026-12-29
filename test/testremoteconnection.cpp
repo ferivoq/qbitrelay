@@ -669,7 +669,7 @@ private slots:
         }
         else if (action == Action::FilePriority)
         {
-            f.server.responses.append({200, R"([{"index":0,"priority":1},{"index":1,"priority":1}])"});
+            f.server.responses.append({200, R"([{"index":0,"name":"pair/0","size":10,"priority":1},{"index":1,"name":"pair/1","size":10,"priority":1}])"});
             QSignalSpy details {&connection, &Connection::detailReceived};
             connection.selectDetail(key, Detail::Files);
             QTRY_COMPARE(details.size(), 1);
@@ -783,7 +783,7 @@ private slots:
                     + (added.isEmpty() ? QByteArray() : ",\"" + added + "\":{\"name\":\"new\",\"state\":\"stoppedDL\"}")
                     + "},\"server_state\":{\"session_state\":" + (paused ? "false" : "true") + "}}"});
             if (action == Action::FilePriority)
-                f.server.responses.append({200, R"([{"index":0,"priority":6},{"index":1,"priority":6}])"});
+                f.server.responses.append({200, R"([{"index":0,"name":"pair/0","size":10,"priority":6},{"index":1,"name":"pair/1","size":10,"priority":6}])"});
         }
         if (!added.isEmpty())
             send({200, "{\"success_count\":1,\"failure_count\":0,\"pending_count\":0,\"added_torrent_ids\":[\"" + added + "\"]}"}, Outcome::Confirmed);
@@ -908,6 +908,121 @@ private slots:
         patch.baseline.insert(u"web_ui_port"_s, 1024);
         patch.changes.insert(u"web_ui_port"_s, 2048);
         QVERIFY(patch.form().isEmpty());
+    }
+
+    void labelValidation()
+    {
+        QVERIFY(!validName(u" "_s));
+        QVERIFY(!validName(u"New\nName"_s));
+        QVERIFY(!validName(QString(256, u'a')));
+        QVERIFY(!validLabel(u"a,b"_s, true));
+        QVERIFY(!validLabel(u"A/../B"_s, false));
+        QVERIFY(validLabel(u"A/B"_s, false));
+
+        MainDataSnapshot snapshot;
+        Command change {Action::EditCategory, {}, 0, u"Test"_s};
+        change.serverPath = u"/new + path"_s;
+        auto &old = snapshot.categories[change.text];
+        old.savePath = u"/old"_s;
+        old.downloadPath = u"/incomplete"_s;
+        change.categoryBefore = old;
+        Submission request;
+        QCOMPARE(prepare(change, snapshot, {}, request), Outcome::Invalid);
+        change.reviewed = true;
+        QCOMPARE(prepare(change, snapshot, {}, request), Outcome::Sending);
+        QCOMPARE(request.body, "category=Test&savePath=%2Fnew%20%2B%20path&downloadPathEnabled=true&downloadPath=%2Fincomplete");
+        QVERIFY(matchesReview(change, R"({"Test":{"name":"Test","savePath":"/old","download_path":"/incomplete"}})"));
+        QVERIFY(!matchesReview(change, R"({"Test":{"name":"Test","savePath":"/old","download_path":false}})"));
+        QVERIFY(!matchesReview(change, R"({"Test":{"name":"Test","savePath":"/old","download_path":"/incomplete"},"Test/Sub":{}})"));
+        old.downloadPath = false;
+        QCOMPARE(prepare(change, snapshot, {}, request), Outcome::Conflict);
+        change.categoryBefore = old;
+        QCOMPARE(prepare(change, snapshot, {}, request), Outcome::Sending);
+        QVERIFY(request.body.endsWith("&downloadPathEnabled=false"));
+        snapshot.categories.insert(u"Test/Sub"_s, {});
+        QCOMPARE(prepare(change, snapshot, {}, request), Outcome::Conflict);
+        snapshot.categories.remove(u"Test/Sub"_s);
+        snapshot.torrents[u"unknown"_s].category = u"Test/Sub"_s;
+        QCOMPARE(prepare(change, snapshot, {}, request), Outcome::Conflict);
+        Command tag {Action::DeleteTag, {}, 0, u"Review"_s};
+        tag.reviewed = true;
+        snapshot.tags.insert(tag.text);
+        QCOMPARE(prepare(tag, snapshot, {}, request), Outcome::Conflict);
+        snapshot.torrents.clear();
+        QCOMPARE(prepare(tag, snapshot, {}, request), Outcome::Sending);
+        QVERIFY(!matchesReview(tag, "[]"));
+        QVERIFY(!matchesReview(tag, R"(["Review",1])"));
+        QVERIFY(matchesReview(tag, R"(["Review"])"));
+    }
+
+    void labelPreflight()
+    {
+        Fixture f;
+        QVERIFY(f.init());
+        f.server.responses = {LOGIN, API, APP,
+            {200, R"({"rid":1,"full_update":true,"tags":["A + B"],"server_state":{"refresh_interval":5000}})"}};
+        Connection connection {f.profiles, nullptr, {300, 10, 0}};
+        SyncToken committed;
+        connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token, const MainDataUpdate &)
+        {
+            committed = token;
+            connection.acknowledge(token, true);
+        });
+        connection.open(f.profile.id, f.password);
+        QTRY_COMPARE(connection.status().state, State::Negotiated);
+        connection.startSync();
+        QTRY_COMPARE(connection.status().state, State::Ready);
+        Command command {Action::DeleteTag, {}, 0, u"A + B"_s};
+        command.reviewed = true;
+        QVERIFY(!connection.submit(committed, command));
+        connection.setControlsEnabled(true);
+        QSignalSpy operations {&connection, &Connection::commandChanged};
+        const auto run = [&](const QList<Response> &replies, const Outcome expected)
+        {
+            operations.clear();
+            const auto before = f.server.requests.size();
+            f.server.responses = replies;
+            QVERIFY(connection.submit(committed, command));
+            QTRY_COMPARE(operations.size(), 2);
+            QCOMPARE(operations.last().first().value<CommandResult>().outcome, expected);
+            QCOMPARE(f.server.requests.size(), before + replies.size());
+            QCOMPARE(f.server.requests.at(before).line, "GET /proxy/qbt/api/v2/torrents/info?limit=1&tag=A%20%2B%20B HTTP/1.1");
+            if (replies.size() > 1)
+                QCOMPARE(f.server.requests.at(before + 1).line, "GET /proxy/qbt/api/v2/torrents/tags HTTP/1.1");
+        };
+        run({{200, "[{}]"}}, Outcome::Conflict);
+        run({{200, "{}"}}, Outcome::Unavailable);
+        run({{200, "[]"}, {200, "[]"}}, Outcome::Conflict);
+        run({{200, "[]"}, {200, R"(["A + B"])"}, {0}}, Outcome::Unknown);
+        QCOMPARE(f.server.requests.last().body, "tags=A%20%2B%20B");
+        const auto count = f.server.requests.size();
+        QTest::qWait(100);
+        QCOMPARE(f.server.requests.size(), count);
+    }
+
+    void generalProperties()
+    {
+        DetailReader reader;
+        const auto data = reader.parse(Detail::General, R"({"progress":0.5,"is_private":true,"comment":"ignored","dl_limit":"123"})");
+        const auto lookup = [&data](const QStringView key)
+        {
+            for (int i = 0; i < generalFields().size(); ++i)
+            {
+                if (generalFields().at(i).key == key)
+                    return data.rows.at(i).first();
+            }
+            return QVariant();
+        };
+        QCOMPARE(data.rows.size(), generalFields().size());
+        QVERIFY(data.available);
+        QVERIFY(lookup(u"private").toBool());
+        QCOMPARE(lookup(u"progress").toDouble(), 0.5);
+        QVERIFY(!lookup(u"comment").isValid());
+        QVERIFY(!lookup(u"dl_limit").isValid());
+        QVERIFY(!reader.parse(Detail::Files, R"([{"size":-1,"name":"file"}])").available);
+        QVERIFY(!reader.parse(Detail::Files, R"([{"size":9223372036854775807,"name":"one"},{"size":1,"name":"two"}])").available);
+        const auto files = reader.parse(Detail::Files, R"([{"index":1,"size":1,"name":"one","priority":1}])");
+        QVERIFY(files.available && files.fileIds.isEmpty());
     }
 
     void management_data()
@@ -1868,6 +1983,7 @@ private slots:
         int frames = 0;
         QHash<QString, TorrentData> current;
         bool haveRow = false;
+        QHash<QString, CategoryData> categories;
         bool haveCategory = false;
         connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token, const MainDataUpdate &change)
         {
@@ -1887,6 +2003,9 @@ private slots:
                 current.insert(it.key(), it.value());
             for (const auto &removed : change.removedTorrents)
                 current.remove(removed);
+            categories.insert(change.categories);
+            for (const auto &name : change.removedCategories)
+                categories.remove(name);
             haveCategory |= change.categories.contains(u"sample"_s);
             ++frames;
             connection.acknowledge(token, true);
@@ -1925,8 +2044,31 @@ private slots:
             QCOMPARE(outcome, expected);
         };
         const QList<Target> targets {{id, incarnation}};
-        run({Action::AddTag, targets, 0, u"client + test"_s});
-        run({Action::RemoveTag, targets, 0, u"client + test"_s});
+        Command category {Action::CreateCategory, {}, 0, u"Work + test"_s};
+        category.reviewed = true;
+        category.serverPath = root.filePath(u"first"_s);
+        run(category);
+        run(category, Outcome::Conflict);
+        category.action = Action::EditCategory;
+        category.categoryBefore = categories.value(category.text);
+        category.serverPath = root.filePath(u"second"_s);
+        run(category);
+        category.action = Action::DeleteCategory;
+        category.serverPath.clear();
+        run(category, Outcome::Conflict);
+        category.categoryBefore = categories.value(category.text);
+        run(category);
+        category.text = u"sample"_s;
+        category.categoryBefore = categories.value(category.text);
+        run(category, Outcome::Conflict);
+        Command tag {Action::CreateTag, {}, 0, u"client + test"_s};
+        tag.reviewed = true;
+        run(tag);
+        run({Action::AddTag, targets, 0, tag.text});
+        tag.action = Action::DeleteTag;
+        run(tag, Outcome::Conflict);
+        run({Action::RemoveTag, targets, 0, tag.text});
+        run(tag);
         Command download {Action::DownloadLimit, targets, 32768};
         download.previousRates.insert(id, current.value(id).downloadLimit.value_or(-2));
         run(download);
@@ -1983,11 +2125,18 @@ private slots:
         Command addFile {Action::UploadTorrent, {}, 0, upload.fileName(), {}, path};
         addFile.add = {u"Renamed"_s, u"sample"_s, {u"test"_s}, u"Original"_s};
         run(addFile);
-        const auto uploaded = current.value(QString::fromLatin1(QCryptographicHash::hash(second, QCryptographicHash::Sha1).toHex()));
+        const auto uploadedId = QString::fromLatin1(QCryptographicHash::hash(second, QCryptographicHash::Sha1).toHex());
+        const auto uploaded = current.value(uploadedId);
         QCOMPARE(uploaded.name.value_or(QString()), u"Renamed"_s);
         QCOMPARE(uploaded.category.value_or(QString()), u"sample"_s);
         QVERIFY(uploaded.tags && uploaded.tags->contains(u"test"_s));
         QVERIFY(upload.exists());
+        Command rename {Action::Rename, {{uploadedId, uploaded.incarnation, TorrentReview::from(uploaded)}}, 0, u"New + name & test"_s};
+        rename.reviewed = true;
+        run(rename);
+        QCOMPARE(current.value(uploadedId).name.value_or(QString()), rename.text);
+        QVERIFY(current.value(uploadedId).contentPath == uploaded.contentPath);
+        run(rename, Outcome::Invalid);
         run({Action::AddMagnet, {}, 0, u"magnet:?xt=urn:btih:"_s + QString(40, u'd'), {}, path});
         QCOMPARE(current.value(QString::fromLatin1(QCryptographicHash::hash(second, QCryptographicHash::Sha1).toHex())).savePath.value_or(QString()), path);
         QCOMPARE(current.value(QString(40, u'd')).savePath.value_or(QString()), path);

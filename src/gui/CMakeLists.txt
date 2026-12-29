@@ -71,6 +71,7 @@ add_library(qbt_gui STATIC
     remoteupload.h
     remotecontrols.h
     remotedetails.h
+    remotefiletree.h
     sessionpanel.h
     log/logfiltermodel.h
     log/loglistview.h
@@ -185,6 +186,7 @@ add_library(qbt_gui STATIC
     remotecontrols.cpp
     remotemanagement.cpp
     remotedetails.cpp
+    remotefiletree.cpp
     sessionpanel.cpp
     log/logfiltermodel.cpp
     log/loglistview.cpp

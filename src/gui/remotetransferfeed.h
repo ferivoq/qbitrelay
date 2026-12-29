@@ -43,7 +43,9 @@ public:
     bool supports(TransferAction action) const override;
     void bind(Remote::Connection *connection, const Remote::SyncToken &token);
     Remote::Connection *connection() const { return m_connection; }
-    QStringList serverCategories() const { return m_reportedCategories.values(); }
+    QStringList serverCategories() const { return m_reportedCategories.keys(); }
+    const QHash<QString, Remote::CategoryData> &categoryOptions() const { return m_reportedCategories; }
+    bool unusedLabel(const QString &name, bool tag) const;
     QList<Remote::Target> review(const QList<TransferTarget> &targets) const;
     QMap<QString, int> rates(Remote::Action action, const QList<TransferTarget> &targets) const;
     bool canSubmit(Remote::Action action) const;
@@ -72,7 +74,7 @@ private:
     QStringList m_changed;
     QHash<QString, QSet<QString>> m_members;
     QHash<QString, QSet<QString>> m_trackers;
-    QSet<QString> m_reportedCategories;
+    QHash<QString, Remote::CategoryData> m_reportedCategories;
     QSet<QString> m_reportedTags;
     QHash<QString, int> m_categories;
     QHash<QString, int> m_tags;

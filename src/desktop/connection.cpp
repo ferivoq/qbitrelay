@@ -271,7 +271,7 @@ namespace Remote
             }
 
             m_operation->checking = true;
-            m_operation->reply = readJson(check, [this, token, permission, review, selection](const QByteArray &body)
+            const auto checkBaseline = [this, token, permission, review, selection](const QByteArray &body)
             {
                 m_operation->reply = nullptr;
                 const auto &command = m_operation->command;
@@ -295,7 +295,23 @@ namespace Remote
                     return finishCommand(Outcome::Invalid);
                 m_operation->checking = false;
                 postCommand();
-            });
+            };
+            const auto &usage = m_operation->submission.usageCheck;
+            if (usage.isEmpty())
+                m_operation->reply = readJson(check, checkBaseline);
+            else
+            {
+                m_operation->reply = readJson(usage, [this, check, checkBaseline](const QByteArray &body)
+                {
+                    m_operation->reply = nullptr;
+                    const auto rows = QJsonDocument::fromJson(body);
+                    if (!rows.isArray())
+                        return finishCommand(Outcome::Unavailable);
+                    if (!rows.array().isEmpty())
+                        return finishCommand(Outcome::Conflict);
+                    m_operation->reply = readJson(check, checkBaseline);
+                });
+            }
         }
 
         void cancelInspection()
@@ -568,6 +584,11 @@ namespace Remote
                         return verifyFiles(row->incarnation);
                     finishCommand(Outcome::Confirmed);
                 }
+            }
+            else if (isLabelAction(command.action))
+            {
+                if (labelConfirmed(command, snapshot))
+                    finishCommand(Outcome::Confirmed);
             }
             else if ((command.action == Action::PauseSession) || (command.action == Action::ResumeSession))
             {

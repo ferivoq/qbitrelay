@@ -36,6 +36,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -162,6 +163,7 @@ void RemoteControls::review(TransferListWidget &list, RemoteTransferFeed &feed, 
         const Action action)
 {
     if (!feed.canSubmit(action) || targets.isEmpty() || (targets != list.selectedTargets())
+            || ((action == Action::Rename) && (targets.size() != 1))
             || !Remote::needsReview(action) || (action == Action::DeleteFiles))
         return;
 
@@ -174,21 +176,33 @@ void RemoteControls::review(TransferListWidget &list, RemoteTransferFeed &feed, 
     dialog->setObjectName(u"remoteReview"_s);
     auto *form = new QFormLayout(dialog);
     form->addRow(plainLabel(dialog, tr("Server — %1").arg(server)));
-    form->addRow(plainLabel(dialog, tr("Selected torrents — %1").arg(frozen.size())));
-    QStringList summaries;
-    for (const auto &target : frozen)
+    QLineEdit *name = nullptr;
+    if (action == Action::Rename)
     {
-        const auto &item = *target.review;
-        summaries.append(tr("%1\nID — %2\nSave path — %3\nDownload path — %4\nContent — %5\nCategory — %6\nAutomatic management — %7")
-                .arg(item.name, target.id, item.save.text, item.download.text.isEmpty() ? tr("Not set") : item.download.text,
-                        item.content.text.isEmpty() ? tr("Not reported") : item.content.text,
-                        item.category.isEmpty() ? tr("Uncategorized") : item.category, item.automatic ? tr("On") : tr("Off")));
+        name = new QLineEdit(frozen.first().review->name, dialog);
+        name->setObjectName(u"remoteRename"_s);
+        name->selectAll();
+        form->addRow(tr("Display name"), name);
+        form->addRow(plainLabel(dialog, tr("Files and folders on the server keep their names.")));
     }
-    auto *summary = new QPlainTextEdit(dialog);
-    summary->setAccessibleName(tr("Selected torrents and server paths"));
-    summary->setReadOnly(true);
-    summary->setPlainText(summaries.join(u"\n\n"_s));
-    form->addRow(summary);
+    else
+    {
+        form->addRow(plainLabel(dialog, tr("Selected torrents — %1").arg(frozen.size())));
+        QStringList summaries;
+        for (const auto &target : frozen)
+        {
+            const auto &item = *target.review;
+            summaries.append(tr("%1\nID — %2\nSave path — %3\nDownload path — %4\nContent — %5\nCategory — %6\nAutomatic management — %7")
+                    .arg(item.name, target.id, item.save.text, item.download.text.isEmpty() ? tr("Not set") : item.download.text,
+                            item.content.text.isEmpty() ? tr("Not reported") : item.content.text,
+                            item.category.isEmpty() ? tr("Uncategorized") : item.category, item.automatic ? tr("On") : tr("Off")));
+        }
+        auto *summary = new QPlainTextEdit(dialog);
+        summary->setAccessibleName(tr("Selected torrents and server paths"));
+        summary->setReadOnly(true);
+        summary->setPlainText(summaries.join(u"\n\n"_s));
+        form->addRow(summary);
+    }
 
     QCheckBox *deletion = nullptr;
     QComboBox *choice = nullptr;
@@ -212,7 +226,7 @@ void RemoteControls::review(TransferListWidget &list, RemoteTransferFeed &feed, 
         path->setPlaceholderText(tr("New absolute path on this server"));
         form->addRow(plainLabel(dialog, tr("The server may create this folder and move data. This disables automatic management for these torrents.")));
     }
-    else
+    else if (!name)
     {
         choice = new QComboBox(dialog);
         if (action == Action::SetCategory)
@@ -242,6 +256,15 @@ void RemoteControls::review(TransferListWidget &list, RemoteTransferFeed &feed, 
     send->setText(deletion ? tr("Remove and keep files") : actionName(action));
     buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    if (name)
+    {
+        send->setDefault(true);
+        send->setEnabled(false);
+        QObject::connect(name, &QLineEdit::textChanged, send, [send, original = name->text()](const QString &text)
+        {
+            send->setEnabled(Remote::validName(text) && (text != original));
+        });
+    }
     if (deletion)
     {
         QObject::connect(deletion, &QCheckBox::toggled, send, [send](const bool checked)
@@ -283,6 +306,8 @@ void RemoteControls::review(TransferListWidget &list, RemoteTransferFeed &feed, 
     {
         Remote::Command command {action, frozen};
         command.reviewed = true;
+        if (name)
+            command.text = name->text();
         if (path)
             command.serverPath = path->text();
         if (action == Action::SetCategory)
@@ -313,6 +338,120 @@ void RemoteControls::review(TransferListWidget &list, RemoteTransferFeed &feed, 
             }
         });
         warning->open();
+    });
+    dialog->open();
+}
+
+void RemoteControls::labelMenu(QWidget *parent, RemoteTransferFeed &feed, const bool tag, const QString &name)
+{
+    auto *menu = new QMenu(parent);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->setToolTipsVisible(true);
+    const auto create = tag ? Action::CreateTag : Action::CreateCategory;
+    if (!feed.canSubmit(create))
+        menu->addAction(tr("Server management requires an active connection and controls"))->setEnabled(false);
+    else
+    {
+        const auto add = [=, &feed](const Action action)
+        {
+            auto *item = menu->addAction(actionName(action) + u'…', &feed, [=, &feed]
+            {
+                editLabel(parent, feed, action, name);
+            });
+            if ((action != create) && !feed.unusedLabel(name, tag))
+            {
+                item->setEnabled(false);
+                item->setToolTip(tag ? tr("Remove this tag from all torrents first.")
+                        : tr("Only empty categories without subcategories can be changed."));
+            }
+        };
+        add(create);
+        if (!name.isEmpty())
+        {
+            if (!tag)
+                add(Action::EditCategory);
+            add(tag ? Action::DeleteTag : Action::DeleteCategory);
+        }
+    }
+    menu->popup(QCursor::pos());
+}
+
+void RemoteControls::editLabel(QWidget *parent, RemoteTransferFeed &feed, const Action action, const QString &selected)
+{
+    const bool tag = (action == Action::CreateTag) || (action == Action::DeleteTag);
+    const bool create = (action == Action::CreateCategory) || (action == Action::CreateTag);
+    const bool remove = (action == Action::DeleteTag) || (action == Action::DeleteCategory);
+    if (!feed.canSubmit(action) || (!create && !feed.unusedLabel(selected, tag)))
+        return;
+
+    auto *dialog = managementDialog(parent, feed, actionName(action));
+    dialog->setObjectName(u"remoteLabel"_s);
+    auto *form = new QFormLayout(dialog);
+    form->addRow(plainLabel(dialog, tr("Server — %1").arg(feed.connection()->serverLabel())));
+    auto *name = new QLineEdit(dialog);
+    name->setObjectName(u"labelName"_s);
+    name->setReadOnly(!create);
+    if (!create)
+        name->setText(selected);
+    else
+        name->setPlaceholderText(tag ? tr("One tag, without commas") : tr("Examples include Music and Music/Live"));
+    form->addRow(tag ? tr("Tag") : tr("Category"), name);
+    Remote::Command command {action};
+    command.reviewed = true;
+    if (!tag && !create)
+        command.categoryBefore = feed.categoryOptions().value(selected);
+    QLineEdit *path = nullptr;
+    if (!tag && !remove)
+    {
+        path = serverPath(dialog, form, feed);
+        path->setPlaceholderText(tr("Leave empty to use the server default"));
+        if (!create)
+            path->setText(command.categoryBefore->savePath.value_or(QString()));
+    }
+    if (remove)
+        form->addRow(plainLabel(dialog, tag ? tr("Delete this unused tag from the server?")
+                                            : tr("Delete this empty category from the server?")));
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    form->addRow(buttons);
+    auto *send = buttons->button(QDialogButtonBox::Ok);
+    send->setText(actionName(action));
+    buttons->button(remove ? QDialogButtonBox::Cancel : QDialogButtonBox::Ok)->setDefault(true);
+    const auto validate = [=, &feed]
+    {
+        const QString text = name->text();
+        bool valid = Remote::validLabel(text, tag) && feed.canSubmit(action);
+        if (create)
+            valid = valid && !(tag ? feed.tags().contains(Tag(text)) : feed.categoryOptions().contains(text));
+        else
+            valid = valid && feed.unusedLabel(text, tag) && (tag || (feed.categoryOptions().value(text) == command.categoryBefore));
+        if (path)
+        {
+            const ServerPath folder {path->text()};
+            valid = valid && (folder.text.isEmpty() || folder.valid())
+                    && (create || (command.categoryBefore->savePath
+                            && (folder.comparable() != ServerPath {*command.categoryBefore->savePath}.comparable())));
+        }
+        send->setEnabled(valid);
+    };
+    QObject::connect(name, &QLineEdit::textChanged, dialog, validate);
+    if (path)
+        QObject::connect(path, &QLineEdit::textChanged, dialog, validate);
+    QObject::connect(&feed, &RemoteTransferFeed::applied, dialog, validate);
+    validate();
+    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=, &feed]() mutable
+    {
+        validate();
+        if (!send->isEnabled())
+            return;
+        command.text = name->text();
+        if (path)
+            command.serverPath = path->text();
+        if (feed.submit(command))
+            dialog->accept();
+        else
+            dialog->reject();
     });
     dialog->open();
 }

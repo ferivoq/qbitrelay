@@ -52,7 +52,7 @@ namespace Remote
         Start, Stop, QueueUp, QueueDown, QueueTop, QueueBottom, Recheck, Reannounce,
         DownloadLimit, UploadLimit, AddTag, RemoveTag, FilePriority, AddMagnet, UploadTorrent,
         PauseSession, ResumeSession, Remove, DeleteFiles, Move, SetCategory, SetAutomatic, SetPreferences,
-        AddTracker, EditTracker, RemoveTracker
+        AddTracker, EditTracker, RemoveTracker, Rename, CreateCategory, EditCategory, DeleteCategory, CreateTag, DeleteTag
     };
 
     struct Target
@@ -85,7 +85,7 @@ namespace Remote
         Action action;
         QList<Target> targets {};
         int value = 0;
-        QString text {}; // One tag, new tracker URL, magnet, or explicitly selected local input file.
+        QString text {}; // One name, tag, tracker URL, magnet or explicitly selected local input file.
         QList<int> files {};
         QString serverPath {};
         bool stopped = true;
@@ -95,6 +95,7 @@ namespace Remote
         AddOptions add {};
         QByteArray trackerRevision {};
         QMap<QString, int> previousRates {};
+        std::optional<CategoryData> categoryBefore {};
     };
 
     enum class Outcome
@@ -118,6 +119,7 @@ namespace Remote
         QByteArray body;
         QString addedId;
         QString preflight;
+        QString usageCheck;
         QHash<QString, qint64> positions;
         UploadMetadata metadata;
         QByteArray cachedAdd;
@@ -125,6 +127,12 @@ namespace Remote
     };
 
     Outcome checkAddTarget(const AddOptions &options, const QStringList &ids, const MainDataSnapshot &snapshot);
+    bool isLabelAction(Action action);
+    bool validName(const QString &name);
+    bool validLabel(const QString &name, bool tag);
+    Outcome prepareLabel(const Command &command, const MainDataSnapshot &snapshot, Submission &request);
+    bool matchesLabel(const Command &command, const QByteArray &body);
+    bool labelConfirmed(const Command &command, const MainDataSnapshot &snapshot);
     bool needsReview(Action action);
     bool isTrackerAction(Action action);
     bool isRateAction(Action action);

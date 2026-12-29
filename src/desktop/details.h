@@ -36,6 +36,17 @@ namespace Remote
 {
     enum class Detail { General, Files, Trackers, Peers, WebSeeds, Pieces };
 
+    struct GeneralField
+    {
+        enum class Format { Path, Hash, Size, Duration, Speed, Limit, Ratio, Progress, Date, Count, Eta, Private };
+
+        QStringView key;
+        const char *label;
+        Format format;
+    };
+
+    const QList<GeneralField> &generalFields();
+
     struct DetailRows
     {
         QList<QVariantList> rows;

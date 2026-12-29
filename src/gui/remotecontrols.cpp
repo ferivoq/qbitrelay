@@ -56,6 +56,12 @@ QString RemoteControls::actionName(const Action action)
     case Action::Remove: return tr("Remove torrents");
     case Action::DeleteFiles: return tr("Delete server files");
     case Action::Move: return tr("Set location");
+    case Action::Rename: return tr("Rename torrent");
+    case Action::CreateCategory: return tr("New category");
+    case Action::EditCategory: return tr("Edit category path");
+    case Action::DeleteCategory: return tr("Delete category");
+    case Action::CreateTag: return tr("New tag");
+    case Action::DeleteTag: return tr("Delete tag");
     case Action::SetCategory: return tr("Set category");
     case Action::SetAutomatic: return tr("Automatic management");
     case Action::SetPreferences: return tr("Server preferences");
@@ -98,6 +104,8 @@ QString RemoteControls::describe(const Remote::CommandResult &result)
             return tr("Could not verify metadata. No torrent added.");
         return tr("Not sent. Could not check the server. Review again.");
     case Outcome::Conflict:
+        if (Remote::isLabelAction(result.action))
+            return tr("Check for a duplicate, a new assignment or a changed server setting. No change sent.");
         if (Remote::isTrackerAction(result.action))
             return tr("Check for a duplicate or a changed tracker list. No change sent.");
         if (result.action == Action::UploadTorrent)
@@ -196,6 +204,11 @@ void RemoteControls::menu(TransferListWidget &list, RemoteTransferFeed &feed)
         }
         else if (Remote::needsReview(action) && !Remote::isEnabled(Remote::Feature::Management))
             item->setToolTip(tr("Torrent management is disabled for this launch."));
+        else if ((action == Action::Rename) && (targets.size() != 1))
+        {
+            item->setEnabled(false);
+            item->setToolTip(tr("Select exactly one torrent to rename."));
+        }
         else if (Remote::needsReview(action) && feed.review(targets).isEmpty())
         {
             item->setEnabled(false);
@@ -220,7 +233,7 @@ void RemoteControls::menu(TransferListWidget &list, RemoteTransferFeed &feed)
     add(menu, Action::Recheck);
     add(menu, Action::Reannounce);
     menu->addSeparator();
-    for (const auto action : {Action::Move, Action::SetCategory, Action::SetAutomatic, Action::Remove})
+    for (const auto action : {Action::Rename, Action::Move, Action::SetCategory, Action::SetAutomatic, Action::Remove})
         add(menu, action);
     menu->popup(QCursor::pos());
 }

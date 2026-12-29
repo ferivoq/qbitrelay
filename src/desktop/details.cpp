@@ -27,6 +27,9 @@
 
 #include "details.h"
 
+#include <limits>
+
+#include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -57,6 +60,44 @@ namespace
         const QString host = QUrl(url).host();
         return host.isEmpty() ? QVariant {} : QVariant {host};
     }
+}
+
+const QList<GeneralField> &Remote::generalFields()
+{
+    using Format = GeneralField::Format;
+    static const QList<GeneralField> fields {
+        {u"save_path", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Server save path"), Format::Path},
+        {u"dl_speed", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Download speed"), Format::Speed},
+        {u"up_speed", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Upload speed"), Format::Speed},
+        {u"total_size", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Total size"), Format::Size},
+        {u"progress", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Progress"), Format::Progress},
+        {u"eta", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Remaining time"), Format::Eta},
+        {u"total_downloaded", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Downloaded"), Format::Size},
+        {u"total_uploaded", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Uploaded"), Format::Size},
+        {u"share_ratio", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Share ratio"), Format::Ratio},
+        {u"download_path", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Incomplete path"), Format::Path},
+        {u"dl_limit", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Download limit"), Format::Limit},
+        {u"up_limit", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Upload limit"), Format::Limit},
+        {u"time_elapsed", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Active time"), Format::Duration},
+        {u"seeding_time", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Seeding time"), Format::Duration},
+        {u"total_wasted", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Wasted"), Format::Size},
+        {u"total_downloaded_session", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Downloaded this session"), Format::Size},
+        {u"total_uploaded_session", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Uploaded this session"), Format::Size},
+        {u"private", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Private torrent"), Format::Private},
+        {u"nb_connections", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Connections"), Format::Count},
+        {u"seeds", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Connected seeds"), Format::Count},
+        {u"peers", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Connected peers"), Format::Count},
+        {u"pieces_have", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Completed pieces"), Format::Count},
+        {u"pieces_num", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Total pieces"), Format::Count},
+        {u"piece_size", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Piece size"), Format::Size},
+        {u"addition_date", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Added"), Format::Date},
+        {u"completion_date", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Completed"), Format::Date},
+        {u"last_seen", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Last seen complete"), Format::Date},
+        {u"creation_date", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Created"), Format::Date},
+        {u"infohash_v1", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Info hash v1"), Format::Hash},
+        {u"infohash_v2", QT_TRANSLATE_NOOP("RemoteDetailsModel", "Info hash v2"), Format::Hash}
+    };
+    return fields;
 }
 
 QString DetailReader::resource(const Detail tab, const QString &hash) const
@@ -133,11 +174,25 @@ DetailRows DetailReader::parse(const Detail tab, const QByteArray &body)
     if (tab == Detail::General)
     {
         const auto properties = document.object();
-        constexpr QStringView fields[] = {u"save_path", u"total_size", u"total_downloaded", u"total_uploaded",
-                                          u"pieces_have", u"pieces_num", u"nb_connections", u"time_elapsed"};
-        for (const auto field : fields)
+        using Format = GeneralField::Format;
+        for (const auto &field : generalFields())
         {
-            const auto value = cell(properties.value(field));
+            auto raw = properties.value(field.key);
+            QVariant value;
+            if (field.format == Format::Private)
+            {
+                if (raw.isUndefined())
+                    raw = properties.value(u"is_private");
+                if (raw.isBool())
+                    value = raw.toBool();
+            }
+            else if ((field.format == Format::Path) || (field.format == Format::Hash))
+            {
+                if (raw.isString())
+                    value = cell(raw);
+            }
+            else if (raw.isDouble())
+                value = cell(raw);
             result.rows.append(QVariantList {value});
             result.available |= value.isValid();
         }
@@ -152,6 +207,7 @@ DetailRows DetailReader::parse(const Detail tab, const QByteArray &body)
         m_trackers = TrackerList::parse(entries);
         result.trackerRevision = m_trackers.revision;
     }
+    qint64 totalSize = 0;
     for (qsizetype i = 0; i < entries.size(); ++i)
     {
         if (result.rows.size() >= MAX_ROWS)
@@ -173,12 +229,18 @@ DetailRows DetailReader::parse(const Detail tab, const QByteArray &body)
             return {};
         if (tab == Detail::Files)
         {
+            const auto name = entry.value(u"name").toString();
+            const auto size = entry.value(u"size").toInteger(-1);
+            if (name.isEmpty() || (name.size() > 8192) || (size < 0) || (size > (std::numeric_limits<qint64>::max() - totalSize)))
+                return {};
+            totalSize += size;
+            const auto progress = entry.value(u"progress").toDouble(-1);
             const int index = entry.value(u"index").toInt(-1);
             // Stock files returns an unfiltered, index-ordered array. Keep other shapes view-only.
             if ((index == i) && (result.fileIds.size() == i) && (entry.value(u"priority").toInt(-1) >= 0))
                 result.fileIds.append(index);
-            result.rows.append(QVariantList {cell(entry.value(u"name")), cell(entry.value(u"size")),
-                    cell(entry.value(u"progress")), cell(entry.value(u"priority"))});
+            result.rows.append(QVariantList {name, size, ((progress >= 0) && (progress <= 1)) ? progress : -1,
+                    entry.value(u"priority").toInt(-1)});
         }
         else if (tab == Detail::Trackers)
             result.rows.append(QVariantList {source(entry), cell(entry.value(u"status")),

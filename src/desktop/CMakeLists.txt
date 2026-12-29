@@ -7,6 +7,7 @@ add_library(qbt_desktop STATIC
     desktopsecrets.cpp
     details.h
     details.cpp
+    labels.cpp
     maindata.h
     maindata.cpp
     management.h

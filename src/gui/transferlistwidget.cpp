@@ -999,6 +999,12 @@ TagSet TransferListWidget::askTagsForSelection(const QString &dialogTitle)
 
 void TransferListWidget::renameSelectedTorrent()
 {
+    if (auto *remote = qobject_cast<RemoteTransferFeed *>(&m_feed))
+    {
+        RemoteControls::review(*this, *remote, selectedTargets(), Remote::Action::Rename);
+        return;
+    }
+
     const QModelIndexList selectedIndexes = selectionModel()->selectedRows();
     if ((selectedIndexes.size() != 1) || !selectedIndexes.first().isValid())
         return;

@@ -33,6 +33,8 @@
 #include "base/bittorrent/session.h"
 #include "base/global.h"
 #include "gui/torrentcategorydialog.h"
+#include "gui/remotecontrols.h"
+#include "gui/remotetransferfeed.h"
 #include "gui/transferlistwidget.h"
 #include "gui/uithememanager.h"
 #include "gui/utils.h"
@@ -80,7 +82,15 @@ CategoryFilterWidget::CategoryFilterWidget(TransferListWidget *transferList, QWi
 
     connect(this, &QTreeView::collapsed, this, &CategoryFilterWidget::callUpdateGeometry);
     connect(this, &QTreeView::expanded, this, &CategoryFilterWidget::callUpdateGeometry);
-    connect(this, &QWidget::customContextMenuRequested, this, &CategoryFilterWidget::showMenu);
+    if (auto *feed = qobject_cast<RemoteTransferFeed *>(&transferList->feed()))
+    {
+        connect(this, &QWidget::customContextMenuRequested, this, [this, feed]
+        {
+            RemoteControls::labelMenu(this, *feed, false, currentCategory());
+        });
+    }
+    else
+        connect(this, &QWidget::customContextMenuRequested, this, &CategoryFilterWidget::showMenu);
     connect(selectionModel(), &QItemSelectionModel::currentRowChanged
             , this, &CategoryFilterWidget::onCurrentRowChanged);
     connect(model(), &QAbstractItemModel::rowsRemoved, this, [this]

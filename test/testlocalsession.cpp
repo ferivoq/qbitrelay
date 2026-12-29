@@ -59,6 +59,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QShortcut>
 #include <QSpinBox>
 #include <QTabBar>
 #include <QTableView>
@@ -83,9 +84,12 @@
 #include "gui/addnewtorrentdialog.h"
 #include "gui/localtransferfeed.h"
 #include "gui/remotedetails.h"
+#include "gui/remotefiletree.h"
 #include "gui/remoteupload.h"
 #include "gui/sessionpanel.h"
 #include "gui/transferlistfilters/categoryfiltermodel.h"
+#include "gui/transferlistfilters/categoryfilterwidget.h"
+#include "gui/transferlistfilters/tagfilterwidget.h"
 #include "gui/transferlistfilters/statusfilterwidget.h"
 #include "gui/transferlistfilters/tagfiltermodel.h"
 #include "gui/transferlistfilters/trackersfilterwidget.h"
@@ -422,10 +426,13 @@ namespace
         QVERIFY(tabs && table);
         const auto cell = [table](const int col = 0) { return table->model()->index(0, col).data().toString(); };
         QTRY_COMPARE(cell(1), u"new"_s);
+        QCOMPARE(table->model()->rowCount() * table->model()->columnCount(), 2 * Remote::generalFields().size());
         QTest::qWait(800);
         QCOMPARE(cell(1), u"new"_s);
         tabs->setCurrentIndex(1);
-        QTRY_COMPARE(cell(), u"file.bin"_s);
+        auto *files = details->findChild<QTreeView *>(u"remoteFiles"_s);
+        QVERIFY(files);
+        QTRY_COMPARE(files->model()->index(0, 0).data().toString(), u"file.bin"_s);
         tabs->setCurrentIndex(2);
         QTRY_COMPARE(cell(), u"tracker.invalid"_s);
         tabs->setCurrentIndex(3);
@@ -593,6 +600,45 @@ namespace
         QCOMPARE(Session::instance()->globalUploadSpeedLimit(), localLimit);
 
         const auto requestsBeforeDialogs = a.requests.size();
+        // The offscreen plugin need not return focus after dismissing the modal editor.
+        for (auto *shortcut : list->findChildren<QShortcut *>(Qt::FindDirectChildrenOnly))
+        {
+            if (shortcut->isEnabled() && (shortcut->key() == QKeySequence(Qt::Key_F2)))
+                shortcut->activated();
+        }
+        auto *name = list->findChild<QLineEdit *>(u"remoteRename"_s);
+        QVERIFY(name && name->isVisible());
+        QCOMPARE(name->text(), u"Controls"_s);
+        auto *renameDialog = qobject_cast<QDialog *>(name->parentWidget());
+        QVERIFY(renameDialog);
+        auto *applyName = renameDialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+        QVERIFY(!applyName->isEnabled());
+        name->setText(u"New display name"_s);
+        QVERIFY(applyName->isEnabled());
+        renameDialog->reject();
+        QTRY_VERIFY(!list->findChild<QDialog *>(u"remoteReview"_s));
+
+        CategoryFilterWidget categoryFilter {list, nullptr};
+        TagFilterWidget tagFilter {list, nullptr};
+        for (auto *filter : QList<QTreeView *> {&categoryFilter, &tagFilter})
+        {
+            filter->customContextMenuRequested({});
+            auto *menu = filter->findChild<QMenu *>();
+            QVERIFY(menu && !menu->actions().isEmpty());
+            menu->hide();
+            menu->actions().first()->trigger();
+            auto *dialog = filter->findChild<QDialog *>(u"remoteLabel"_s);
+            QVERIFY(dialog && dialog->isVisible());
+            auto *label = dialog->findChild<QLineEdit *>(u"labelName"_s);
+            auto *ok = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+            QVERIFY(label && !ok->isEnabled());
+            label->setText((filter == &tagFilter) ? u"one,two"_s : u"A/../B"_s);
+            QVERIFY(!ok->isEnabled());
+            label->setText(u"New label"_s);
+            QVERIFY(ok->isEnabled());
+            dialog->reject();
+        }
+        QCOMPARE(a.requests.size(), requestsBeforeDialogs);
         list->customContextMenuRequested({});
         auto *rates = list->findChild<QMenu *>();
         QVERIFY(rates);
@@ -826,7 +872,13 @@ namespace
         toolbar.apply(options);
         QCOMPARE(options.priorities, QList<int>({1, 0}));
         fileFilter->clear();
-        QCOMPARE(fileList->model()->rowCount(), 2);
+        QCOMPARE(fileList->model()->rowCount(), 1);
+        const auto folder = fileList->model()->index(0, 0);
+        QCOMPARE(fileList->model()->rowCount(folder), 2);
+        QCOMPARE(folder.data(Qt::CheckStateRole).toInt(), Qt::PartiallyChecked);
+        QVERIFY(fileList->model()->setData(folder, Qt::Checked, Qt::CheckStateRole));
+        toolbar.apply(options);
+        QCOMPARE(options.priorities, QList<int>({1, 1}));
         toolbar.findChild<QPushButton *>(u"uploadSelectNone"_s)->click();
         QVERIFY(!toolbar.ready());
         toolbar.findChild<QPushButton *>(u"uploadReset"_s)->click();
@@ -921,6 +973,74 @@ private slots:
     }
 
 #ifndef DISABLE_GUI
+    void testRemoteFileTree() const
+    {
+        RemoteFileTree tree {nullptr};
+        {
+            const QAbstractItemModelTester tester {&tree, QAbstractItemModelTester::FailureReportingMode::QtTest};
+            Remote::UploadMetadata metadata;
+            metadata.files = {{u"Media/Film/a.bin"_s, 4}, {u"Book/b.bin"_s, 3}, {u"Media/Film/c.bin"_s, 6}, {u"Media/d.bin"_s, 7}};
+            tree.reset(metadata, true);
+            QCOMPARE(tree.rowCount(), 2);
+            const auto media = tree.index(0, 0);
+            const auto film = tree.index(0, 0, media);
+            const auto first = tree.index(0, 0, film);
+            QCOMPARE(first.parent(), film);
+            QCOMPARE(tree.selectedFiles({film, first}), QList<int>({0, 2}));
+            QCOMPARE(tree.selectedFiles({film, media}), QList<int>({0, 2, 3}));
+            tree.prioritize({first}, 7);
+            tree.prioritize({film, first}, 0);
+            QCOMPARE(tree.bytes(), 10);
+            QCOMPARE(tree.count(), 2);
+            QCOMPARE(media.data(Qt::CheckStateRole).toInt(), Qt::PartiallyChecked);
+            tree.prioritize({first}, 6);
+            QVERIFY(tree.setData(media, Qt::Checked, Qt::CheckStateRole));
+            QCOMPARE(tree.priorities(), QList<int>({6, 1, 1, 1}));
+            tree.setFilter(u"FILM/"_s);
+            QCOMPARE(tree.rowCount(), 2);
+            tree.prioritize({}, 0);
+            tree.setFilter({});
+            QCOMPARE(tree.priorities(), QList<int>({0, 1, 0, 1}));
+            Remote::DetailReader reader;
+            auto live = reader.parse(Remote::Detail::Files, R"([{"index":0,"name":"Media/a","size":10,"priority":1,"progress":1},)"
+                    R"({"index":1,"name":"Media/b","size":30,"priority":0,"progress":0}])");
+            tree.updateFiles(live);
+            QVERIFY(tree.hasFileIds());
+            QPersistentModelIndex folder {tree.index(0, 0)};
+            QVERIFY(!(folder.flags() & Qt::ItemIsUserCheckable));
+            QCOMPARE(tree.index(0, 2).data().toString(), u"25.0%"_s);
+            live.rows[1][2] = 1;
+            live.rows[1][3] = 6;
+            tree.updateFiles(live);
+            QVERIFY(folder.isValid());
+            QCOMPARE(tree.index(0, 2).data().toString(), u"100.0%"_s);
+            tree.setFilter(u"Media/b"_s);
+            QCOMPARE(tree.rowCount(), 1);
+            QCOMPARE(tree.selectedFiles({tree.index(0, 0)}), QList<int> {1});
+            live.fileIds.clear();
+            tree.updateFiles(live);
+            QVERIFY(!tree.hasFileIds());
+            folder = tree.index(0, 0);
+            live.rows[1][0] = u"Elsewhere/b"_s;
+            tree.updateFiles(live);
+            QVERIFY(!folder.isValid());
+            QCOMPARE(tree.rowCount(), 0);
+            tree.setFilter({});
+            QCOMPARE(tree.rowCount(), 2);
+        }
+
+        Remote::UploadMetadata many;
+        for (int i = 0; i < Remote::UploadMetadata::MAX_SELECTION; ++i)
+            many.files.append({u"Root/%1/%2"_s.arg(i % 100).arg(i), 100});
+        tree.reset(many, true);
+        const auto all = tree.index(0, 0);
+        const auto subset = tree.index(0, 0, all);
+        QCOMPARE(tree.selectedFiles({all, subset}).size(), Remote::UploadMetadata::MAX_SELECTION);
+        tree.prioritize({subset}, 0);
+        QCOMPARE(tree.count(), 19800);
+        QCOMPARE(tree.bytes(), 1980000);
+    }
+
     void testFeedWithoutSession() const
     {
         QFETCH_GLOBAL(ResumeDataStorageType, storage);
