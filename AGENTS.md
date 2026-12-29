@@ -4,10 +4,11 @@ qBitRelay extends the native C++/Qt qBittorrent desktop client. Preserve local B
 
 ## Current state
 
-M1 integrates the complete history of qBittorrent `release-5.3.2` and establishes the local regression baseline. Remote implementation, deployment and rebranding are outside this milestone.
+M1 integrates the complete history of qBittorrent `release-5.3.2` and establishes the local regression baseline. M2 routes the desktop list, filters and common commands through a local transfer feed. Only tests inject a fake feed. The target selector and remote connections remain unavailable.
 
 Read the relevant documents before changing the project.
 
+* [M2 transfer feed, action inventory and tests](docs/LOCAL_TRANSFERS.md)
 * [Local regression harness and verification record](docs/LOCAL_REGRESSION.md)
 * [Upstream analysis and reproducible baseline](docs/UPSTREAM_ANALYSIS.md)
 * [Remote fork review](docs/REMOTE_FORK_ANALYSIS.md)
@@ -35,7 +36,7 @@ cmake --build ../build-qbitrelay --parallel 4
 env -u DISPLAY QT_QPA_PLATFORM=offscreen ctest --test-dir ../build-qbitrelay/test --output-on-failure --no-tests=error
 ```
 
-Expect 24 CTest entries at the M1 pin. Run the new suite alone with `ctest --test-dir ../build-qbitrelay/test -L local-session --output-on-failure --no-tests=error`. CTest locates the actual application for the Linux restart test. Adjust parallelism for available memory and use the test location from the actual upstream revision. Run focused Qt tests for changed behavior, then the relevant [platform and protocol matrix](docs/IMPLEMENTATION_PLAN.md#test-matrix-and-proposed-performance-gates). Use isolated temporary profiles, loopback test servers and synthetic data. Never exercise destructive actions against user data. Report exact commands, outcomes and untested configurations.
+Expect 24 CTest entries through M2. Run the local suite alone with `ctest --test-dir ../build-qbitrelay/test -L local-session --output-on-failure --no-tests=error`. CTest locates the actual application for the Linux restart test. Adjust parallelism for available memory and use the test location from the actual upstream revision. Run focused Qt tests for changed behavior, then the relevant [platform and protocol matrix](docs/IMPLEMENTATION_PLAN.md#test-matrix-and-proposed-performance-gates). Use isolated temporary profiles, loopback test servers and synthetic data. Never exercise destructive actions against user data. Report exact commands, outcomes and untested configurations.
 
 ## Contribution and operations
 

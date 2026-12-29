@@ -1,8 +1,8 @@
 # qBitRelay desktop architecture
 
-**Phase 1 proposal for review.** Start from the [verified upstream release](UPSTREAM_ANALYSIS.md) and develop the remote client independently. The [reference fork review](REMOTE_FORK_ANALYSIS.md) explains why substituting the global session is unsafe. The [implementation plan](IMPLEMENTATION_PLAN.md) specifies how to introduce this boundary in small steps.
+**Design and implementation status.** The [M2 local integration](LOCAL_TRANSFERS.md) implements the transfer feed directly in the GUI target, with an explicit constructor binding and a local-only bridge for properties and dialogs. The controller, remote implementation and switching behavior below are future work. Start from the [verified upstream release](UPSTREAM_ANALYSIS.md) and develop the remote client independently. The [reference fork review](REMOTE_FORK_ANALYSIS.md) explains why substituting the global session is unsafe. The [implementation plan](IMPLEMENTATION_PLAN.md) specifies how to introduce this boundary in small steps.
 
-## What the user will experience
+## Planned user experience
 
 Local remains the startup target. One desktop window shows **Local** or one named server at a time. Multiple server profiles can be saved. Selecting a server changes the transfers, filters, details, statistics and available commands together. The local engine keeps running in the background. The title, selector, status and any confirmation identify the target. Closing the desktop still follows local quit rules and never shuts down a remote process.
 

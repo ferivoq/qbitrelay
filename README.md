@@ -4,8 +4,9 @@
 
 Created in [T3 Code](https://t3.codes).
 
-qBitRelay is a native C++/Qt fork of qBittorrent. The current milestone establishes a local regression baseline on [qBittorrent 5.3.2](https://github.com/qbittorrent/qBittorrent/tree/release-5.3.2). The application retains the upstream name and local behavior. Remote desktop management is planned.
+qBitRelay is a native C++/Qt fork of qBittorrent. The desktop now uses a shared transfer list and command interface backed by [qBittorrent 5.3.2](https://github.com/qbittorrent/qBittorrent/tree/release-5.3.2). The application retains the upstream name and local behavior. Remote desktop management is planned.
 
+- [M2 transfer list, actions and verification](docs/LOCAL_TRANSFERS.md)
 - [Local regression tests and build results](docs/LOCAL_REGRESSION.md)
 - [Implementation plan](docs/IMPLEMENTATION_PLAN.md)
 - [Architecture proposal](docs/ARCHITECTURE.md)

@@ -1,6 +1,6 @@
 # Implementation plan
 
-**M1 is in progress.** The integration line now descends from [stock 5.3.2](UPSTREAM_ANALYSIS.md). The [local regression record](LOCAL_REGRESSION.md) tracks what has run and what remains open. The [desktop backend boundary](ARCHITECTURE.md) is still a proposal. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
+**M2 is implemented locally.** The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The remaining [remote architecture](ARCHITECTURE.md) is a proposal. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
 
 ## Decisions for review
 
@@ -128,4 +128,4 @@ The order reflects technical dependencies. M3 and M4 can be developed independen
 | Server or desktop overload | Poll overlap, backlog, repeated full updates, growing object count | Apply backpressure, bound details, slow polling, profile decode and batch notifications. |
 | Upstream merge cost | Growing changes in application lifecycle, session headers or copied forms | Keep integration points narrow. Recheck the GUI inventory and replay the local and protocol suites at each stable update. |
 
-**Next review.** Confirm the Windows and macOS results against the same source revision before closing M1. At the start of M2, address the [flat-list parent index issue](LOCAL_REGRESSION.md#known-model-issue) in a focused change and run the model tester before extracting the list adapter.
+**Next review.** Review the [local command and action inventory](LOCAL_TRANSFERS.md#action-inventory). Run the M2 revision on Windows and macOS when native builders are available. Confirm the M3 profile and authentication choices before introducing remote connections.

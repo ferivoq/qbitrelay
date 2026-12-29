@@ -2,6 +2,8 @@
 
 The [M1 exit criteria](IMPLEMENTATION_PLAN.md#m1--establish-the-source-line-and-local-regression-harness) cover the native desktop on Linux, Windows and macOS, plus two additional Linux configurations. Check the [hosted runs on main](https://github.com/ferivoq/qbitrelay/actions?query=branch%3Amain) for the exact revision under review. No remote client code, branding change or engine patch is part of this baseline.
 
+This document records M1 at `f57736b1d`. The [M2 record](LOCAL_TRANSFERS.md) describes the additional widget checks and loopback HTTP fixtures now included in the same suite.
+
 ## Source and provenance
 
 The first parent of merge `c805e008793df0585c0aa1352f6d73f65b2c19e7` is [qBittorrent release-5.3.2](https://github.com/qbittorrent/qBittorrent/tree/63f379494f2a95a49a977b235e5f48f06e883877). Its full history contains 14,033 commits. The second parent, `a0b339d903dc432198698cb099b09c02ab61703c`, holds the starter README, icon, contributor instructions and four research documents. Both root documents retain upstream material below the project guidance.
@@ -16,8 +18,8 @@ test "$(git rev-parse release-5.3.2^{commit})" = "$base"
 git merge-base --is-ancestor "$base" HEAD
 git merge-base --is-ancestor a0b339d903dc432198698cb099b09c02ab61703c HEAD
 git rev-list --count "$base"
-git diff "$base" HEAD -- src/gui/optionsdialog.cpp
-git diff --exit-code "$base" HEAD -- src cmake CMakeLists.txt AUTHORS COPYING COPYING.GPLv2 COPYING.GPLv3 ':(exclude)src/gui/optionsdialog.cpp'
+git diff "$base" f57736b1d -- src/gui/optionsdialog.cpp
+git diff --exit-code "$base" f57736b1d -- src cmake CMakeLists.txt AUTHORS COPYING COPYING.GPLv2 COPYING.GPLv3 ':(exclude)src/gui/optionsdialog.cpp'
 ```
 
 For a future upstream update, run this suite before and after the merge. Review changed settings, storage paths, signal timing, log messages and model roles against the new release before changing the expected values.
@@ -77,7 +79,7 @@ run_qbitrelay_isolated ctest --test-dir "$HOME/Code/qbitrelay-build/desktop/test
 
 ## What the regression catches
 
-Each data row uses a new temporary custom profile and private single-piece v1 torrents generated in memory. There are no trackers, web seeds or external fixtures. The profile binds to IPv4 loopback and disables DHT, local peer discovery, peer exchange, port forwarding and the WebUI. No existing resume data or credentials are required.
+At M1, each data row uses a new temporary custom profile and private single-piece v1 torrents generated in memory. There are no trackers, web seeds or external fixtures. The profile binds to IPv4 loopback and disables DHT, local peer discovery, peer exchange, port forwarding and the WebUI. No existing resume data or credentials are required.
 
 | Stage | Expected behavior |
 | --- | --- |
@@ -90,9 +92,9 @@ Each data row uses a new temporary custom profile and private single-piece v1 to
 
 The Linux smoke test uses English log messages from this pin. A restored-torrent message precedes main window creation. Waiting for the second command-line add ensures the application has processed its startup queue before shutdown. The offscreen test exercises the application lifecycle and models. Interactive keyboard, tray and native window-system behavior require separate desktop checks.
 
-## Known model issue
+## M1 model issue resolved in M2
 
-At the pin, [TransferListModel](../src/gui/transferlistmodel.cpp) derives from `QAbstractListModel` and ignores the parent in `rowCount()` and `columnCount()`. Attaching `QAbstractItemModelTester` to the populated model in `checkTransferList()` reported inconsistent `hasChildren()` and parent indexes on Qt 6.10.2 for both stores. M1 checks specific roles, row notifications, filter counts and selection. It leaves the original implementation intact. For M2, make the flat model report no children for a valid parent, attach the tester to both models throughout insertion and removal, and rerun the parity checks before extracting the adapter.
+At the pin, [TransferListModel](../src/gui/transferlistmodel.cpp) derives from `QAbstractListModel` and ignores the parent in `rowCount()` and `columnCount()`. Attaching `QAbstractItemModelTester` to the populated model in `checkTransferList()` reported inconsistent `hasChildren()` and parent indexes on Qt 6.10.2 for both stores. M1 checks specific roles, row notifications, filter counts and selection. It leaves the original implementation intact. M2 fixed the parent counts before the extraction in commit `650c6e763`. The tester now observes the source and proxy during insertion, update, rekey and removal.
 
 ## Verification record
 
