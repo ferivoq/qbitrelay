@@ -34,6 +34,14 @@ foreach(manPageLanguage ${manPageLanguages})
 endforeach()
 
 if (GUI)
+    install(FILES
+        ${PROJECT_SOURCE_DIR}/AUTHORS
+        ${PROJECT_SOURCE_DIR}/COPYING
+        ${PROJECT_SOURCE_DIR}/COPYING.GPLv2
+        ${PROJECT_SOURCE_DIR}/COPYING.GPLv3
+        DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/qbitrelay
+        COMPONENT doc
+    )
     install(FILES io.github.ferivoq.qBitRelay.desktop
         DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/applications
         COMPONENT data

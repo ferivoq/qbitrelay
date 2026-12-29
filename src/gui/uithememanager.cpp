@@ -233,7 +233,7 @@ QIcon UIThemeManager::getSystrayIcon() const
             ? ColorMode::Dark : ColorMode::Light;
 #endif
     const QString fallback = (colorMode == ColorMode::Light)
-            ? u"qbittorrent-tray-light"_s : u"qbittorrent-tray-dark"_s;
+            ? u"qbitrelay-tray-light"_s : u"qbitrelay-tray-dark"_s;
 
     switch (trayIconStyle())
     {
