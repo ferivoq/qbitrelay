@@ -378,18 +378,24 @@ namespace Remote
             return reply;
         }
 
+        QNetworkReply *postOnce(QNetworkRequest request, QByteArray body)
+        {
+            request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+            request.setAttribute(QNetworkRequest::DoNotBufferUploadDataAttribute, true);
+            request.setHeader(QNetworkRequest::ContentLengthHeader, body.size());
+            auto *upload = new SingleUseBody(std::move(body));
+            auto *reply = m_manager->post(request, upload);
+            upload->setParent(reply);
+            return reply;
+        }
+
         void postCommand()
         {
             auto &submission = m_operation->submission;
             auto request = makeRequest(m_profile.endpoint.resolved(QUrl(u"api/v2/" + submission.resource)), false);
             request.setTransferTimeout(m_options.timeoutMs);
-            request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
-            request.setAttribute(QNetworkRequest::DoNotBufferUploadDataAttribute, true);
             request.setHeader(QNetworkRequest::ContentTypeHeader, submission.contentType);
-            request.setHeader(QNetworkRequest::ContentLengthHeader, submission.body.size());
-            auto *upload = new SingleUseBody(std::move(submission.body));
-            auto *reply = m_manager->post(request, upload);
-            upload->setParent(reply);
+            auto *reply = postOnce(std::move(request), std::move(submission.body));
             m_operation->reply = reply;
             reply->setReadBufferSize(MAX_BODY + 1);
             connect(reply, &QNetworkReply::readyRead, this, [this, reply]
@@ -741,7 +747,7 @@ namespace Remote
                             + "&password=" + QUrl::toPercentEncoding(m_password);
                 }
                 req.setHeader(QNetworkRequest::ContentTypeHeader, u"application/x-www-form-urlencoded"_s);
-                m_reply = m_manager->post(req, form);
+                m_reply = postOnce(std::move(req), std::move(form));
             }
             else
             {
