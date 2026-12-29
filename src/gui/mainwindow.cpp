@@ -1896,6 +1896,13 @@ void MainWindow::updateRemoteActions()
     update(m_ui->actionStop, Action::Stop);
     update(m_ui->actionOpen, Action::UploadTorrent);
     update(m_ui->actionDownloadFromURL, Action::AddMagnet);
+    if (!Remote::isEnabled(Remote::Feature::Adds))
+    {
+        m_ui->actionOpen->setToolTip(tr("Remote adds are disabled for this launch."));
+        m_ui->actionDownloadFromURL->setToolTip(m_ui->actionOpen->toolTip());
+    }
+    if (!Remote::isEnabled(Remote::Feature::Management))
+        m_ui->actionDelete->setToolTip(tr("Torrent management is disabled for this launch."));
     update(m_ui->actionPauseSession, Action::PauseSession);
     update(m_ui->actionResumeSession, Action::ResumeSession);
     const auto tip = feed->statistics().paused ? tr("Affects the entire server session. Confirmation required.")
@@ -1946,6 +1953,13 @@ void MainWindow::updateSessionActions()
         for (auto *action : {m_ui->actionOpen, m_ui->actionDownloadFromURL, m_ui->actionDelete, m_ui->actionStart, m_ui->actionStop,
                 m_ui->actionPauseSession, m_ui->actionResumeSession})
             action->setEnabled(true);
+        if (!Remote::isEnabled(Remote::Feature::Adds))
+        {
+            m_ui->actionOpen->setToolTip({});
+            m_ui->actionDownloadFromURL->setToolTip({});
+        }
+        if (!Remote::isEnabled(Remote::Feature::Management))
+            m_ui->actionDelete->setToolTip({});
         const auto *session = BitTorrent::Session::instance();
         m_ui->actionPauseSession->setToolTip({});
         m_ui->actionResumeSession->setToolTip({});

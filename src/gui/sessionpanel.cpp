@@ -71,6 +71,7 @@ namespace
     {
         switch (reason)
         {
+        case Failure::Disabled: return SessionPanel::tr("Remote sessions are disabled for this launch.");
         case Failure::InvalidCredentials: return SessionPanel::tr("Login failed. Check the username and password.");
         case Failure::Certificate: return SessionPanel::tr("Certificate verification failed.");
         case Failure::Redirect: return SessionPanel::tr("Redirect refused. Check the server URL.");
@@ -252,7 +253,14 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
     m_status->setObjectName(u"sessionStatus"_s);
     m_notice->setObjectName(u"sessionNotice"_s);
     m_notice->hide();
-    if (!m_profiles.load())
+    if (!Remote::isEnabled(Feature::Sessions))
+    {
+        m_manage->setEnabled(false);
+        m_selector->setEnabled(false);
+        m_notice->setText(failureText(Failure::Disabled));
+        m_notice->show();
+    }
+    else if (!m_profiles.load())
     {
         m_manage->setEnabled(false);
         m_notice->setText(tr("Could not read the server profiles. The file has been left unchanged."));
@@ -606,14 +614,20 @@ void SessionPanel::refresh()
     m_retry->setVisible(m_active && !m_candidate);
     m_cancel->setVisible(m_candidate);
     m_preferences->setVisible(m_active);
+    m_preferences->setToolTip(Remote::isEnabled(Feature::Preferences)
+            ? tr("Enable controls to edit the server's speed limits.")
+            : tr("Server preferences are disabled for this launch."));
     m_preferences->setEnabled(m_page && !m_candidate && m_page->feed().canSubmit(Action::SetPreferences));
     m_controls->setVisible(m_active);
     m_controls->setChecked(m_active && m_active->controlsEnabled());
     const bool ready = m_active && !m_candidate && (m_active->status().state == State::Ready);
     m_controls->setEnabled(ready && supportsControls(m_active->status().server.apiVersion));
-    m_controls->setToolTip(ready && !m_controls->isEnabled()
-            ? tr("This Web API version has not been verified for remote controls.")
-            : tr("Allow changes on the selected server until you switch or reconnect."));
+    if (!Remote::isEnabled(Feature::Controls))
+        m_controls->setToolTip(tr("Remote controls are disabled for this launch."));
+    else if (ready && !m_controls->isEnabled())
+        m_controls->setToolTip(tr("This Web API version has not been verified for remote controls."));
+    else
+        m_controls->setToolTip(tr("Allow changes on the selected server until you switch or reconnect."));
     m_manage->setVisible(!m_active && !m_candidate);
     m_selector->setCurrentIndex(m_active ? m_selector->findData(m_active->status().profileId) : 0);
     if (!m_active)

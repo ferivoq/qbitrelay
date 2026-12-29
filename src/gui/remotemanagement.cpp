@@ -84,6 +84,10 @@ QLineEdit *RemoteControls::serverPath(QDialog *dialog, QFormLayout *form, Remote
     auto *browse = new QPushButton(tr("Browse server…"), dialog);
     browse->setObjectName(u"browseServer"_s);
     browse->setAutoDefault(false);
+    const bool browsing = Remote::isEnabled(Remote::Feature::Browsing);
+    browse->setEnabled(browsing);
+    if (!browsing)
+        browse->setToolTip(tr("Server browsing is disabled for this launch. Enter the path manually."));
     auto *up = new QPushButton(tr("Parent folder"), dialog);
     up->setAutoDefault(false);
     up->setEnabled(false);
@@ -109,10 +113,11 @@ QLineEdit *RemoteControls::serverPath(QDialog *dialog, QFormLayout *form, Remote
         directories->hide();
         directories->clear();
         const ServerPath entered {text};
-        up->setEnabled(!entered.parent().isEmpty());
-        browse->setEnabled(text.isEmpty() || entered.valid());
+        const bool valid = text.isEmpty() || entered.valid();
+        up->setEnabled(browsing && !entered.parent().isEmpty());
+        browse->setEnabled(browsing && valid);
         status->setText(tr("Enter an absolute path on the server, such as /data or D:\\Data."));
-        status->setVisible(!browse->isEnabled());
+        status->setVisible(!valid);
     });
     QObject::connect(browse, &QPushButton::clicked, dialog, [=]
     {

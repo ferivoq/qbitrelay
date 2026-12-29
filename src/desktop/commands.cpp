@@ -191,6 +191,39 @@ namespace
     }
 }
 
+Features Remote::enabledFeatures(const QStringView disabled)
+{
+    Features enabled = Feature::Sessions | Feature::Details | Feature::Controls | Feature::Adds
+            | Feature::Management | Feature::Preferences | Feature::Browsing;
+    for (const auto option : disabled.split(u',', Qt::SkipEmptyParts))
+    {
+        const auto name = option.trimmed();
+        if (name == u"all")
+            return {};
+        if (name == u"details")
+            enabled.setFlag(Feature::Details, false);
+        else if (name == u"controls")
+            enabled &= Feature::Sessions | Feature::Details;
+        else if (name == u"adds")
+            enabled.setFlag(Feature::Adds, false);
+        else if (name == u"management")
+            enabled.setFlag(Feature::Management, false);
+        else if (name == u"preferences")
+            enabled.setFlag(Feature::Preferences, false);
+        else if (name == u"browsing")
+            enabled.setFlag(Feature::Browsing, false);
+        else
+            return {}; // Fail closed on a misspelled override.
+    }
+    return enabled;
+}
+
+bool Remote::isEnabled(const Feature feature)
+{
+    static const Features enabled = enabledFeatures(qEnvironmentVariable("QBITRELAY_DISABLE_REMOTE"));
+    return enabled.testFlag(feature);
+}
+
 bool Remote::needsReview(const Action action)
 {
     return (action == Action::Remove) || (action == Action::DeleteFiles) || (action == Action::Move)
@@ -233,16 +266,26 @@ bool Remote::matchesReview(const Command &command, const QByteArray &body)
 
 bool Remote::supportsControls(const QVersionNumber &api)
 {
-    return (api == QVersionNumber(2, 11, 2)) || (api == QVersionNumber(2, 11, 4))
-            || (api == QVersionNumber(2, 15, 1)) || (api == QVersionNumber(2, 16, 2));
+    return isEnabled(Feature::Controls) && ((api == QVersionNumber(2, 11, 2)) || (api == QVersionNumber(2, 11, 4))
+            || (api == QVersionNumber(2, 15, 1)) || (api == QVersionNumber(2, 16, 2)));
 }
 
 bool Remote::supportsCommand(const Action action, const QVersionNumber &api, const ServerState &state)
 {
     if (!supportsControls(api))
         return false;
+    if (needsReview(action))
+        return isEnabled(Feature::Management);
+
     switch (action)
     {
+    case Action::AddMagnet:
+    case Action::UploadTorrent:
+        return isEnabled(Feature::Adds);
+    case Action::FilePriority:
+        return isEnabled(Feature::Details);
+    case Action::SetPreferences:
+        return isEnabled(Feature::Preferences);
     case Action::PauseSession:
     case Action::ResumeSession:
         return (api == QVersionNumber(2, 16, 2)) && (state.paused == (action == Action::ResumeSession));

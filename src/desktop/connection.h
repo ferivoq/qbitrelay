@@ -59,6 +59,7 @@ namespace Remote
     enum class Failure
     {
         None,
+        Disabled,
         UnknownProfile,
         MissingPassword,
         VaultLocked,

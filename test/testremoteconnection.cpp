@@ -105,6 +105,20 @@ class TestRemoteConnection final : public QObject
     Q_OBJECT
 
 private slots:
+    void featureOverrides()
+    {
+        const Features all = enabledFeatures({});
+        QVERIFY(all.testFlag(Feature::Controls));
+        QVERIFY(all.testFlag(Feature::Management));
+        QCOMPARE(enabledFeatures(u"all"), Features {});
+        QCOMPARE(enabledFeatures(u"unknown"), Features {});
+        QCOMPARE(enabledFeatures(u"controls"), Feature::Sessions | Feature::Details);
+        QCOMPARE(enabledFeatures(u"details, controls"), Features {Feature::Sessions});
+        QCOMPARE(enabledFeatures(u"controls, details"), Features {Feature::Sessions});
+        const auto limited = enabledFeatures(u"adds, management, preferences, browsing");
+        QCOMPARE(limited, Feature::Sessions | Feature::Details | Feature::Controls);
+    }
+
     void profileValidation()
     {
         for (const auto &url : {u"file:///tmp/x"_s, u"//host/prefix"_s, u"https://user@host/"_s,

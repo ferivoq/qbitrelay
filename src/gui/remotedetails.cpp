@@ -263,6 +263,12 @@ void RemoteDetails::clear(const QString &message)
 
 void RemoteDetails::select()
 {
+    if (!Remote::isEnabled(Remote::Feature::Details))
+    {
+        m_tabs->setEnabled(false);
+        clear(tr("Torrent details are disabled for this launch."));
+        return;
+    }
     TransferTarget next;
     const auto index = m_list.currentIndex();
     if (m_online && isVisible() && index.isValid() && m_list.selectionModel()->isSelected(index))

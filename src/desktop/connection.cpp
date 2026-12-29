@@ -293,6 +293,7 @@ namespace Remote
         {
             cancelInspection();
             if (!*permission || !m_sync || !m_negotiated || m_recovering || !supportsControls(m_info.apiVersion)
+                    || !isEnabled((query == Query::Limits) ? Feature::Preferences : Feature::Browsing)
                     || (token.profileId != m_profile.id) || (token.generation != m_generation) || (token.attempt != m_attempt)
                     || ((query == Query::Directories) && !path.valid()))
             {
@@ -994,6 +995,11 @@ void Connection::open(const QUuid &id, std::optional<QString> password)
 
     const quint64 generation = ++m_generation;
     QMetaObject::invokeMethod(m_worker, [worker = m_worker] { worker->close(); }, Qt::QueuedConnection);
+    if (!isEnabled(Feature::Sessions))
+    {
+        publish({id, generation, State::Failed, Failure::Disabled});
+        return;
+    }
     const auto profile = m_profiles.find(id);
     if (!profile)
     {
@@ -1089,7 +1095,7 @@ void Connection::acknowledge(const SyncToken &token, const bool applied)
 void Connection::selectDetail(const QString &id, const Detail tab)
 {
     ++m_selection;
-    if (!m_worker || (m_status.state != State::Ready))
+    if (!isEnabled(Feature::Details) || !m_worker || (m_status.state != State::Ready))
         return;
 
     const SyncToken token {m_status.profileId, m_generation, m_status.attempt};
@@ -1148,6 +1154,7 @@ void Connection::invalidateReview()
 QUuid Connection::inspect(const Query query, const ServerPath &path)
 {
     if (!m_worker || !controlsEnabled() || (m_status.state != State::Ready)
+            || !isEnabled((query == Query::Limits) ? Feature::Preferences : Feature::Browsing)
             || ((query == Query::Directories) && !path.valid()))
         return {};
 

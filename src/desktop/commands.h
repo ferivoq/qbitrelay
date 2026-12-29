@@ -27,6 +27,7 @@
 
 #pragma once
 
+#include <QFlags>
 #include <QUuid>
 #include <QVersionNumber>
 
@@ -34,6 +35,16 @@
 
 namespace Remote
 {
+    enum class Feature
+    {
+        Sessions = 1, Details = 2, Controls = 4, Adds = 8, Management = 16, Preferences = 32, Browsing = 64
+    };
+    Q_DECLARE_FLAGS(Features, Feature)
+    Q_DECLARE_OPERATORS_FOR_FLAGS(Features)
+
+    Features enabledFeatures(QStringView disabled);
+    bool isEnabled(Feature feature);
+
     enum class Action
     {
         Start, Stop, QueueUp, QueueDown, QueueTop, QueueBottom, Recheck, Reannounce,

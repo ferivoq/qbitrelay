@@ -184,7 +184,9 @@ void RemoteControls::menu(TransferListWidget &list, RemoteTransferFeed &feed)
                 feed.submit({action}, targets);
         });
         item->setEnabled(feed.canSubmit(action));
-        if (Remote::needsReview(action) && feed.review(targets).isEmpty())
+        if (Remote::needsReview(action) && !Remote::isEnabled(Remote::Feature::Management))
+            item->setToolTip(tr("Torrent management is disabled for this launch."));
+        else if (Remote::needsReview(action) && feed.review(targets).isEmpty())
         {
             item->setEnabled(false);
             item->setToolTip(tr("Wait for complete server paths and any moves to finish."));
