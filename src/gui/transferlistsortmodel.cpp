@@ -323,8 +323,8 @@ bool TransferListSortModel::matchFilter(const int sourceRow, const QModelIndex &
     const auto *model = qobject_cast<TransferListModel *>(sourceModel());
     if (!model) return false;
 
-    const BitTorrent::Torrent *torrent = model->torrentHandle(model->index(sourceRow, 0, sourceParent));
+    const TransferRow *torrent = model->transfer(model->index(sourceRow, 0, sourceParent));
     if (!torrent) return false;
 
-    return m_filter.match(torrent);
+    return m_filter.match(*torrent);
 }

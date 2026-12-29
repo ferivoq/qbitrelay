@@ -181,19 +181,21 @@ namespace
     }
 }
 
-CategoryFilterModel::CategoryFilterModel(QObject *parent)
+CategoryFilterModel::CategoryFilterModel(TransferFeed &feed, QObject *parent)
     : QAbstractItemModel(parent)
+    , m_feed {feed}
     , m_rootItem(new CategoryModelItem)
 {
-    using namespace BitTorrent;
-    const auto *session = Session::instance();
-
-    connect(session, &Session::categoryAdded, this, &CategoryFilterModel::categoryAdded);
-    connect(session, &Session::categoryRemoved, this, &CategoryFilterModel::categoryRemoved);
-    connect(session, &Session::torrentCategoryChanged, this, &CategoryFilterModel::torrentCategoryChanged);
-    connect(session, &Session::subcategoriesSupportChanged, this, &CategoryFilterModel::subcategoriesSupportChanged);
-    connect(session, &Session::torrentsLoaded, this, &CategoryFilterModel::torrentsLoaded);
-    connect(session, &Session::torrentAboutToBeRemoved, this, &CategoryFilterModel::torrentAboutToBeRemoved);
+    connect(&feed, &TransferFeed::categoryAdded, this, &CategoryFilterModel::categoryAdded);
+    connect(&feed, &TransferFeed::categoryRemoved, this, &CategoryFilterModel::categoryRemoved);
+    connect(&feed, &TransferFeed::rowsAdded, this, &CategoryFilterModel::torrentsLoaded);
+    connect(&feed, &TransferFeed::rowRemoved, this, &CategoryFilterModel::torrentAboutToBeRemoved);
+    connect(&feed, &TransferFeed::subcategoriesSupportChanged, this, &CategoryFilterModel::subcategoriesSupportChanged);
+    connect(&feed, &TransferFeed::rowUpdated, this, [this](const TransferRow &before, const TransferRow &after)
+    {
+        if (before.category != after.category)
+            torrentCategoryChanged(after, before.category);
+    });
 
     populate();
 }
@@ -350,30 +352,32 @@ void CategoryFilterModel::categoryRemoved(const QString &categoryName)
     }
 }
 
-void CategoryFilterModel::torrentsLoaded(const QList<BitTorrent::Torrent *> &torrents)
+void CategoryFilterModel::torrentsLoaded(const QList<TransferRow> &torrents)
 {
-    for (const BitTorrent::Torrent *torrent : torrents)
-    {
-        CategoryModelItem *item = findItem(torrent->category());
-        Q_ASSERT(item);
+    QHash<QString, int> counts;
+    for (const auto &torrent : torrents)
+        ++counts[torrent.category];
 
-        item->increaseTorrentsCount();
+    for (const auto &[category, count] : asConst(counts).asKeyValueRange())
+    {
+        CategoryModelItem *item = findItem(category);
+        Q_ASSERT(item);
+        item->increaseTorrentsCount(count);
         QModelIndex i = index(item);
         while (i.isValid())
         {
             emit dataChanged(i, i);
             i = parent(i);
         }
-
-        m_rootItem->childAt(0)->increaseTorrentsCount();
     }
 
+    m_rootItem->childAt(0)->increaseTorrentsCount(torrents.size());
     emit dataChanged(index(0, 0), index(0, 0));
 }
 
-void CategoryFilterModel::torrentAboutToBeRemoved(BitTorrent::Torrent *const torrent)
+void CategoryFilterModel::torrentAboutToBeRemoved(const TransferRow &torrent)
 {
-    CategoryModelItem *item = findItem(torrent->category());
+    CategoryModelItem *item = findItem(torrent.category);
     Q_ASSERT(item);
 
     item->decreaseTorrentsCount();
@@ -388,7 +392,7 @@ void CategoryFilterModel::torrentAboutToBeRemoved(BitTorrent::Torrent *const tor
     emit dataChanged(index(0, 0), index(0, 0));
 }
 
-void CategoryFilterModel::torrentCategoryChanged(BitTorrent::Torrent *const torrent, const QString &oldCategory)
+void CategoryFilterModel::torrentCategoryChanged(const TransferRow &torrent, const QString &oldCategory)
 {
     auto *item = findItem(oldCategory);
     Q_ASSERT(item);
@@ -401,7 +405,7 @@ void CategoryFilterModel::torrentCategoryChanged(BitTorrent::Torrent *const torr
         i = parent(i);
     }
 
-    item = findItem(torrent->category());
+    item = findItem(torrent.category);
     Q_ASSERT(item);
 
     item->increaseTorrentsCount();
@@ -424,22 +428,21 @@ void CategoryFilterModel::populate()
 {
     m_rootItem->clear();
 
-    const auto *session = BitTorrent::Session::instance();
-    const auto torrents = session->torrents();
+    const auto &torrents = m_feed.rows();
+    QHash<QString, int> counts;
+    for (const auto &row : torrents)
+        ++counts[row.category];
 
     // All torrents
     m_rootItem->addChild(CategoryModelItem::UID_ALL
             , new CategoryModelItem(nullptr, tr("All"), torrents.count()));
 
     // Uncategorized torrents
-    using Torrent = BitTorrent::Torrent;
-    const int torrentsCount = std::ranges::count_if(torrents
-            , [](const Torrent *torrent) { return torrent->category().isEmpty(); });
+    const int torrentsCount = counts.value(QString());
     m_rootItem->addChild(CategoryModelItem::UID_UNCATEGORIZED
             , new CategoryModelItem(nullptr, tr("Uncategorized"), torrentsCount));
 
-    using BitTorrent::Torrent;
-    for (const QString &categoryName : asConst(session->categories()))
+    for (const QString &categoryName : asConst(m_feed.categories()))
     {
         CategoryModelItem *parent = m_rootItem;
         for (const QString &subcat : asConst(BitTorrent::Session::expandCategory(categoryName)))
@@ -447,8 +450,7 @@ void CategoryFilterModel::populate()
             const QString subcatName = shortName(subcat);
             if (!parent->hasChild(subcatName))
             {
-                const int torrentsCount = std::ranges::count_if(torrents
-                        , [&subcat](const Torrent *torrent) { return torrent->category() == subcat; });
+                const int torrentsCount = counts.value(subcat);
                 new CategoryModelItem(parent, subcatName, torrentsCount);
             }
             parent = parent->child(subcatName);

@@ -37,11 +37,7 @@
 
 class TransferListWidget;
 
-namespace BitTorrent
-{
-    struct TrackerEntry;
-    struct TrackerEntryStatus;
-}
+struct TransferRow;
 
 namespace Net
 {
@@ -63,25 +59,18 @@ private slots:
     void handleFavicoDownloadFinished(const Net::DownloadResult &result);
 
 private:
-    // These 4 methods are virtual slots in the base class.
-    // No need to redeclare them here as slots.
     void showMenu() override;
     void applyFilter(int row) override;
-    void handleTorrentsLoaded(const QList<BitTorrent::Torrent *> &torrents) override;
-    void torrentAboutToBeDeleted(BitTorrent::Torrent *torrent) override;
 
-    void handleTorrentTrackersAdded(const BitTorrent::Torrent *torrent, const QList<BitTorrent::TrackerEntry> &trackers);
-    void handleTorrentTrackersRemoved(const BitTorrent::Torrent *torrent, const QStringList &trackers);
-    void handleTorrentTrackersReset(const BitTorrent::Torrent *torrent, const QList<BitTorrent::TrackerEntryStatus> &oldEntries
-            , const QList<BitTorrent::TrackerEntry> &newEntries);
-    void handleTorrentTrackerStatusesUpdated(const BitTorrent::Torrent *torrent
-            , const QHash<QString, BitTorrent::TrackerEntryStatus> &updatedTrackers);
+    void rowsAdded(const QList<TransferRow> &rows);
+    void rowRemoved(const TransferRow &row);
+    void rowUpdated(const TransferRow &before, const TransferRow &after);
 
     void onRemoveTrackerTriggered();
 
     void increaseTorrentsCount(const QString &trackerHost, qsizetype torrentsCount);
     void decreaseTorrentsCount(const QString &trackerHost);
-    void refreshStatusItems(const BitTorrent::Torrent *torrent);
+    void refreshStatusItems();
     QString trackerFromRow(int row) const;
     int rowFromTracker(const QString &tracker) const;
     void downloadFavicon(const QString &trackerHost, const QString &faviconURL);
@@ -98,11 +87,7 @@ private:
     };
 
     QHash<QString, TrackerData> m_trackers;   // <tracker host, tracker data>
-    QSet<const BitTorrent::Torrent *> m_errors;
-    QSet<const BitTorrent::Torrent *> m_trackerErrors;
-    QSet<const BitTorrent::Torrent *> m_warnings;
     PathList m_iconPaths;
-    int m_totalTorrents = 0;
     bool m_downloadTrackerFavicon = false;
     bool m_handleTrackerStatuses = false;
     QHash<QString, QSet<QString>> m_downloadingFavicons;   // <favicon URL, tracker hosts>

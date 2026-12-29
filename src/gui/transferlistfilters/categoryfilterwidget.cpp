@@ -33,6 +33,7 @@
 #include "base/bittorrent/session.h"
 #include "base/global.h"
 #include "gui/torrentcategorydialog.h"
+#include "gui/transferlistwidget.h"
 #include "gui/uithememanager.h"
 #include "gui/utils.h"
 #include "categoryfiltermodel.h"
@@ -55,12 +56,13 @@ namespace
     }
 }
 
-CategoryFilterWidget::CategoryFilterWidget(QWidget *parent)
+CategoryFilterWidget::CategoryFilterWidget(TransferListWidget *transferList, QWidget *parent)
     : QTreeView(parent)
+    , m_local {transferList->isLocal()}
 {
     auto *proxyModel = new CategoryFilterProxyModel(this);
     proxyModel->setSortCaseSensitivity(Qt::CaseInsensitive);
-    proxyModel->setSourceModel(new CategoryFilterModel(this));
+    proxyModel->setSourceModel(new CategoryFilterModel(transferList->feed(), this));
     setModel(proxyModel);
     setFrameShape(QFrame::NoFrame);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -112,6 +114,9 @@ void CategoryFilterWidget::onCurrentRowChanged(const QModelIndex &current, [[may
 
 void CategoryFilterWidget::showMenu()
 {
+    if (!m_local)
+        return;
+
     QMenu *menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
 
@@ -210,21 +215,33 @@ void CategoryFilterWidget::adjustIndentation()
 
 void CategoryFilterWidget::addCategory()
 {
+    if (!m_local)
+        return;
+
     TorrentCategoryDialog::createCategory(this);
 }
 
 void CategoryFilterWidget::addSubcategory()
 {
+    if (!m_local)
+        return;
+
     TorrentCategoryDialog::createCategory(this, currentCategory());
 }
 
 void CategoryFilterWidget::editCategory()
 {
+    if (!m_local)
+        return;
+
     TorrentCategoryDialog::editCategory(this, currentCategory());
 }
 
 void CategoryFilterWidget::removeCategory()
 {
+    if (!m_local)
+        return;
+
     const auto selectedRows = selectionModel()->selectedRows();
     if (!selectedRows.empty() && !CategoryFilterModel::isSpecialItem(selectedRows.first()))
     {
@@ -236,6 +253,9 @@ void CategoryFilterWidget::removeCategory()
 
 void CategoryFilterWidget::removeUnusedCategories()
 {
+    if (!m_local)
+        return;
+
     auto *session = BitTorrent::Session::instance();
     for (const QString &category : asConst(session->categories()))
     {

@@ -33,13 +33,15 @@
 
 class Tag;
 
+class TransferListWidget;
+
 class TagFilterWidget final : public QTreeView
 {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(TagFilterWidget)
 
 public:
-    explicit TagFilterWidget(QWidget *parent = nullptr);
+    explicit TagFilterWidget(TransferListWidget *transferList, QWidget *parent = nullptr);
 
     std::optional<Tag> currentTag() const;
 
@@ -63,4 +65,6 @@ private:
     QSize minimumSizeHint() const override;
     void rowsInserted(const QModelIndex &parent, int start, int end) override;
     Tag askTagName();
+
+    const bool m_local;
 };

@@ -31,7 +31,7 @@
 #include <QtContainerFwd>
 #include <QAbstractItemModel>
 
-#include "base/bittorrent/torrent.h"
+#include "gui/transferfeed.h"
 
 class QModelIndex;
 
@@ -43,7 +43,7 @@ class CategoryFilterModel final : public QAbstractItemModel
     Q_DISABLE_COPY_MOVE(CategoryFilterModel)
 
 public:
-    explicit CategoryFilterModel(QObject *parent = nullptr);
+    explicit CategoryFilterModel(TransferFeed &feed, QObject *parent = nullptr);
     ~CategoryFilterModel();
 
     static bool isSpecialItem(const QModelIndex &index);
@@ -62,9 +62,9 @@ public:
 private slots:
     void categoryAdded(const QString &categoryName);
     void categoryRemoved(const QString &categoryName);
-    void torrentsLoaded(const QList<BitTorrent::Torrent *> &torrents);
-    void torrentAboutToBeRemoved(BitTorrent::Torrent *torrent);
-    void torrentCategoryChanged(BitTorrent::Torrent *torrent, const QString &oldCategory);
+    void torrentsLoaded(const QList<TransferRow> &torrents);
+    void torrentAboutToBeRemoved(const TransferRow &torrent);
+    void torrentCategoryChanged(const TransferRow &torrent, const QString &oldCategory);
     void subcategoriesSupportChanged();
 
 private:
@@ -72,5 +72,6 @@ private:
     QModelIndex index(CategoryModelItem *item) const;
     CategoryModelItem *findItem(const QString &fullName) const;
 
+    TransferFeed &m_feed;
     CategoryModelItem *m_rootItem = nullptr;
 };

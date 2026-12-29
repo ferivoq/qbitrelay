@@ -85,6 +85,7 @@
 #include "hidabletabwidget.h"
 #include "interfaces/iguiapplication.h"
 #include "lineedit.h"
+#include "localtransferfeed.h"
 #include "optionsdialog.h"
 #include "powermanagement/powermanagement.h"
 #include "properties/peerlistwidget.h"
@@ -265,7 +266,8 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     m_ui->toolBar->insertWidget(m_columnFilterAction, spacer);
 
     // Transfer List tab
-    m_transferListWidget = new TransferListWidget(app, this);
+    auto *transferFeed = new LocalTransferFeed(*BitTorrent::Session::instance(), this);
+    m_transferListWidget = new TransferListWidget(app, this, *transferFeed);
     m_propertiesWidget = new PropertiesWidget(hSplitter);
     connect(m_transferListWidget, &TransferListWidget::currentTorrentChanged, m_propertiesWidget, &PropertiesWidget::loadTorrentInfos);
     connect(m_propertiesWidget, &PropertiesWidget::openAdvancedSettingsLinkActivated, this, [this]

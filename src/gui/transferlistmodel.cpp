@@ -34,8 +34,6 @@
 #include <QDebug>
 
 #include "base/bittorrent/infohash.h"
-#include "base/bittorrent/session.h"
-#include "base/bittorrent/torrent.h"
 #include "base/preferences.h"
 #include "base/types.h"
 #include "base/unicodestrings.h"
@@ -90,8 +88,9 @@ namespace
 
 // TransferListModel
 
-TransferListModel::TransferListModel(QObject *parent)
+TransferListModel::TransferListModel(TransferFeed &feed, QObject *parent)
     : QAbstractListModel {parent}
+    , m_feed {feed}
     , m_statusStrings {
         {BitTorrent::TorrentState::Downloading, tr("Downloading")},
         {BitTorrent::TorrentState::StalledDownloading, tr("Stalled", "Torrent is waiting for download to begin")},
@@ -123,27 +122,25 @@ TransferListModel::TransferListModel(QObject *parent)
             emit dataChanged(index(0, 0), index((rCount - 1), (columnCount() - 1)), {Qt::DecorationRole, Qt::ForegroundRole});
     });
 
-    // Load the torrents
-    using namespace BitTorrent;
-    addTorrents(Session::instance()->torrents());
-
-    // Listen for torrent changes
-    connect(Session::instance(), &Session::torrentsLoaded, this, &TransferListModel::addTorrents);
-    connect(Session::instance(), &Session::torrentAboutToBeRemoved, this, &TransferListModel::handleTorrentAboutToBeRemoved);
-    connect(Session::instance(), &Session::torrentsUpdated, this, &TransferListModel::handleTorrentsUpdated);
-
-    connect(Session::instance(), &Session::torrentFinished, this, &TransferListModel::handleTorrentStatusUpdated);
-    connect(Session::instance(), &Session::torrentMetadataReceived, this, &TransferListModel::handleTorrentStatusUpdated);
-    connect(Session::instance(), &Session::torrentStarted, this, &TransferListModel::handleTorrentStatusUpdated);
-    connect(Session::instance(), &Session::torrentStopped, this, &TransferListModel::handleTorrentStatusUpdated);
-    connect(Session::instance(), &Session::torrentFinishedChecking, this, &TransferListModel::handleTorrentStatusUpdated);
-
-    connect(Session::instance(), &Session::trackerEntryStatusesUpdated, this, &TransferListModel::handleTorrentStatusUpdated);
+    connect(&feed, &TransferFeed::aboutToInsert, this, [this](const int first, const int last)
+    {
+        beginInsertRows({}, first, last);
+    });
+    connect(&feed, &TransferFeed::inserted, this, [this] { endInsertRows(); });
+    connect(&feed, &TransferFeed::aboutToRemove, this, [this](const int row)
+    {
+        beginRemoveRows({}, row, row);
+    });
+    connect(&feed, &TransferFeed::removed, this, [this] { endRemoveRows(); });
+    connect(&feed, &TransferFeed::rowsChanged, this, [this](const int first, const int last)
+    {
+        emit dataChanged(index(first, 0), index(last, NB_COLUMNS - 1));
+    });
 }
 
 int TransferListModel::rowCount(const QModelIndex &parent) const
 {
-    return parent.isValid() ? 0 : m_torrents.size();
+    return parent.isValid() ? 0 : m_feed.rows().size();
 }
 
 int TransferListModel::columnCount(const QModelIndex &parent) const
@@ -244,13 +241,13 @@ QVariant TransferListModel::headerData(const int section, const Qt::Orientation 
     return QAbstractListModel::headerData(section, orientation, role);
 }
 
-QString TransferListModel::displayValue(const BitTorrent::Torrent *torrent, const int column) const
+QString TransferListModel::displayValue(const TransferRow *torrent, const int column) const
 {
     bool hideValues = false;
     if (m_hideZeroValuesMode == HideZeroValuesMode::Always)
         hideValues = true;
     else if (m_hideZeroValuesMode == HideZeroValuesMode::Stopped)
-        hideValues = (torrent->state() == BitTorrent::TorrentState::StoppedDownloading);
+        hideValues = (torrent->state == BitTorrent::TorrentState::StoppedDownloading);
 
     const auto availabilityString = [hideValues](const qreal value) -> QString
     {
@@ -373,166 +370,166 @@ QString TransferListModel::displayValue(const BitTorrent::Torrent *torrent, cons
     switch (column)
     {
     case TR_NAME:
-        return torrent->name();
+        return torrent->name;
     case TR_QUEUE_POSITION:
-        return queuePositionString(torrent->queuePosition());
+        return queuePositionString(torrent->queuePosition);
     case TR_SIZE:
-        return unitString(torrent->wantedSize());
+        return unitString(torrent->wantedSize);
     case TR_PROGRESS:
-        return progressString(torrent->progress());
+        return progressString(torrent->progress);
     case TR_STATUS:
-        return statusString(torrent->state(), torrent->error());
+        return statusString(torrent->state, torrent->error);
     case TR_SEEDS:
-        return amountString(torrent->seedsCount(), torrent->totalSeedsCount());
+        return amountString(torrent->seedsCount, torrent->totalSeedsCount);
     case TR_PEERS:
-        return amountString(torrent->leechsCount(), torrent->totalLeechersCount());
+        return amountString(torrent->leechsCount, torrent->totalLeechersCount);
     case TR_DLSPEED:
-        return unitString(torrent->downloadPayloadRate(), true);
+        return unitString(torrent->downloadPayloadRate, true);
     case TR_UPSPEED:
-        return unitString(torrent->uploadPayloadRate(), true);
+        return unitString(torrent->uploadPayloadRate, true);
     case TR_ETA:
-        return etaString(torrent->eta());
+        return etaString(torrent->eta);
     case TR_RATIO:
-        return ratioString(torrent->realRatio());
+        return ratioString(torrent->realRatio);
     case TR_RATIO_LIMIT:
-        return ratioString(torrent->effectiveShareLimits().ratioLimit);
+        return ratioString(torrent->ratioLimit);
     case TR_POPULARITY:
-        return ratioString(torrent->popularity());
+        return ratioString(torrent->popularity);
     case TR_CATEGORY:
-        return torrent->category();
+        return torrent->category;
     case TR_TAGS:
-        return Utils::String::joinIntoString(torrent->tags(), u", "_s);
+        return Utils::String::joinIntoString(torrent->tags, u", "_s);
     case TR_CREATE_DATE:
-        return QLocale().toString(torrent->creationDate().toLocalTime(), QLocale::ShortFormat);
+        return QLocale().toString(torrent->creationDate.toLocalTime(), QLocale::ShortFormat);
     case TR_ADD_DATE:
-        return QLocale().toString(torrent->addedTime().toLocalTime(), QLocale::ShortFormat);
+        return QLocale().toString(torrent->addedTime.toLocalTime(), QLocale::ShortFormat);
     case TR_SEED_DATE:
-        return QLocale().toString(torrent->completedTime().toLocalTime(), QLocale::ShortFormat);
+        return QLocale().toString(torrent->completedTime.toLocalTime(), QLocale::ShortFormat);
     case TR_TRACKER:
-        return torrent->currentTracker();
+        return torrent->currentTracker;
     case TR_DLLIMIT:
-        return limitString(torrent->downloadLimit());
+        return limitString(torrent->downloadLimit);
     case TR_UPLIMIT:
-        return limitString(torrent->uploadLimit());
+        return limitString(torrent->uploadLimit);
     case TR_AMOUNT_DOWNLOADED:
-        return unitString(torrent->totalDownload());
+        return unitString(torrent->totalDownload);
     case TR_AMOUNT_UPLOADED:
-        return unitString(torrent->totalUpload());
+        return unitString(torrent->totalUpload);
     case TR_AMOUNT_DOWNLOADED_SESSION:
-        return unitString(torrent->totalPayloadDownload());
+        return unitString(torrent->totalPayloadDownload);
     case TR_AMOUNT_UPLOADED_SESSION:
-        return unitString(torrent->totalPayloadUpload());
+        return unitString(torrent->totalPayloadUpload);
     case TR_AMOUNT_LEFT:
-        return unitString(torrent->remainingSize());
+        return unitString(torrent->remainingSize);
     case TR_TIME_ELAPSED:
-        return timeElapsedString(torrent->activeTime(), torrent->finishedTime());
+        return timeElapsedString(torrent->activeTime, torrent->finishedTime);
     case TR_SAVE_PATH:
-        return torrent->savePath().toString();
+        return torrent->savePathDisplay;
     case TR_DOWNLOAD_PATH:
-        return torrent->downloadPath().toString();
+        return torrent->downloadPathDisplay;
     case TR_COMPLETED:
-        return unitString(torrent->completedSize());
+        return unitString(torrent->completedSize);
     case TR_SEEN_COMPLETE_DATE:
-        return QLocale().toString(torrent->lastSeenComplete().toLocalTime(), QLocale::ShortFormat);
+        return QLocale().toString(torrent->lastSeenComplete.toLocalTime(), QLocale::ShortFormat);
     case TR_LAST_ACTIVITY:
-        return lastActivityString(torrent->timeSinceActivity());
+        return lastActivityString(torrent->timeSinceActivity);
     case TR_AVAILABILITY:
-        return availabilityString(torrent->distributedCopies());
+        return availabilityString(torrent->distributedCopies);
     case TR_TOTAL_SIZE:
-        return unitString(torrent->totalSize());
+        return unitString(torrent->totalSize);
     case TR_INFOHASH_V1:
-        return hashString(torrent->infoHash().v1());
+        return hashString(torrent->hashV1);
     case TR_INFOHASH_V2:
-        return hashString(torrent->infoHash().v2());
+        return hashString(torrent->hashV2);
     case TR_REANNOUNCE:
-        return reannounceString(torrent->nextAnnounce());
+        return reannounceString(torrent->nextAnnounce);
     case TR_PRIVATE:
-        return privateString(torrent->isPrivate(), torrent->hasMetadata());
+        return privateString(torrent->isPrivate, torrent->hasMetadata);
     }
 
     return {};
 }
 
-QVariant TransferListModel::internalValue(const BitTorrent::Torrent *torrent, const int column, const bool alt) const
+QVariant TransferListModel::internalValue(const TransferRow *torrent, const int column, const bool alt) const
 {
     switch (column)
     {
     case TR_NAME:
-        return torrent->name();
+        return torrent->name;
     case TR_QUEUE_POSITION:
-        return torrent->queuePosition();
+        return torrent->queuePosition;
     case TR_SIZE:
-        return torrent->wantedSize();
+        return torrent->wantedSize;
     case TR_PROGRESS:
-        return torrent->progress() * 100;
+        return torrent->progress * 100;
     case TR_STATUS:
-        return QVariant::fromValue(torrent->state());
+        return QVariant::fromValue(torrent->state);
     case TR_SEEDS:
-        return !alt ? torrent->seedsCount() : torrent->totalSeedsCount();
+        return !alt ? torrent->seedsCount : torrent->totalSeedsCount;
     case TR_PEERS:
-        return !alt ? torrent->leechsCount() : torrent->totalLeechersCount();
+        return !alt ? torrent->leechsCount : torrent->totalLeechersCount;
     case TR_DLSPEED:
-        return torrent->downloadPayloadRate();
+        return torrent->downloadPayloadRate;
     case TR_UPSPEED:
-        return torrent->uploadPayloadRate();
+        return torrent->uploadPayloadRate;
     case TR_ETA:
-        return torrent->eta();
+        return torrent->eta;
     case TR_RATIO:
-        return torrent->realRatio();
+        return torrent->realRatio;
     case TR_POPULARITY:
-        return torrent->popularity();
+        return torrent->popularity;
     case TR_CATEGORY:
-        return torrent->category();
+        return torrent->category;
     case TR_TAGS:
-        return QVariant::fromValue(torrent->tags());
+        return QVariant::fromValue(torrent->tags);
     case TR_CREATE_DATE:
-        return torrent->creationDate();
+        return torrent->creationDate;
     case TR_ADD_DATE:
-        return torrent->addedTime();
+        return torrent->addedTime;
     case TR_SEED_DATE:
-        return torrent->completedTime();
+        return torrent->completedTime;
     case TR_TRACKER:
-        return torrent->currentTracker();
+        return torrent->currentTracker;
     case TR_DLLIMIT:
-        return torrent->downloadLimit();
+        return torrent->downloadLimit;
     case TR_UPLIMIT:
-        return torrent->uploadLimit();
+        return torrent->uploadLimit;
     case TR_AMOUNT_DOWNLOADED:
-        return torrent->totalDownload();
+        return torrent->totalDownload;
     case TR_AMOUNT_UPLOADED:
-        return torrent->totalUpload();
+        return torrent->totalUpload;
     case TR_AMOUNT_DOWNLOADED_SESSION:
-        return torrent->totalPayloadDownload();
+        return torrent->totalPayloadDownload;
     case TR_AMOUNT_UPLOADED_SESSION:
-        return torrent->totalPayloadUpload();
+        return torrent->totalPayloadUpload;
     case TR_AMOUNT_LEFT:
-        return torrent->remainingSize();
+        return torrent->remainingSize;
     case TR_TIME_ELAPSED:
-        return !alt ? torrent->activeTime() : torrent->finishedTime();
+        return !alt ? torrent->activeTime : torrent->finishedTime;
     case TR_DOWNLOAD_PATH:
-        return torrent->downloadPath().data();
+        return torrent->downloadPath;
     case TR_SAVE_PATH:
-        return torrent->savePath().data();
+        return torrent->savePath;
     case TR_COMPLETED:
-        return torrent->completedSize();
+        return torrent->completedSize;
     case TR_RATIO_LIMIT:
-        return torrent->effectiveShareLimits().ratioLimit;
+        return torrent->ratioLimit;
     case TR_SEEN_COMPLETE_DATE:
-        return torrent->lastSeenComplete();
+        return torrent->lastSeenComplete;
     case TR_LAST_ACTIVITY:
-        return torrent->timeSinceActivity();
+        return torrent->timeSinceActivity;
     case TR_AVAILABILITY:
-        return torrent->distributedCopies();
+        return torrent->distributedCopies;
     case TR_TOTAL_SIZE:
-        return torrent->totalSize();
+        return torrent->totalSize;
     case TR_INFOHASH_V1:
-        return QVariant::fromValue(torrent->infoHash().v1());
+        return QVariant::fromValue(torrent->hashV1);
     case TR_INFOHASH_V2:
-        return QVariant::fromValue(torrent->infoHash().v2());
+        return QVariant::fromValue(torrent->hashV2);
     case TR_REANNOUNCE:
-        return torrent->nextAnnounce();
+        return torrent->nextAnnounce;
     case TR_PRIVATE:
-        return (torrent->hasMetadata() ? torrent->isPrivate() : QVariant());
+        return (torrent->hasMetadata ? torrent->isPrivate : QVariant());
     }
 
     return {};
@@ -543,7 +540,7 @@ QVariant TransferListModel::data(const QModelIndex &index, const int role) const
     if (!index.isValid())
         return {};
 
-    const BitTorrent::Torrent *torrent = torrentHandle(index);
+    const TransferRow *torrent = transfer(index);
     if (!torrent)
         return {};
 
@@ -551,7 +548,7 @@ QVariant TransferListModel::data(const QModelIndex &index, const int role) const
     {
     case Qt::ForegroundRole:
         if (m_useTorrentStatesColors)
-            return m_stateThemeColors.value(torrent->state());
+            return m_stateThemeColors.value(torrent->state);
         break;
     case Qt::DisplayRole:
         return displayValue(torrent, index.column());
@@ -561,7 +558,7 @@ QVariant TransferListModel::data(const QModelIndex &index, const int role) const
         return internalValue(torrent, index.column(), true);
     case Qt::DecorationRole:
         if (index.column() == TR_NAME)
-            return getIconByState(torrent->state());
+            return getIconByState(torrent->state);
         break;
     case Qt::ToolTipRole:
         switch (index.column())
@@ -618,43 +615,19 @@ bool TransferListModel::setData(const QModelIndex &index, const QVariant &value,
     if (!index.isValid() || (role != Qt::DisplayRole))
         return false;
 
-    BitTorrent::Torrent *const torrent = torrentHandle(index);
-    if (!torrent)
+    if (!transfer(index))
         return false;
 
-    // Category and Name columns can be edited
+    const auto target = m_feed.target(index.row());
     switch (index.column())
     {
     case TR_NAME:
-        torrent->setName(value.toString());
-        break;
+        return m_feed.dispatch(TransferAction::Rename, {target}, value.toString());
     case TR_CATEGORY:
-        torrent->setCategory(value.toString());
-        break;
+        return m_feed.dispatch(TransferAction::SetCategory, {target}, value.toString());
     default:
         return false;
     }
-
-    return true;
-}
-
-void TransferListModel::addTorrents(const QList<BitTorrent::Torrent *> &torrents)
-{
-    if (torrents.isEmpty())
-        return;
-
-    qsizetype row = m_torrents.size();
-    const qsizetype total = row + torrents.size();
-
-    beginInsertRows({}, row, (total - 1));
-    m_torrents.get<ByIndex>().reserve(total);
-    m_torrents.get<ByHandle>().reserve(total);
-    for (BitTorrent::Torrent *torrent : torrents)
-    {
-        Q_ASSERT(m_torrents.get<ByHandle>().find(torrent) == m_torrents.get<ByHandle>().end());  // TODO: use `contains()` with boost >= 1.84
-        m_torrents.get<ByIndex>().emplace_back(torrent);
-    }
-    endInsertRows();
 }
 
 Qt::ItemFlags TransferListModel::flags(const QModelIndex &index) const
@@ -665,60 +638,12 @@ Qt::ItemFlags TransferListModel::flags(const QModelIndex &index) const
     return QAbstractListModel::flags(index);
 }
 
-BitTorrent::Torrent *TransferListModel::torrentHandle(const QModelIndex &index) const
+const TransferRow *TransferListModel::transfer(const QModelIndex &index) const
 {
-    if (!index.isValid() || (index.row() >= static_cast<qsizetype>(m_torrents.size())))
+    if (!index.isValid() || (index.model() != this) || (index.row() >= rowCount()))
         return nullptr;
 
-    return m_torrents.get<ByIndex>().at(index.row());
-}
-
-void TransferListModel::handleTorrentAboutToBeRemoved(BitTorrent::Torrent *const torrent)
-{
-    const int row = getTorrentRow(torrent);
-    Q_ASSERT(row >= 0);
-
-    const auto iter = m_torrents.get<ByIndex>().begin() + row;
-    beginRemoveRows({}, row, row);
-    m_torrents.get<ByIndex>().erase(iter);
-    endRemoveRows();
-}
-
-void TransferListModel::handleTorrentStatusUpdated(BitTorrent::Torrent *const torrent)
-{
-    const int row = getTorrentRow(torrent);
-    Q_ASSERT(row >= 0);
-
-    emit dataChanged(index(row, 0), index(row, columnCount() - 1));
-}
-
-void TransferListModel::handleTorrentsUpdated(const QList<BitTorrent::Torrent *> &torrents)
-{
-    const int columns = (columnCount() - 1);
-
-    if (torrents.size() <= (m_torrents.size() * 0.5))
-    {
-        for (BitTorrent::Torrent *const torrent : torrents)
-        {
-            const int row = getTorrentRow(torrent);
-            Q_ASSERT(row >= 0);
-
-            emit dataChanged(index(row, 0), index(row, columns));
-        }
-    }
-    else
-    {
-        // save the overhead when more than half of the torrent list needs update
-        emit dataChanged(index(0, 0), index((rowCount() - 1), columns));
-    }
-}
-
-int TransferListModel::getTorrentRow(BitTorrent::Torrent *const torrent) const
-{
-    const auto iter = m_torrents.get<ByHandle>().find(torrent);
-    const int row = (iter != m_torrents.get<ByHandle>().end())
-        ? std::distance(m_torrents.get<ByIndex>().begin(), m_torrents.project<ByIndex>(iter)) : -1;
-    return row;
+    return &m_feed.rows().at(index.row());
 }
 
 void TransferListModel::configure()

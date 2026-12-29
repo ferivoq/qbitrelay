@@ -59,6 +59,7 @@
 #include "autoexpandabledialog.h"
 #include "deletionconfirmationdialog.h"
 #include "interfaces/iguiapplication.h"
+#include "localtransferfeed.h"
 #include "mainwindow.h"
 #include "optionsdialog.h"
 #include "previewselectdialog.h"
@@ -82,15 +83,6 @@
 
 namespace
 {
-    QList<BitTorrent::TorrentID> extractIDs(const QList<BitTorrent::Torrent *> &torrents)
-    {
-        QList<BitTorrent::TorrentID> torrentIDs;
-        torrentIDs.reserve(torrents.size());
-        for (const BitTorrent::Torrent *torrent : torrents)
-            torrentIDs << torrent->id();
-        return torrentIDs;
-    }
-
     bool torrentContainsPreviewableFiles(const BitTorrent::Torrent *const torrent)
     {
         if (!torrent->hasMetadata())
@@ -104,20 +96,13 @@ namespace
 
         return false;
     }
-
-    void removeTorrents(const QList<BitTorrent::Torrent *> &torrents, const bool isDeleteFileSelected)
-    {
-        auto *session = BitTorrent::Session::instance();
-        const BitTorrent::TorrentRemoveOption removeOption = isDeleteFileSelected
-                ? BitTorrent::TorrentRemoveOption::RemoveContent : BitTorrent::TorrentRemoveOption::KeepContent;
-        for (const BitTorrent::Torrent *torrent : torrents)
-            session->removeTorrent(torrent->id(), removeOption);
-    }
 }
 
-TransferListWidget::TransferListWidget(IGUIApplication *app, QWidget *parent)
+TransferListWidget::TransferListWidget(IGUIApplication *app, QWidget *parent, TransferFeed &feed)
     : GUIApplicationComponent(app, parent)
-    , m_listModel {new TransferListModel(this)}
+    , m_feed {feed}
+    , m_localFeed {qobject_cast<LocalTransferFeed *>(&m_feed)}
+    , m_listModel {new TransferListModel(m_feed, this)}
     , m_sortFilterModel {new TransferListSortModel(this)}
 {
     // Load settings
@@ -142,8 +127,8 @@ TransferListWidget::TransferListWidget(IGUIApplication *app, QWidget *parent)
     setSelectionMode(QAbstractItemView::ExtendedSelection);
     setItemsExpandable(false);
     setAutoScroll(true);
-    setAcceptDrops(true);
-    setDragDropMode(QAbstractItemView::DropOnly);
+    setAcceptDrops(isLocal());
+    setDragDropMode(isLocal() ? QAbstractItemView::DropOnly : QAbstractItemView::NoDragDrop);
     setDropIndicatorShown(true);
 #if defined(Q_OS_MACOS)
     setAttribute(Qt::WA_MacShowFocusRect, false);
@@ -244,6 +229,9 @@ TransferListModel *TransferListWidget::getSourceModel() const
 
 void TransferListWidget::previewFile(const Path &filePath)
 {
+    if (!isLocal())
+        return;
+
     Utils::Gui::openPath(filePath);
 }
 
@@ -255,23 +243,6 @@ QModelIndex TransferListWidget::mapToSource(const QModelIndex &index) const
     return index;
 }
 
-QModelIndexList TransferListWidget::mapToSource(const QModelIndexList &indexes) const
-{
-    QModelIndexList result;
-    result.reserve(indexes.size());
-    for (const QModelIndex &index : indexes)
-        result.append(mapToSource(index));
-
-    return result;
-}
-
-QModelIndex TransferListWidget::mapFromSource(const QModelIndex &index) const
-{
-    Q_ASSERT(index.isValid());
-    Q_ASSERT(index.model() == m_sortFilterModel);
-    return m_sortFilterModel->mapFromSource(index);
-}
-
 void TransferListWidget::torrentDoubleClicked()
 {
     const QModelIndexList selectedIndexes = selectionModel()->selectedRows();
@@ -279,24 +250,25 @@ void TransferListWidget::torrentDoubleClicked()
         return;
 
     const QModelIndex index = m_listModel->index(mapToSource(selectedIndexes.first()).row());
-    BitTorrent::Torrent *const torrent = m_listModel->torrentHandle(index);
+    const TransferRow *row = m_listModel->transfer(index);
+    if (!row)
+        return;
+
+    const int action = row->isFinished ? Preferences::instance()->getActionOnDblClOnTorrentFn()
+            : Preferences::instance()->getActionOnDblClOnTorrentDl();
+    if (action == TOGGLE_STOP)
+    {
+        m_feed.dispatch(row->statuses[TorrentFilter::Stopped] ? TransferAction::Start : TransferAction::Stop
+                , {m_feed.target(index.row())});
+        return;
+    }
+
+    BitTorrent::Torrent *const torrent = localTorrent(index);
     if (!torrent)
         return;
 
-    int action;
-    if (torrent->isFinished())
-        action = Preferences::instance()->getActionOnDblClOnTorrentFn();
-    else
-        action = Preferences::instance()->getActionOnDblClOnTorrentDl();
-
     switch (action)
     {
-    case TOGGLE_STOP:
-        if (torrent->isStopped())
-            torrent->start();
-        else
-            torrent->stop();
-        break;
     case PREVIEW_FILE:
         if (torrentContainsPreviewableFiles(torrent))
         {
@@ -316,26 +288,50 @@ void TransferListWidget::torrentDoubleClicked()
     }
 }
 
-QList<BitTorrent::Torrent *> TransferListWidget::getSelectedTorrents() const
+QList<TransferTarget> TransferListWidget::selectedTargets() const
 {
-    const QModelIndexList selectedRows = selectionModel()->selectedRows();
+    const QModelIndexList indexes = selectionModel()->selectedRows();
+    QList<TransferTarget> targets;
+    targets.reserve(indexes.size());
+    for (const QModelIndex &index : indexes)
+        targets.append(m_feed.target(mapToSource(index).row()));
+    return targets;
+}
+
+QList<TransferTarget> TransferListWidget::visibleTargets() const
+{
+    QList<TransferTarget> targets;
+    targets.reserve(m_sortFilterModel->rowCount());
+    for (int i = 0; i < m_sortFilterModel->rowCount(); ++i)
+        targets.append(m_feed.target(mapToSource(m_sortFilterModel->index(i, 0)).row()));
+    return targets;
+}
+
+BitTorrent::Torrent *TransferListWidget::localTorrent(const QModelIndex &source) const
+{
+    return isLocal() ? m_localFeed->resolve(m_feed.target(source.row())) : nullptr;
+}
+
+QList<BitTorrent::Torrent *> TransferListWidget::localTorrents(const QList<TransferTarget> &targets) const
+{
+    if (!isLocal())
+        return {};
 
     QList<BitTorrent::Torrent *> torrents;
-    torrents.reserve(selectedRows.size());
-    for (const QModelIndex &index : selectedRows)
-        torrents << m_listModel->torrentHandle(mapToSource(index));
+    torrents.reserve(targets.size());
+    for (const auto &target : targets)
+    {
+        auto *torrent = m_localFeed->resolve(target);
+        if (!torrent)
+            return {};
+        torrents.append(torrent);
+    }
     return torrents;
 }
 
-QList<BitTorrent::Torrent *> TransferListWidget::getVisibleTorrents() const
+QList<BitTorrent::Torrent *> TransferListWidget::getSelectedTorrents() const
 {
-    const int visibleTorrentsCount = m_sortFilterModel->rowCount();
-
-    QList<BitTorrent::Torrent *> torrents;
-    torrents.reserve(visibleTorrentsCount);
-    for (int i = 0; i < visibleTorrentsCount; ++i)
-        torrents << m_listModel->torrentHandle(mapToSource(m_sortFilterModel->index(i, 0)));
-    return torrents;
+    return localTorrents(selectedTargets());
 }
 
 void TransferListWidget::setSelectedTorrentsLocation()
@@ -350,9 +346,9 @@ void TransferListWidget::setSelectedTorrentsLocation()
     fileDialog->setAttribute(Qt::WA_DeleteOnClose);
     fileDialog->setFileMode(QFileDialog::Directory);
     fileDialog->setOptions(QFileDialog::DontConfirmOverwrite | QFileDialog::ShowDirsOnly | QFileDialog::HideNameFilterDetails);
-    connect(fileDialog, &QDialog::accepted, this, [this, fileDialog]()
+    connect(fileDialog, &QDialog::accepted, this, [this, fileDialog, targets = selectedTargets()]()
     {
-        const QList<BitTorrent::Torrent *> torrents = getSelectedTorrents();
+        const auto torrents = localTorrents(targets);
         if (torrents.isEmpty())
             return;
 
@@ -373,48 +369,48 @@ void TransferListWidget::setSelectedTorrentsLocation()
 
 void TransferListWidget::pauseSession()
 {
+    if (!isLocal())
+        return;
+
     BitTorrent::Session::instance()->pause();
 }
 
 void TransferListWidget::resumeSession()
 {
+    if (!isLocal())
+        return;
+
     BitTorrent::Session::instance()->resume();
 }
 
 void TransferListWidget::startSelectedTorrents()
 {
-    for (BitTorrent::Torrent *const torrent : asConst(getSelectedTorrents()))
-        torrent->start();
+    m_feed.dispatch(TransferAction::Start, selectedTargets());
 }
 
 void TransferListWidget::forceStartSelectedTorrents()
 {
-    for (BitTorrent::Torrent *const torrent : asConst(getSelectedTorrents()))
-        torrent->start(BitTorrent::TorrentOperatingMode::Forced);
+    m_feed.dispatch(TransferAction::ForceStart, selectedTargets());
 }
 
 void TransferListWidget::startVisibleTorrents()
 {
-    for (BitTorrent::Torrent *const torrent : asConst(getVisibleTorrents()))
-        torrent->start();
+    m_feed.dispatch(TransferAction::Start, visibleTargets());
 }
 
 void TransferListWidget::forceStartVisibleTorrents()
 {
-    for (BitTorrent::Torrent *const torrent : asConst(getVisibleTorrents()))
-        torrent->start(BitTorrent::TorrentOperatingMode::Forced);
+    m_feed.dispatch(TransferAction::ForceStart, visibleTargets());
 }
 
 void TransferListWidget::stopSelectedTorrents()
 {
-    for (BitTorrent::Torrent *const torrent : asConst(getSelectedTorrents()))
-        torrent->stop();
+    m_feed.dispatch(TransferAction::Stop, selectedTargets());
 }
 
 void TransferListWidget::stopVisibleTorrents()
 {
-    for (BitTorrent::Torrent *const torrent : asConst(getVisibleTorrents()))
-        torrent->stop();
+    m_feed.dispatch(TransferAction::Stop, visibleTargets());
 }
 
 void TransferListWidget::softDeleteSelectedTorrents()
@@ -429,80 +425,85 @@ void TransferListWidget::permDeleteSelectedTorrents()
 
 void TransferListWidget::deleteSelectedTorrents(const bool deleteLocalFiles)
 {
-    if (app()->mainWindow()->currentTabWidget() != this) return;
-
-    const QList<BitTorrent::Torrent *> torrents = getSelectedTorrents();
-    if (torrents.empty()) return;
-
-    if (Preferences::instance()->confirmTorrentDeletion())
-    {
-        auto *dialog = new DeletionConfirmationDialog(this, torrents.size(), torrents[0]->name(), deleteLocalFiles);
-        dialog->setAttribute(Qt::WA_DeleteOnClose);
-        connect(dialog, &DeletionConfirmationDialog::accepted, this, [this, dialog]()
-        {
-            // Some torrents might be removed when waiting for user input, so refetch the torrent list
-            // NOTE: this will only work when dialog is modal
-            removeTorrents(getSelectedTorrents(), dialog->isRemoveContentSelected());
-        });
-        dialog->open();
-    }
-    else
-    {
-        removeTorrents(torrents, deleteLocalFiles);
-    }
+    if (isLocal() && app() && (app()->mainWindow()->currentTabWidget() == this))
+        confirmRemoval(selectedTargets(), deleteLocalFiles);
 }
 
 void TransferListWidget::deleteVisibleTorrents()
 {
-    const QList<BitTorrent::Torrent *> torrents = getVisibleTorrents();
-    if (torrents.empty()) return;
+    if (isLocal())
+        confirmRemoval(visibleTargets(), false);
+}
 
-    if (Preferences::instance()->confirmTorrentDeletion())
+void TransferListWidget::confirmRemoval(const QList<TransferTarget> &targets, const bool deleteFiles)
+{
+    const auto torrents = localTorrents(targets);
+    if (torrents.isEmpty())
+        return;
+
+    if (!Preferences::instance()->confirmTorrentDeletion())
     {
-        auto *dialog = new DeletionConfirmationDialog(this, torrents.size(), torrents[0]->name(), false);
-        dialog->setAttribute(Qt::WA_DeleteOnClose);
-        connect(dialog, &DeletionConfirmationDialog::accepted, this, [this, dialog]()
+        m_feed.dispatch(deleteFiles ? TransferAction::RemoveWithContent : TransferAction::Remove, targets);
+        return;
+    }
+
+    // A modal dialog still permits engine changes and proxy reordering.
+    QList<Path> paths;
+    for (const auto *torrent : torrents)
+        paths.append(torrent->contentPath());
+
+    auto *dialog = new DeletionConfirmationDialog(this, torrents.size(), torrents.first()->name(), deleteFiles);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &DeletionConfirmationDialog::accepted, this, [this, dialog, targets, paths]
+    {
+        const bool removeContent = dialog->isRemoveContentSelected();
+        if (removeContent)
         {
-            // Some torrents might be removed when waiting for user input, so refetch the torrent list
-            // NOTE: this will only work when dialog is modal
-            removeTorrents(getVisibleTorrents(), dialog->isRemoveContentSelected());
-        });
-        dialog->open();
-    }
-    else
-    {
-        removeTorrents(torrents, false);
-    }
+            const auto current = localTorrents(targets);
+            if (current.size() != paths.size())
+                return;
+            for (int i = 0; i < current.size(); ++i)
+            {
+                if (current.at(i)->contentPath() != paths.at(i))
+                    return;
+            }
+        }
+        m_feed.dispatch(removeContent ? TransferAction::RemoveWithContent : TransferAction::Remove, targets);
+    });
+    dialog->open();
 }
 
 void TransferListWidget::increaseQueuePosSelectedTorrents()
 {
     qDebug() << Q_FUNC_INFO;
-    if (app()->mainWindow()->currentTabWidget() == this)
-        BitTorrent::Session::instance()->increaseTorrentsQueuePos(extractIDs(getSelectedTorrents()));
+    if (!app() || (app()->mainWindow()->currentTabWidget() == this))
+        m_feed.dispatch(TransferAction::QueueUp, selectedTargets());
 }
 
 void TransferListWidget::decreaseQueuePosSelectedTorrents()
 {
     qDebug() << Q_FUNC_INFO;
-    if (app()->mainWindow()->currentTabWidget() == this)
-        BitTorrent::Session::instance()->decreaseTorrentsQueuePos(extractIDs(getSelectedTorrents()));
+    if (!app() || (app()->mainWindow()->currentTabWidget() == this))
+        m_feed.dispatch(TransferAction::QueueDown, selectedTargets());
 }
 
 void TransferListWidget::topQueuePosSelectedTorrents()
 {
-    if (app()->mainWindow()->currentTabWidget() == this)
-        BitTorrent::Session::instance()->topTorrentsQueuePos(extractIDs(getSelectedTorrents()));
+    if (!app() || (app()->mainWindow()->currentTabWidget() == this))
+        m_feed.dispatch(TransferAction::QueueTop, selectedTargets());
 }
 
 void TransferListWidget::bottomQueuePosSelectedTorrents()
 {
-    if (app()->mainWindow()->currentTabWidget() == this)
-        BitTorrent::Session::instance()->bottomTorrentsQueuePos(extractIDs(getSelectedTorrents()));
+    if (!app() || (app()->mainWindow()->currentTabWidget() == this))
+        m_feed.dispatch(TransferAction::QueueBottom, selectedTargets());
 }
 
 void TransferListWidget::copySelectedMagnetURIs() const
 {
+    if (!isLocal())
+        return;
+
     QStringList magnetUris;
     for (BitTorrent::Torrent *const torrent : asConst(getSelectedTorrents()))
         magnetUris << torrent->createMagnetURI();
@@ -512,6 +513,9 @@ void TransferListWidget::copySelectedMagnetURIs() const
 
 void TransferListWidget::copySelectedNames() const
 {
+    if (!isLocal())
+        return;
+
     QStringList torrentNames;
     for (BitTorrent::Torrent *const torrent : asConst(getSelectedTorrents()))
         torrentNames << torrent->name();
@@ -521,6 +525,9 @@ void TransferListWidget::copySelectedNames() const
 
 void TransferListWidget::copyContentPaths() const
 {
+    if (!isLocal())
+        return;
+
     QStringList contentPaths;
     for (BitTorrent::Torrent *const torrent : asConst(getSelectedTorrents()))
     {
@@ -534,6 +541,9 @@ void TransferListWidget::copyContentPaths() const
 
 void TransferListWidget::copySelectedInfohashes(const CopyInfohashPolicy policy) const
 {
+    if (!isLocal())
+        return;
+
     const auto selectedTorrents = getSelectedTorrents();
     QStringList infoHashes;
     infoHashes.reserve(selectedTorrents.size());
@@ -560,6 +570,9 @@ void TransferListWidget::copySelectedInfohashes(const CopyInfohashPolicy policy)
 
 void TransferListWidget::copySelectedIDs() const
 {
+    if (!isLocal())
+        return;
+
     QStringList torrentIDs;
     for (BitTorrent::Torrent *const torrent : asConst(getSelectedTorrents()))
         torrentIDs << torrent->id().toString();
@@ -569,6 +582,9 @@ void TransferListWidget::copySelectedIDs() const
 
 void TransferListWidget::copySelectedComments() const
 {
+    if (!isLocal())
+        return;
+
     QStringList torrentComments;
     for (const BitTorrent::Torrent *torrent : asConst(getSelectedTorrents()))
     {
@@ -617,6 +633,9 @@ void TransferListWidget::openSelectedTorrentsFolder()
 
 void TransferListWidget::openDestinationFolder(const BitTorrent::Torrent *const torrent)
 {
+    if (!isLocal())
+        return;
+
     const Path contentPath = torrent->contentPath();
     const Path openedPath = (!contentPath.isEmpty() ? contentPath : torrent->savePath());
 #ifdef Q_OS_MACOS
@@ -631,8 +650,14 @@ void TransferListWidget::openDestinationFolder(const BitTorrent::Torrent *const 
 
 void TransferListWidget::previewSelectedTorrents()
 {
-    for (const BitTorrent::Torrent *torrent : asConst(getSelectedTorrents()))
+    if (!isLocal())
+        return;
+
+    for (const auto &target : asConst(selectedTargets()))
     {
+        const auto *torrent = m_localFeed->resolve(target);
+        if (!torrent)
+            continue;
         if (torrentContainsPreviewableFiles(torrent))
         {
             openPreviewSelectDialog(torrent);
@@ -657,23 +682,22 @@ void TransferListWidget::setTorrentOptions()
 
 void TransferListWidget::recheckSelectedTorrents()
 {
+    const auto targets = selectedTargets();
+    if (targets.isEmpty() || !m_feed.supports(TransferAction::Recheck))
+        return;
+
     if (Preferences::instance()->confirmTorrentRecheck())
     {
         QMessageBox::StandardButton ret = QMessageBox::question(this, tr("Recheck confirmation"), tr("Are you sure you want to recheck the selected torrent(s)?"), QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
         if (ret != QMessageBox::Yes) return;
     }
 
-    for (BitTorrent::Torrent *const torrent : asConst(getSelectedTorrents()))
-        torrent->forceRecheck();
+    m_feed.dispatch(TransferAction::Recheck, targets);
 }
 
 void TransferListWidget::reannounceSelectedTorrents()
 {
-    for (BitTorrent::Torrent *const torrent : asConst(getSelectedTorrents()))
-    {
-        torrent->forceReannounce();
-        torrent->forceDHTAnnounce();
-    }
+    m_feed.dispatch(TransferAction::Reannounce, selectedTargets());
 }
 
 int TransferListWidget::visibleColumnsCount() const
@@ -698,7 +722,7 @@ void TransferListWidget::displayColumnHeaderMenu()
 
     for (int i = 0; i < TransferListModel::NB_COLUMNS; ++i)
     {
-        if (!BitTorrent::Session::instance()->isQueueingSystemEnabled() && (i == TransferListModel::TR_QUEUE_POSITION))
+        if (!m_feed.supports(TransferAction::QueueUp) && (i == TransferListModel::TR_QUEUE_POSITION))
             continue;
 
         const auto columnName = m_listModel->headerData(i, Qt::Horizontal, Qt::DisplayRole).toString();
@@ -759,6 +783,10 @@ void TransferListWidget::setSelectedFirstLastPiecePrio(const bool enabled) const
 
 void TransferListWidget::setSelectedAutoTMMEnabled(const bool enabled)
 {
+    if (!isLocal())
+        return;
+
+    const auto targets = selectedTargets();
     if (enabled)
     {
         const QMessageBox::StandardButton btn = QMessageBox::question(this, tr("Enable automatic torrent management")
@@ -767,26 +795,34 @@ void TransferListWidget::setSelectedAutoTMMEnabled(const bool enabled)
         if (btn != QMessageBox::Yes) return;
     }
 
-    for (BitTorrent::Torrent *const torrent : asConst(getSelectedTorrents()))
+    for (BitTorrent::Torrent *const torrent : asConst(localTorrents(targets)))
         torrent->setAutoTMMEnabled(enabled);
 }
 
 void TransferListWidget::askNewCategoryForSelection()
 {
+    if (!isLocal())
+        return;
+
+    const auto targets = selectedTargets();
     const QString newCategoryName = TorrentCategoryDialog::createCategory(this);
     if (!newCategoryName.isEmpty())
-        setSelectionCategory(newCategoryName);
+        m_feed.dispatch(TransferAction::SetCategory, targets, newCategoryName);
 }
 
 void TransferListWidget::askAddTagsForSelection()
 {
+    const auto targets = selectedTargets();
     const TagSet tags = askTagsForSelection(tr("Add tags"));
     for (const Tag &tag : tags)
-        addSelectionTag(tag);
+        m_feed.dispatch(TransferAction::AddTag, targets, tag.toString());
 }
 
 void TransferListWidget::editTorrentTrackers()
 {
+    if (!isLocal())
+        return;
+
     const QList<BitTorrent::Torrent *> torrents = getSelectedTorrents();
     QList<BitTorrent::TrackerEntry> commonTrackers;
 
@@ -812,9 +848,9 @@ void TransferListWidget::editTorrentTrackers()
     trackerDialog->setAttribute(Qt::WA_DeleteOnClose);
     trackerDialog->setTrackers(commonTrackers);
 
-    connect(trackerDialog, &QDialog::accepted, this, [torrents, trackerDialog]()
+    connect(trackerDialog, &QDialog::accepted, this, [this, targets = selectedTargets(), trackerDialog]()
     {
-        for (BitTorrent::Torrent *torrent : torrents)
+        for (BitTorrent::Torrent *torrent : asConst(localTorrents(targets)))
             torrent->replaceTrackers(trackerDialog->trackers());
     });
 
@@ -828,7 +864,7 @@ void TransferListWidget::manageTorrentContent()
         return;
 
     const QModelIndex modelIndex = m_listModel->index(mapToSource(selectedIndexes.first()).row(), TransferListModel::TR_NAME);
-    BitTorrent::Torrent *const torrent = m_listModel->torrentHandle(modelIndex);
+    BitTorrent::Torrent *const torrent = localTorrent(modelIndex);
     if (!torrent)
         return;
 
@@ -847,9 +883,9 @@ void TransferListWidget::exportTorrent()
     fileDialog->setAttribute(Qt::WA_DeleteOnClose);
     fileDialog->setFileMode(QFileDialog::Directory);
     fileDialog->setOptions(QFileDialog::ShowDirsOnly);
-    connect(fileDialog, &QFileDialog::fileSelected, this, [this](const QString &dir)
+    connect(fileDialog, &QFileDialog::fileSelected, this, [this, targets = selectedTargets()](const QString &dir)
     {
-        const QList<BitTorrent::Torrent *> torrents = getSelectedTorrents();
+        const auto torrents = localTorrents(targets);
         if (torrents.isEmpty())
             return;
 
@@ -892,11 +928,12 @@ void TransferListWidget::exportTorrent()
 
 void TransferListWidget::confirmRemoveAllTagsForSelection()
 {
+    const auto targets = selectedTargets();
     QMessageBox::StandardButton response = QMessageBox::question(
         this, tr("Remove All Tags"), tr("Remove all tags from selected torrents?"),
         QMessageBox::Yes | QMessageBox::No);
     if (response == QMessageBox::Yes)
-        clearSelectionTags();
+        m_feed.dispatch(TransferAction::ClearTags, targets);
 }
 
 TagSet TransferListWidget::askTagsForSelection(const QString &dialogTitle)
@@ -931,20 +968,6 @@ TagSet TransferListWidget::askTagsForSelection(const QString &dialogTitle)
     return tags;
 }
 
-void TransferListWidget::applyToSelectedTorrents(const std::function<void (BitTorrent::Torrent *const)> &fn)
-{
-    // Changing the data may affect the layout of the sort/filter model, which in turn may invalidate
-    // the indexes previously obtained from selection model before we process them all.
-    // Therefore, we must map all the selected indexes to source before start processing them.
-    const QModelIndexList sourceRows = mapToSource(selectionModel()->selectedRows());
-    for (const QModelIndex &index : sourceRows)
-    {
-        BitTorrent::Torrent *const torrent = m_listModel->torrentHandle(index);
-        Q_ASSERT(torrent);
-        fn(torrent);
-    }
-}
-
 void TransferListWidget::renameSelectedTorrent()
 {
     const QModelIndexList selectedIndexes = selectionModel()->selectedRows();
@@ -952,43 +975,47 @@ void TransferListWidget::renameSelectedTorrent()
         return;
 
     const QModelIndex mi = m_listModel->index(mapToSource(selectedIndexes.first()).row(), TransferListModel::TR_NAME);
-    BitTorrent::Torrent *const torrent = m_listModel->torrentHandle(mi);
-    if (!torrent)
+    const TransferRow *torrent = m_listModel->transfer(mi);
+    const auto target = m_feed.target(mi.row());
+    if (!torrent || !m_feed.supports(TransferAction::Rename))
         return;
 
-    // Ask for a new Name
+    const QString originalName = torrent->name;
     bool ok = false;
-    QString name = AutoExpandableDialog::getText(this, tr("Rename"), tr("New name:"), QLineEdit::Normal, torrent->name(), &ok);
+    QString name = AutoExpandableDialog::getText(this, tr("Rename"), tr("New name:"), QLineEdit::Normal, originalName, &ok);
     if (ok && !name.isEmpty())
     {
         name.replace(QRegularExpression(u"\r?\n|\r"_s), u" "_s);
         // Rename the torrent
-        m_listModel->setData(mi, name, Qt::DisplayRole);
+        m_feed.dispatch(TransferAction::Rename, {target}, name);
     }
 }
 
 void TransferListWidget::setSelectionCategory(const QString &category)
 {
-    applyToSelectedTorrents([&category](BitTorrent::Torrent *torrent) { torrent->setCategory(category); });
+    m_feed.dispatch(TransferAction::SetCategory, selectedTargets(), category);
 }
 
 void TransferListWidget::addSelectionTag(const Tag &tag)
 {
-    applyToSelectedTorrents([&tag](BitTorrent::Torrent *const torrent) { torrent->addTag(tag); });
+    m_feed.dispatch(TransferAction::AddTag, selectedTargets(), tag.toString());
 }
 
 void TransferListWidget::removeSelectionTag(const Tag &tag)
 {
-    applyToSelectedTorrents([&tag](BitTorrent::Torrent *const torrent) { torrent->removeTag(tag); });
+    m_feed.dispatch(TransferAction::RemoveTag, selectedTargets(), tag.toString());
 }
 
 void TransferListWidget::clearSelectionTags()
 {
-    applyToSelectedTorrents([](BitTorrent::Torrent *const torrent) { torrent->clearTags(); });
+    m_feed.dispatch(TransferAction::ClearTags, selectedTargets());
 }
 
 void TransferListWidget::displayListMenu()
 {
+    if (!isLocal())
+        return;
+
     const QModelIndexList selectedIndexes = selectionModel()->selectedRows();
     if (selectedIndexes.isEmpty())
         return;
@@ -1079,7 +1106,7 @@ void TransferListWidget::displayListMenu()
 
     for (const QModelIndex &index : selectedIndexes)
     {
-        const BitTorrent::Torrent *torrent = m_listModel->torrentHandle(mapToSource(index));
+        const BitTorrent::Torrent *torrent = localTorrent(mapToSource(index));
         if (!torrent)
             continue;
 
@@ -1200,7 +1227,7 @@ void TransferListWidget::displayListMenu()
     listMenu->addAction(actionEditTracker);
 
     // Category Menu
-    QStringList categories = BitTorrent::Session::instance()->categories();
+    QStringList categories = m_feed.categories();
     std::ranges::sort(categories, Utils::Compare::NaturalLessThan<Qt::CaseInsensitive>());
 
     QMenu *categoryMenu = listMenu->addMenu(UIThemeManager::instance()->getIcon(u"view-categories"_s), tr("Categor&y"));
@@ -1239,7 +1266,7 @@ void TransferListWidget::displayListMenu()
     });
     tagsMenu->addSeparator();
 
-    const TagSet tags = BitTorrent::Session::instance()->tags();
+    const TagSet tags = m_feed.tags();
     for (const Tag &tag : asConst(tags))
     {
         auto *action = new TriStateAction(Utils::Gui::tagToWidgetText(tag), tagsMenu);
@@ -1308,7 +1335,7 @@ void TransferListWidget::displayListMenu()
         actionForceReannounce->setToolTip(tr("Can not force reannounce if torrent is Stopped/Queued/Errored/Checking"));
     listMenu->addSeparator();
     listMenu->addAction(actionOpenDestinationFolder);
-    if (BitTorrent::Session::instance()->isQueueingSystemEnabled() && oneNotFinished)
+    if (m_feed.supports(TransferAction::QueueUp) && oneNotFinished)
     {
         listMenu->addSeparator();
         QMenu *queueMenu = listMenu->addMenu(
@@ -1349,9 +1376,13 @@ void TransferListWidget::currentChanged(const QModelIndex &current, const QModel
     BitTorrent::Torrent *torrent = nullptr;
     if (current.isValid())
     {
-        torrent = m_listModel->torrentHandle(mapToSource(current));
+        torrent = localTorrent(mapToSource(current));
         // Fix scrolling to the lowermost visible torrent
-        QMetaObject::invokeMethod(this, [this, current] { scrollTo(current); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this, index = QPersistentModelIndex(current)]
+        {
+            if (index.isValid())
+                scrollTo(index);
+        }, Qt::QueuedConnection);
     }
     emit currentTorrentChanged(torrent);
 }
@@ -1414,6 +1445,9 @@ bool TransferListWidget::loadSettings()
 
 void TransferListWidget::dragEnterEvent(QDragEnterEvent *event)
 {
+    if (!isLocal())
+        return;
+
     if (const QMimeData *data = event->mimeData(); data->hasText() || data->hasUrls())
     {
         event->setDropAction(Qt::CopyAction);
@@ -1423,11 +1457,17 @@ void TransferListWidget::dragEnterEvent(QDragEnterEvent *event)
 
 void TransferListWidget::dragMoveEvent(QDragMoveEvent *event)
 {
+    if (!isLocal())
+        return;
+
     event->acceptProposedAction();  // required, otherwise we won't get `dropEvent`
 }
 
 void TransferListWidget::dropEvent(QDropEvent *event)
 {
+    if (!isLocal())
+        return;
+
     event->acceptProposedAction();
 
     QStringList files;

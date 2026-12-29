@@ -32,8 +32,6 @@
 #include <QtContainerFwd>
 #include <QListWidget>
 
-#include "base/bittorrent/torrent.h"
-
 class TransferListWidget;
 
 class BaseFilterWidget : public QListWidget
@@ -55,8 +53,6 @@ public slots:
 private slots:
     virtual void showMenu() = 0;
     virtual void applyFilter(int row) = 0;
-    virtual void handleTorrentsLoaded(const QList<BitTorrent::Torrent *> &torrents) = 0;
-    virtual void torrentAboutToBeDeleted(BitTorrent::Torrent *) = 0;
 
 private:
     TransferListWidget *m_transferList = nullptr;

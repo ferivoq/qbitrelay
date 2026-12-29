@@ -29,7 +29,6 @@
 
 #include "basefilterwidget.h"
 
-#include "base/bittorrent/session.h"
 #include "gui/utils.h"
 
 constexpr int ALL_ROW = 0;
@@ -54,11 +53,6 @@ BaseFilterWidget::BaseFilterWidget(QWidget *parent, TransferListWidget *transfer
     setContextMenuPolicy(Qt::CustomContextMenu);
     connect(this, &BaseFilterWidget::customContextMenuRequested, this, &BaseFilterWidget::showMenu);
     connect(this, &BaseFilterWidget::currentRowChanged, this, &BaseFilterWidget::applyFilter);
-
-    connect(BitTorrent::Session::instance(), &BitTorrent::Session::torrentsLoaded
-            , this, &BaseFilterWidget::handleTorrentsLoaded);
-    connect(BitTorrent::Session::instance(), &BitTorrent::Session::torrentAboutToBeRemoved
-            , this, &BaseFilterWidget::torrentAboutToBeDeleted);
 }
 
 QSize BaseFilterWidget::sizeHint() const

@@ -69,35 +69,15 @@ namespace
         return !scheme.isEmpty() ? scheme : u"http"_s;
     }
 
-    template <typename T>
-    concept HasUrlMember = requires (T t) { { t.url } -> std::convertible_to<QString>; };
-
-    template <HasUrlMember T>
-    QString getTrackerHost(const T &t)
+    QSet<QString> extractTrackerHosts(const TransferRow &row)
     {
-        return getTrackerHost(t.url);
-    }
+        if (row.trackers.isEmpty())
+            return {NULL_HOST};
 
-    template <typename T>
-    QSet<QString> extractTrackerHosts(const T &trackerEntries)
-    {
-        QSet<QString> trackerHosts;
-        trackerHosts.reserve(trackerEntries.size());
-        for (const auto &trackerEntry : trackerEntries)
-            trackerHosts.insert(getTrackerHost(trackerEntry));
-
-        return trackerHosts;
-    }
-
-    template <typename T>
-    QSet<QString> extractTrackerURLs(const T &trackerEntries)
-    {
-        QSet<QString> trackerURLs;
-        trackerURLs.reserve(trackerEntries.size());
-        for (const auto &trackerEntry : trackerEntries)
-            trackerURLs.insert(trackerEntry.url);
-
-        return trackerURLs;
+        QSet<QString> hosts;
+        for (const auto &tracker : row.trackers)
+            hosts.insert(getTrackerHost(tracker.url));
+        return hosts;
     }
 
     QString getFaviconHost(const QString &trackerHost)
@@ -142,7 +122,7 @@ namespace
 
 TrackersFilterWidget::TrackersFilterWidget(QWidget *parent, TransferListWidget *transferList, const bool downloadFavicon)
     : BaseFilterWidget(parent, transferList)
-    , m_downloadTrackerFavicon {downloadFavicon}
+    , m_downloadTrackerFavicon {transferList->isLocal() && downloadFavicon}
 {
     auto *allTrackersItem = new QListWidgetItem(this);
     allTrackersItem->setData(Qt::DisplayRole, formatItemText(ALL_ROW, 0));
@@ -169,13 +149,13 @@ TrackersFilterWidget::TrackersFilterWidget(QWidget *parent, TransferListWidget *
         }
     });
 
-    const auto *btSession = BitTorrent::Session::instance();
-    handleTorrentsLoaded(btSession->torrents());
-
-    connect(btSession, &BitTorrent::Session::trackersAdded, this, &TrackersFilterWidget::handleTorrentTrackersAdded);
-    connect(btSession, &BitTorrent::Session::trackersRemoved, this, &TrackersFilterWidget::handleTorrentTrackersRemoved);
-    connect(btSession, &BitTorrent::Session::trackersReset, this, &TrackersFilterWidget::handleTorrentTrackersReset);
-    connect(btSession, &BitTorrent::Session::trackerEntryStatusesUpdated, this, &TrackersFilterWidget::handleTorrentTrackerStatusesUpdated);
+    auto &feed = transferList->feed();
+    connect(&feed, &TransferFeed::rowsAdded, this, &TrackersFilterWidget::rowsAdded);
+    connect(&feed, &TransferFeed::rowRemoved, this, &TrackersFilterWidget::rowRemoved);
+    connect(&feed, &TransferFeed::rowUpdated, this, &TrackersFilterWidget::rowUpdated);
+    connect(&feed, &TransferFeed::batchFinished, this, &TrackersFilterWidget::refreshStatusItems);
+    rowsAdded(feed.rows());
+    refreshStatusItems();
 
     setCurrentRow(0, QItemSelectionModel::SelectCurrent);
 }
@@ -186,59 +166,23 @@ TrackersFilterWidget::~TrackersFilterWidget()
         std::ignore = Utils::Fs::removeFile(iconPath);
 }
 
-void TrackersFilterWidget::handleTorrentTrackersAdded(const BitTorrent::Torrent *torrent, const QList<BitTorrent::TrackerEntry> &trackers)
+void TrackersFilterWidget::rowUpdated(const TransferRow &before, const TransferRow &after)
 {
-    const QSet<QString> prevTrackerURLs = extractTrackerURLs(torrent->trackers()).subtract(extractTrackerURLs(trackers));
-    const QSet<QString> addedTrackerHosts = extractTrackerHosts(trackers).subtract(extractTrackerHosts(prevTrackerURLs));
+    if (before.trackers == after.trackers)
+        return;
 
-    for (const QString &trackerHost : addedTrackerHosts)
-        increaseTorrentsCount(trackerHost, 1);
-
-    if (prevTrackerURLs.isEmpty())
-        decreaseTorrentsCount(NULL_HOST); // torrent was trackerless previously
-}
-
-void TrackersFilterWidget::handleTorrentTrackersRemoved(const BitTorrent::Torrent *torrent, const QStringList &trackers)
-{
-    const QList<BitTorrent::TrackerEntryStatus> currentTrackerEntries = torrent->trackers();
-    const QSet<QString> removedTrackerHosts = extractTrackerHosts(trackers).subtract(extractTrackerHosts(currentTrackerEntries));
-    for (const QString &trackerHost : removedTrackerHosts)
-        decreaseTorrentsCount(trackerHost);
-
-    if (currentTrackerEntries.isEmpty())
-        increaseTorrentsCount(NULL_HOST, 1);
-
-    if (m_handleTrackerStatuses)
-        refreshStatusItems(torrent);
-}
-
-void TrackersFilterWidget::handleTorrentTrackersReset(const BitTorrent::Torrent *torrent
-        , const QList<BitTorrent::TrackerEntryStatus> &oldEntries, const QList<BitTorrent::TrackerEntry> &newEntries)
-{
-    if (oldEntries.isEmpty())
+    const auto previous = extractTrackerHosts(before);
+    const auto current = extractTrackerHosts(after);
+    for (const auto &host : previous)
     {
-        decreaseTorrentsCount(NULL_HOST);
+        if (!current.contains(host))
+            decreaseTorrentsCount(host);
     }
-    else
+    for (const auto &host : current)
     {
-        for (const QString &trackerHost : asConst(extractTrackerHosts(oldEntries)))
-            decreaseTorrentsCount(trackerHost);
+        if (!previous.contains(host))
+            increaseTorrentsCount(host, 1);
     }
-
-    if (newEntries.isEmpty())
-    {
-        increaseTorrentsCount(NULL_HOST, 1);
-    }
-    else
-    {
-        for (const QString &trackerHost : asConst(extractTrackerHosts(newEntries)))
-            increaseTorrentsCount(trackerHost, 1);
-    }
-
-    if (m_handleTrackerStatuses)
-        refreshStatusItems(torrent);
-
-    updateGeometry();
 }
 
 void TrackersFilterWidget::increaseTorrentsCount(const QString &trackerHost, const qsizetype torrentsCount)
@@ -323,33 +267,22 @@ void TrackersFilterWidget::decreaseTorrentsCount(const QString &trackerHost)
     }
 }
 
-void TrackersFilterWidget::refreshStatusItems(const BitTorrent::Torrent *torrent)
+void TrackersFilterWidget::refreshStatusItems()
 {
-    const BitTorrent::TorrentAnnounceStatus announceStatus = torrent->announceStatus();
-
-    if (announceStatus.testFlag(BitTorrent::TorrentAnnounceStatusFlag::HasWarning))
-        m_warnings.insert(torrent);
-    else
-        m_warnings.remove(torrent);
-
-    if (announceStatus.testFlag(BitTorrent::TorrentAnnounceStatusFlag::HasTrackerError))
-        m_trackerErrors.insert(torrent);
-    else
-        m_trackerErrors.remove(torrent);
-
-    if (announceStatus.testFlag(BitTorrent::TorrentAnnounceStatusFlag::HasOtherError))
-        m_errors.insert(torrent);
-    else
-        m_errors.remove(torrent);
-
-    item(OTHERERROR_ROW)->setText(formatItemText(OTHERERROR_ROW, m_errors.size()));
-    item(TRACKERERROR_ROW)->setText(formatItemText(TRACKERERROR_ROW, m_trackerErrors.size()));
-    item(WARNING_ROW)->setText(formatItemText(WARNING_ROW, m_warnings.size()));
+    const auto &feed = transferList()->feed();
+    item(ALL_ROW)->setText(formatItemText(ALL_ROW, feed.rows().size()));
+    if (m_handleTrackerStatuses)
+    {
+        const auto &counts = feed.counts();
+        item(WARNING_ROW)->setText(formatItemText(WARNING_ROW, counts.warnings));
+        item(TRACKERERROR_ROW)->setText(formatItemText(TRACKERERROR_ROW, counts.trackerErrors));
+        item(OTHERERROR_ROW)->setText(formatItemText(OTHERERROR_ROW, counts.otherErrors));
+    }
 }
 
 void TrackersFilterWidget::setDownloadTrackerFavicon(const bool value)
 {
-    if (value == m_downloadTrackerFavicon) return;
+    if (!transferList()->isLocal() || (value == m_downloadTrackerFavicon)) return;
     m_downloadTrackerFavicon = value;
 
     if (m_downloadTrackerFavicon)
@@ -365,13 +298,6 @@ void TrackersFilterWidget::setDownloadTrackerFavicon(const bool value)
              }
         }
     }
-}
-
-void TrackersFilterWidget::handleTorrentTrackerStatusesUpdated(const BitTorrent::Torrent *torrent
-        , [[maybe_unused]] const QHash<QString, BitTorrent::TrackerEntryStatus> &updatedTrackers)
-{
-    if (m_handleTrackerStatuses)
-        refreshStatusItems(torrent);
 }
 
 void TrackersFilterWidget::downloadFavicon(const QString &trackerHost, const QString &faviconURL)
@@ -392,12 +318,15 @@ void TrackersFilterWidget::downloadFavicon(const QString &trackerHost, const QSt
 
 void TrackersFilterWidget::removeTracker(const QString &trackerHost)
 {
+    if (!transferList()->isLocal())
+        return;
+
     for (BitTorrent::Torrent *torrent : asConst(BitTorrent::Session::instance()->torrents()))
     {
         QStringList trackersToRemove;
         for (const BitTorrent::TrackerEntryStatus &trackerEntryStatus : asConst(torrent->trackers()))
         {
-            if (getTrackerHost(trackerEntryStatus) == trackerHost)
+            if (getTrackerHost(trackerEntryStatus.url) == trackerHost)
                 trackersToRemove.append(trackerEntryStatus.url);
         }
 
@@ -427,24 +356,7 @@ void TrackersFilterWidget::enableTrackerStatusItems(const bool value)
         warningItem->setData(Qt::DecorationRole, UIThemeManager::instance()->getIcon(u"tracker-warning"_s, u"dialog-warning"_s));
         insertItem(WARNING_ROW, warningItem);
 
-        const QList<BitTorrent::Torrent *> torrents = BitTorrent::Session::instance()->torrents();
-        for (const BitTorrent::Torrent *torrent : torrents)
-        {
-            const BitTorrent::TorrentAnnounceStatus announceStatus = torrent->announceStatus();
-
-            if (announceStatus.testFlag(BitTorrent::TorrentAnnounceStatusFlag::HasWarning))
-                m_warnings.insert(torrent);
-
-            if (announceStatus.testFlag(BitTorrent::TorrentAnnounceStatusFlag::HasTrackerError))
-                m_trackerErrors.insert(torrent);
-
-            if (announceStatus.testFlag(BitTorrent::TorrentAnnounceStatusFlag::HasOtherError))
-                m_errors.insert(torrent);
-        }
-
-        warningItem->setText(formatItemText(WARNING_ROW, m_warnings.size()));
-        trackerErrorItem->setText(formatItemText(TRACKERERROR_ROW, m_trackerErrors.size()));
-        otherErrorItem->setText(formatItemText(OTHERERROR_ROW, m_errors.size()));
+        refreshStatusItems();
     }
     else
     {
@@ -455,13 +367,9 @@ void TrackersFilterWidget::enableTrackerStatusItems(const bool value)
         }
 
         // Need to be removed in reversed order
-        takeItem(WARNING_ROW);
-        takeItem(OTHERERROR_ROW);
-        takeItem(TRACKERERROR_ROW);
-
-        m_warnings.clear();
-        m_trackerErrors.clear();
-        m_errors.clear();
+        delete takeItem(WARNING_ROW);
+        delete takeItem(OTHERERROR_ROW);
+        delete takeItem(TRACKERERROR_ROW);
     }
 }
 
@@ -541,7 +449,7 @@ void TrackersFilterWidget::showMenu()
     QMenu *menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
 
-    if (currentRow() >= numSpecialRows())
+    if (transferList()->isLocal() && (currentRow() >= numSpecialRows()))
     {
         menu->addAction(UIThemeManager::instance()->getIcon(u"edit-clear"_s, u"list-remove"_s), tr("Remove tracker")
             , this, &TrackersFilterWidget::onRemoveTrackerTriggered);
@@ -616,61 +524,29 @@ void TrackersFilterWidget::applyFilter(const int row)
     }
 }
 
-void TrackersFilterWidget::handleTorrentsLoaded(const QList<BitTorrent::Torrent *> &torrents)
+void TrackersFilterWidget::rowsAdded(const QList<TransferRow> &rows)
 {
-    QHash<QString, qsizetype> torrentsPerTrackerHost;
-    for (const BitTorrent::Torrent *torrent : torrents)
+    QHash<QString, qsizetype> counts;
+    for (const auto &row : rows)
     {
-        // Check for trackerless torrent
-        if (const QList<BitTorrent::TrackerEntryStatus> trackers = torrent->trackers(); trackers.isEmpty())
-        {
-            ++torrentsPerTrackerHost[NULL_HOST];
-        }
-        else
-        {
-            for (const QString &trackerHost : asConst(extractTrackerHosts(trackers)))
-                ++torrentsPerTrackerHost[trackerHost];
-        }
+        for (const auto &host : asConst(extractTrackerHosts(row)))
+            ++counts[host];
     }
-
-    for (const auto &[trackerHost, torrentsCount] : asConst(torrentsPerTrackerHost).asKeyValueRange())
-    {
-        increaseTorrentsCount(trackerHost, torrentsCount);
-    }
-
-    m_totalTorrents += torrents.count();
-    item(ALL_ROW)->setText(formatItemText(ALL_ROW, m_totalTorrents));
+    for (const auto &[host, count] : asConst(counts).asKeyValueRange())
+        increaseTorrentsCount(host, count);
 }
 
-void TrackersFilterWidget::torrentAboutToBeDeleted(BitTorrent::Torrent *const torrent)
+void TrackersFilterWidget::rowRemoved(const TransferRow &row)
 {
-    // Check for trackerless torrent
-    if (const QList<BitTorrent::TrackerEntryStatus> trackers = torrent->trackers(); trackers.isEmpty())
-    {
-        decreaseTorrentsCount(NULL_HOST);
-    }
-    else
-    {
-        for (const QString &trackerHost : asConst(extractTrackerHosts(trackers)))
-            decreaseTorrentsCount(trackerHost);
-    }
-
-    item(ALL_ROW)->setText(formatItemText(ALL_ROW, --m_totalTorrents));
-
-    if (m_handleTrackerStatuses)
-    {
-        m_warnings.remove(torrent);
-        m_trackerErrors.remove(torrent);
-        m_errors.remove(torrent);
-
-        item(WARNING_ROW)->setText(formatItemText(WARNING_ROW, m_warnings.size()));
-        item(TRACKERERROR_ROW)->setText(formatItemText(TRACKERERROR_ROW, m_trackerErrors.size()));
-        item(OTHERERROR_ROW)->setText(formatItemText(OTHERERROR_ROW, m_errors.size()));
-    }
+    for (const auto &host : asConst(extractTrackerHosts(row)))
+        decreaseTorrentsCount(host);
 }
 
 void TrackersFilterWidget::onRemoveTrackerTriggered()
 {
+    if (!transferList()->isLocal())
+        return;
+
     const int row = currentRow();
     if (row < numSpecialRows())
         return;

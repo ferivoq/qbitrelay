@@ -34,7 +34,6 @@
 #include <QListWidgetItem>
 #include <QMenu>
 
-#include "base/bittorrent/session.h"
 #include "base/global.h"
 #include "base/preferences.h"
 #include "gui/transferlistwidget.h"
@@ -90,52 +89,11 @@ TrackerStatusFilterWidget::TrackerStatusFilterWidget(QWidget *parent, TransferLi
     auto *otherErrorItem = new QListWidgetItem(this);
     otherErrorItem->setData(Qt::DecorationRole, UIThemeManager::instance()->getIcon(u"tracker-error"_s, u"dialog-error"_s));
 
-    const auto *btSession = BitTorrent::Session::instance();
-
-    const QList<BitTorrent::Torrent *> torrents = btSession->torrents();
-    m_totalTorrents += torrents.count();
-
-    for (const BitTorrent::Torrent *torrent : torrents)
-    {
-        const BitTorrent::TorrentAnnounceStatus announceStatus = torrent->announceStatus();
-
-        if (announceStatus.testFlag(BitTorrent::TorrentAnnounceStatusFlag::HasWarning))
-            m_warnings.insert(torrent);
-
-        if (announceStatus.testFlag(BitTorrent::TorrentAnnounceStatusFlag::HasTrackerError))
-            m_trackerErrors.insert(torrent);
-
-        if (announceStatus.testFlag(BitTorrent::TorrentAnnounceStatusFlag::HasOtherError))
-            m_errors.insert(torrent);
-    }
-
-    connect(btSession, &BitTorrent::Session::trackersRemoved, this, &TrackerStatusFilterWidget::handleTorrentTrackersRemoved);
-    connect(btSession, &BitTorrent::Session::trackersReset, this, &TrackerStatusFilterWidget::handleTorrentTrackersReset);
-    connect(btSession, &BitTorrent::Session::trackerEntryStatusesUpdated, this, &TrackerStatusFilterWidget::handleTorrentTrackerStatusesUpdated);
-
-    anyStatusItem->setText(formatItemText(ANY_ROW, m_totalTorrents));
-    warningItem->setText(formatItemText(WARNING_ROW, m_warnings.size()));
-    trackerErrorItem->setText(formatItemText(TRACKERERROR_ROW, m_trackerErrors.size()));
-    otherErrorItem->setText(formatItemText(OTHERERROR_ROW, m_errors.size()));
+    connect(&transferList->feed(), &TransferFeed::batchFinished, this, &TrackerStatusFilterWidget::refreshItems);
+    refreshItems();
 
     setCurrentRow(0, QItemSelectionModel::SelectCurrent);
     setVisible(Preferences::instance()->getTrackerStatusFilterState());
-}
-
-void TrackerStatusFilterWidget::handleTorrentTrackersRemoved(const BitTorrent::Torrent *torrent)
-{
-    refreshItems(torrent);
-}
-
-void TrackerStatusFilterWidget::handleTorrentTrackersReset(const BitTorrent::Torrent *torrent
-        , [[maybe_unused]] const QList<BitTorrent::TrackerEntryStatus> &oldEntries, [[maybe_unused]] const QList<BitTorrent::TrackerEntry> &newEntries)
-{
-    refreshItems(torrent);
-}
-
-void TrackerStatusFilterWidget::handleTorrentTrackerStatusesUpdated(const BitTorrent::Torrent *torrent)
-{
-    refreshItems(torrent);
 }
 
 void TrackerStatusFilterWidget::showMenu()
@@ -177,44 +135,12 @@ void TrackerStatusFilterWidget::applyFilter(const int row)
     }
 }
 
-void TrackerStatusFilterWidget::handleTorrentsLoaded(const QList<BitTorrent::Torrent *> &torrents)
+void TrackerStatusFilterWidget::refreshItems()
 {
-    m_totalTorrents += torrents.count();
-    item(ANY_ROW)->setText(formatItemText(ANY_ROW, m_totalTorrents));
-}
-
-void TrackerStatusFilterWidget::refreshItems(const BitTorrent::Torrent *torrent)
-{
-    const BitTorrent::TorrentAnnounceStatus announceStatus = torrent->announceStatus();
-
-    if (announceStatus.testFlag(BitTorrent::TorrentAnnounceStatusFlag::HasWarning))
-        m_warnings.insert(torrent);
-    else
-        m_warnings.remove(torrent);
-
-    if (announceStatus.testFlag(BitTorrent::TorrentAnnounceStatusFlag::HasTrackerError))
-        m_trackerErrors.insert(torrent);
-    else
-        m_trackerErrors.remove(torrent);
-
-    if (announceStatus.testFlag(BitTorrent::TorrentAnnounceStatusFlag::HasOtherError))
-        m_errors.insert(torrent);
-    else
-        m_errors.remove(torrent);
-
-    item(OTHERERROR_ROW)->setText(formatItemText(OTHERERROR_ROW, m_errors.size()));
-    item(TRACKERERROR_ROW)->setText(formatItemText(TRACKERERROR_ROW, m_trackerErrors.size()));
-    item(WARNING_ROW)->setText(formatItemText(WARNING_ROW, m_warnings.size()));
-}
-
-void TrackerStatusFilterWidget::torrentAboutToBeDeleted(BitTorrent::Torrent *const torrent)
-{
-    m_warnings.remove(torrent);
-    m_trackerErrors.remove(torrent);
-    m_errors.remove(torrent);
-
-    item(ANY_ROW)->setText(formatItemText(ANY_ROW, --m_totalTorrents));
-    item(WARNING_ROW)->setText(formatItemText(WARNING_ROW, m_warnings.size()));
-    item(TRACKERERROR_ROW)->setText(formatItemText(TRACKERERROR_ROW, m_trackerErrors.size()));
-    item(OTHERERROR_ROW)->setText(formatItemText(OTHERERROR_ROW, m_errors.size()));
+    const auto &feed = transferList()->feed();
+    const auto &counts = feed.counts();
+    item(ANY_ROW)->setText(formatItemText(ANY_ROW, feed.rows().size()));
+    item(WARNING_ROW)->setText(formatItemText(WARNING_ROW, counts.warnings));
+    item(TRACKERERROR_ROW)->setText(formatItemText(TRACKERERROR_ROW, counts.trackerErrors));
+    item(OTHERERROR_ROW)->setText(formatItemText(OTHERERROR_ROW, counts.otherErrors));
 }

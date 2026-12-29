@@ -35,6 +35,7 @@
 #include "base/bittorrent/session.h"
 #include "base/global.h"
 #include "gui/autoexpandabledialog.h"
+#include "gui/transferlistwidget.h"
 #include "gui/uithememanager.h"
 #include "gui/utils.h"
 #include "tagfiltermodel.h"
@@ -54,12 +55,13 @@ namespace
     }
 }
 
-TagFilterWidget::TagFilterWidget(QWidget *parent)
+TagFilterWidget::TagFilterWidget(TransferListWidget *transferList, QWidget *parent)
     : QTreeView(parent)
+    , m_local {transferList->isLocal()}
 {
     auto *proxyModel = new TagFilterProxyModel(this);
     proxyModel->setSortCaseSensitivity(Qt::CaseInsensitive);
-    proxyModel->setSourceModel(new TagFilterModel(this));
+    proxyModel->setSourceModel(new TagFilterModel(transferList->feed(), this));
     setModel(proxyModel);
     setFrameShape(QFrame::NoFrame);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -101,6 +103,9 @@ void TagFilterWidget::onCurrentRowChanged(const QModelIndex &current, [[maybe_un
 
 void TagFilterWidget::showMenu()
 {
+    if (!m_local)
+        return;
+
     QMenu *menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
 
@@ -185,6 +190,9 @@ Tag TagFilterWidget::askTagName()
 
 void TagFilterWidget::addTag()
 {
+    if (!m_local)
+        return;
+
     const Tag tag = askTagName();
     if (tag.isEmpty())
         return;
@@ -197,6 +205,9 @@ void TagFilterWidget::addTag()
 
 void TagFilterWidget::removeTag()
 {
+    if (!m_local)
+        return;
+
     const auto selectedRows = selectionModel()->selectedRows();
     if (!selectedRows.empty() && !TagFilterModel::isSpecialItem(selectedRows.first()))
     {
@@ -208,6 +219,9 @@ void TagFilterWidget::removeTag()
 
 void TagFilterWidget::removeUnusedTags()
 {
+    if (!m_local)
+        return;
+
     auto *session = BitTorrent::Session::instance();
     for (const Tag &tag : asConst(session->tags()))
         if (model()->data(static_cast<TagFilterProxyModel *>(model())->index(tag), Qt::UserRole) == 0)

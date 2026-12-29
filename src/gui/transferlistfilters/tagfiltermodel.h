@@ -32,8 +32,8 @@
 #include <QtContainerFwd>
 #include <QAbstractItemModel>
 
-#include "base/bittorrent/torrent.h"
 #include "base/tagset.h"
+#include "gui/transferfeed.h"
 
 class QModelIndex;
 
@@ -45,7 +45,7 @@ class TagFilterModel final : public QAbstractListModel
     Q_DISABLE_COPY_MOVE(TagFilterModel)
 
 public:
-    explicit TagFilterModel(QObject *parent = nullptr);
+    explicit TagFilterModel(TransferFeed &feed, QObject *parent = nullptr);
     ~TagFilterModel() override;
 
     static bool isSpecialItem(const QModelIndex &index);
@@ -62,10 +62,8 @@ public:
 private slots:
     void tagAdded(const Tag &tag);
     void tagRemoved(const Tag &tag);
-    void torrentTagAdded(BitTorrent::Torrent *torrent, const Tag &tag);
-    void torrentTagRemoved(BitTorrent::Torrent *, const Tag &tag);
-    void torrentsLoaded(const QList<BitTorrent::Torrent *> &torrents);
-    void torrentAboutToBeRemoved(BitTorrent::Torrent *torrent);
+    void torrentsLoaded(const QList<TransferRow> &torrents);
+    void torrentAboutToBeRemoved(const TransferRow &torrent);
 
 private:
     void populate();
@@ -78,5 +76,6 @@ private:
     TagModelItem *allTagsItem();
     TagModelItem *untaggedItem();
 
+    TransferFeed &m_feed;
     QList<TagModelItem> m_tagItems;  // Index corresponds to its row
 };

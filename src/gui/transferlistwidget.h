@@ -29,8 +29,6 @@
 
 #pragma once
 
-#include <functional>
-
 #include <QtContainerFwd>
 #include <QTreeView>
 
@@ -38,6 +36,7 @@
 #include "guiapplicationcomponent.h"
 #include "transferlistmodel.h"
 
+class LocalTransferFeed;
 class Path;
 class TransferListSortModel;
 
@@ -58,8 +57,10 @@ class TransferListWidget final : public GUIApplicationComponent<QTreeView>
     Q_DISABLE_COPY_MOVE(TransferListWidget)
 
 public:
-    TransferListWidget(IGUIApplication *app, QWidget *parent);
+    TransferListWidget(IGUIApplication *app, QWidget *parent, TransferFeed &feed);
     ~TransferListWidget() override;
+    TransferFeed &feed() const { return m_feed; }
+    bool isLocal() const { return m_localFeed != nullptr; }
     TransferListModel *getSourceModel() const;
 
 public slots:
@@ -128,8 +129,6 @@ private:
     void wheelEvent(QWheelEvent *event) override;
     void openPreviewSelectDialog(const BitTorrent::Torrent *torrent);
     QModelIndex mapToSource(const QModelIndex &index) const;
-    QModelIndexList mapToSource(const QModelIndexList &indexes) const;
-    QModelIndex mapFromSource(const QModelIndex &index) const;
     bool loadSettings();
     QList<BitTorrent::Torrent *> getSelectedTorrents() const;
     void askAddTagsForSelection();
@@ -138,10 +137,15 @@ private:
     void exportTorrent();
     void confirmRemoveAllTagsForSelection();
     TagSet askTagsForSelection(const QString &dialogTitle);
-    void applyToSelectedTorrents(const std::function<void (BitTorrent::Torrent *const)> &fn);
-    QList<BitTorrent::Torrent *> getVisibleTorrents() const;
+    QList<TransferTarget> selectedTargets() const;
+    QList<TransferTarget> visibleTargets() const;
+    BitTorrent::Torrent *localTorrent(const QModelIndex &source) const;
+    QList<BitTorrent::Torrent *> localTorrents(const QList<TransferTarget> &targets) const;
+    void confirmRemoval(const QList<TransferTarget> &targets, bool deleteFiles);
     int visibleColumnsCount() const;
 
+    TransferFeed &m_feed;
+    LocalTransferFeed *const m_localFeed;
     TransferListModel *m_listModel = nullptr;
     TransferListSortModel *m_sortFilterModel = nullptr;
 };

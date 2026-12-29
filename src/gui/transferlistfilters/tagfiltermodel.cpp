@@ -32,7 +32,6 @@
 #include <QIcon>
 #include <QList>
 
-#include "base/bittorrent/session.h"
 #include "base/global.h"
 #include "gui/uithememanager.h"
 
@@ -58,9 +57,9 @@ public:
         return m_torrentsCount;
     }
 
-    void increaseTorrentsCount()
+    void increaseTorrentsCount(const int delta = 1)
     {
-        ++m_torrentsCount;
+        m_torrentsCount += delta;
     }
 
     void decreaseTorrentsCount()
@@ -74,18 +73,30 @@ private:
     int m_torrentsCount;
 };
 
-TagFilterModel::TagFilterModel(QObject *parent)
+TagFilterModel::TagFilterModel(TransferFeed &feed, QObject *parent)
     : QAbstractListModel(parent)
+    , m_feed {feed}
 {
-    using Session = BitTorrent::Session;
-    const auto *session = Session::instance();
+    connect(&feed, &TransferFeed::tagAdded, this, &TagFilterModel::tagAdded);
+    connect(&feed, &TransferFeed::tagRemoved, this, &TagFilterModel::tagRemoved);
+    connect(&feed, &TransferFeed::rowsAdded, this, &TagFilterModel::torrentsLoaded);
+    connect(&feed, &TransferFeed::rowRemoved, this, &TagFilterModel::torrentAboutToBeRemoved);
+    connect(&feed, &TransferFeed::rowUpdated, this, [this](const TransferRow &before, const TransferRow &after)
+    {
+        if (before.tags == after.tags)
+            return;
 
-    connect(session, &Session::tagAdded, this, &TagFilterModel::tagAdded);
-    connect(session, &Session::tagRemoved, this, &TagFilterModel::tagRemoved);
-    connect(session, &Session::torrentTagAdded, this, &TagFilterModel::torrentTagAdded);
-    connect(session, &Session::torrentTagRemoved, this, &TagFilterModel::torrentTagRemoved);
-    connect(session, &Session::torrentsLoaded, this, &TagFilterModel::torrentsLoaded);
-    connect(session, &Session::torrentAboutToBeRemoved, this, &TagFilterModel::torrentAboutToBeRemoved);
+        if (before.tags.isEmpty())
+            untaggedItem()->decreaseTorrentsCount();
+        if (after.tags.isEmpty())
+            untaggedItem()->increaseTorrentsCount();
+        for (auto *item : findItems(before.tags))
+            item->decreaseTorrentsCount();
+        for (auto *item : findItems(after.tags))
+            item->increaseTorrentsCount();
+        emit dataChanged(index(ROW_UNTAGGED, 0), index(rowCount() - 1, 0));
+    });
+
     populate();
 }
 
@@ -199,61 +210,27 @@ void TagFilterModel::tagRemoved(const Tag &tag)
     endRemoveRows();
 }
 
-void TagFilterModel::torrentTagAdded(BitTorrent::Torrent *const torrent, const Tag &tag)
+void TagFilterModel::torrentsLoaded(const QList<TransferRow> &torrents)
 {
-    if (torrent->tags().count() == 1)
+    QHash<Tag, int> counts;
+    for (const auto &torrent : torrents)
     {
-        untaggedItem()->decreaseTorrentsCount();
-        const QModelIndex i = index(ROW_UNTAGGED, 0);
-        emit dataChanged(i, i);
-    }
-
-    const int row = findRow(tag);
-    Q_ASSERT(isValidRow(row));
-    TagModelItem &item = m_tagItems[row];
-
-    item.increaseTorrentsCount();
-    const QModelIndex i = index(row, 0);
-    emit dataChanged(i, i);
-}
-
-void TagFilterModel::torrentTagRemoved(BitTorrent::Torrent *const torrent, const Tag &tag)
-{
-    if (torrent->tags().empty())
-    {
-        untaggedItem()->increaseTorrentsCount();
-        const QModelIndex i = index(ROW_UNTAGGED, 0);
-        emit dataChanged(i, i);
-    }
-
-    const int row = findRow(tag);
-    if (row < 0)
-        return;
-
-    m_tagItems[row].decreaseTorrentsCount();
-
-    const QModelIndex i = index(row, 0);
-    emit dataChanged(i, i);
-}
-
-void TagFilterModel::torrentsLoaded(const QList<BitTorrent::Torrent *> &torrents)
-{
-    for (const BitTorrent::Torrent *torrent : torrents)
-    {
-        allTagsItem()->increaseTorrentsCount();
-
-        const QList<TagModelItem *> items = findItems(torrent->tags());
-        if (items.isEmpty())
+        if (torrent.tags.isEmpty())
             untaggedItem()->increaseTorrentsCount();
-
-        for (TagModelItem *item : items)
-            item->increaseTorrentsCount();
+        for (const auto &tag : torrent.tags)
+            ++counts[tag];
     }
 
+    allTagsItem()->increaseTorrentsCount(torrents.size());
+    for (const auto &[tag, count] : asConst(counts).asKeyValueRange())
+    {
+        if (auto *item = findItem(tag))
+            item->increaseTorrentsCount(count);
+    }
     emit dataChanged(index(0, 0), index((rowCount() - 1), 0));
 }
 
-void TagFilterModel::torrentAboutToBeRemoved(BitTorrent::Torrent *const torrent)
+void TagFilterModel::torrentAboutToBeRemoved(const TransferRow &torrent)
 {
     allTagsItem()->decreaseTorrentsCount();
 
@@ -262,7 +239,7 @@ void TagFilterModel::torrentAboutToBeRemoved(BitTorrent::Torrent *const torrent)
         emit dataChanged(i, i);
     }
 
-    if (torrent->tags().isEmpty())
+    if (torrent.tags.isEmpty())
     {
         untaggedItem()->decreaseTorrentsCount();
         const QModelIndex i = index(ROW_UNTAGGED, 0);
@@ -270,7 +247,7 @@ void TagFilterModel::torrentAboutToBeRemoved(BitTorrent::Torrent *const torrent)
     }
     else
     {
-        for (const Tag &tag : asConst(torrent->tags()))
+        for (const Tag &tag : torrent.tags)
         {
             const int row = findRow(tag);
             Q_ASSERT(isValidRow(row));
@@ -286,24 +263,21 @@ void TagFilterModel::torrentAboutToBeRemoved(BitTorrent::Torrent *const torrent)
 
 void TagFilterModel::populate()
 {
-    using Torrent = BitTorrent::Torrent;
-
-    const auto *session = BitTorrent::Session::instance();
-    const auto torrents = session->torrents();
-
-    // All torrents
-    addToModel(Tag(), torrents.count());
-
-    const int untaggedCount = std::ranges::count_if(torrents
-            , [](const Torrent *torrent) { return torrent->tags().isEmpty(); });
-    addToModel(Tag(), untaggedCount);
-
-    for (const Tag &tag : asConst(session->tags()))
+    const auto &torrents = m_feed.rows();
+    int untaggedCount = 0;
+    QHash<Tag, int> counts;
+    for (const auto &row : torrents)
     {
-        const int count = std::ranges::count_if(torrents
-                , [&tag](const Torrent *torrent) { return torrent->hasTag(tag); });
-        addToModel(tag, count);
+        if (row.tags.isEmpty())
+            ++untaggedCount;
+        for (const auto &tag : row.tags)
+            ++counts[tag];
     }
+
+    addToModel(Tag(), torrents.count());
+    addToModel(Tag(), untaggedCount);
+    for (const Tag &tag : asConst(m_feed.tags()))
+        addToModel(tag, counts.value(tag));
 }
 
 void TagFilterModel::addToModel(const Tag &tag, const int count)

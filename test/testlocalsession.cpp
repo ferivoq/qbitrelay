@@ -32,14 +32,22 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcess>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 #ifndef DISABLE_GUI
 #include <QAbstractItemModelTester>
+#include <QCheckBox>
+#include <QDialog>
 #include <QItemSelectionModel>
+#include <QScopeGuard>
 #endif
 
 #include "base/bittorrent/infohash.h"
@@ -53,8 +61,16 @@
 #include "base/profile.h"
 #include "base/settingsstorage.h"
 #ifndef DISABLE_GUI
+#include "gui/localtransferfeed.h"
+#include "gui/transferlistfilters/categoryfiltermodel.h"
+#include "gui/transferlistfilters/statusfilterwidget.h"
+#include "gui/transferlistfilters/tagfiltermodel.h"
+#include "gui/transferlistfilters/trackersfilterwidget.h"
+#include "gui/transferlistfilters/trackerstatusfilterwidget.h"
+#include "gui/transferlistfilterswidget.h"
 #include "gui/transferlistmodel.h"
 #include "gui/transferlistsortmodel.h"
+#include "gui/transferlistwidget.h"
 #include "gui/uithememanager.h"
 #endif
 
@@ -113,6 +129,48 @@ namespace
         }
     };
 
+#ifndef DISABLE_GUI
+    class FakeFeed final : public TransferFeed
+    {
+    public:
+        using TransferFeed::rekey;
+        using TransferFeed::remove;
+        using TransferFeed::upsert;
+
+        QStringList categories() const override { return {CATEGORY, CATEGORY + u"/child"_s}; }
+        TagSet tags() const override { return {TAG}; }
+        bool supports(const TransferAction action) const override
+        {
+            return (action == TransferAction::Start) || (action == TransferAction::Rename);
+        }
+
+        QList<TransferTarget> received;
+        QString name;
+        int calls = 0;
+
+    private:
+        bool execute(const TransferAction action, const QList<TransferTarget> &targets, const QString &value) override
+        {
+            received = targets;
+            if (action == TransferAction::Rename)
+                name = value;
+            ++calls;
+            return true;
+        }
+    };
+
+    TransferRow makeRow(const int number)
+    {
+        TransferRow row;
+        row.id = TorrentID::fromString(QString::number(number, 16).rightJustified(40, u'0'));
+        row.name = QString::number(number);
+        row.statuses.set(TorrentFilter::All);
+        row.statuses.set(TorrentFilter::Stopped);
+        row.state = TorrentState::StoppedDownloading;
+        return row;
+    }
+#endif
+
     class LocalSession final
     {
         Q_DISABLE_COPY_MOVE(LocalSession)
@@ -166,6 +224,149 @@ private slots:
         QTest::newRow("legacy") << ResumeDataStorageType::Legacy;
         QTest::newRow("sqlite") << ResumeDataStorageType::SQLite;
     }
+
+#ifndef DISABLE_GUI
+    void testFeedWithoutSession() const
+    {
+        QFETCH_GLOBAL(ResumeDataStorageType, storage);
+        const QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const LocalProfile profile {root, storage};
+        Preferences::initInstance();
+        UIThemeManager::initInstance();
+        const auto cleanup = qScopeGuard([]
+        {
+            UIThemeManager::freeInstance();
+            Preferences::freeInstance();
+        });
+
+        FakeFeed feed;
+        auto first = makeRow(1);
+        first.category = CATEGORY + u"/child"_s;
+        first.tags.insert(TAG);
+        first.trackers.append(TrackerEntryStatus {.url = u"https://tracker.invalid/announce"_s});
+        first.trackers.append(TrackerEntryStatus {.url = u"https://tracker.invalid/other"_s});
+        first.announceStatus = TorrentAnnounceStatusFlag::HasWarning;
+        feed.upsert({first});
+        TransferListWidget list {nullptr, nullptr, feed};
+        TransferListFiltersWidget filters {nullptr, &list, true};
+        TrackerStatusFilterWidget announce {nullptr, &list};
+        auto *status = filters.findChild<StatusFilterWidget *>();
+        auto *categories = filters.findChild<CategoryFilterModel *>();
+        auto *tags = filters.findChild<TagFilterModel *>();
+        auto *trackers = filters.findChild<TrackersFilterWidget *>();
+        QVERIFY(status && categories && tags && trackers);
+        QVERIFY(!list.isLocal());
+        QVERIFY(!list.acceptDrops());
+
+        auto *model = list.getSourceModel();
+        auto *proxy = qobject_cast<TransferListSortModel *>(list.model());
+        QVERIFY(proxy);
+        const QAbstractItemModelTester modelTester {model};
+        const QAbstractItemModelTester proxyTester {proxy};
+        QSignalSpy inserted {model, &QAbstractItemModel::rowsInserted};
+        QSignalSpy reset {model, &QAbstractItemModel::modelReset};
+        QSignalSpy changed {model, &QAbstractItemModel::dataChanged};
+        QCOMPARE(model->rowCount(), 1);
+        QCOMPARE(categories->index(2, 0).data(Qt::UserRole).toInt(), 1);
+        QCOMPARE(tags->index(2, 0).data(Qt::UserRole).toInt(), 1);
+        QCOMPARE(trackers->findItems(u"tracker.invalid (1)"_s, Qt::MatchExactly).size(), 1);
+        QCOMPARE(feed.counts().warnings, 1);
+
+        auto second = makeRow(2);
+        const auto third = makeRow(3);
+        feed.upsert({second, third, second});
+        QCOMPARE(inserted.size(), 1);
+        QCOMPARE(model->rowCount(), 3);
+        QCOMPARE(status->item(TorrentFilter::Stopped)->text(), u"Stopped (3)"_s);
+        QCOMPARE(tags->index(1, 0).data(Qt::UserRole).toInt(), 2);
+        QCOMPARE(categories->index(1, 0).data(Qt::UserRole).toInt(), 2);
+        proxy->setCategoryFilter(CATEGORY);
+        QCOMPARE(proxy->rowCount(), 1);
+        proxy->disableCategoryFilter();
+        proxy->setTrackerFilter(u"tracker.invalid"_s);
+        QCOMPARE(proxy->rowCount(), 1);
+        list.startVisibleTorrents();
+        QCOMPARE(feed.received, QList<TransferTarget> {feed.target(0)});
+        proxy->setTrackerFilter(TorrentFilter::AnyTrackerHost);
+        proxy->sort(TransferListModel::TR_NAME, Qt::AscendingOrder);
+        list.selectionModel()->select(proxy->index(1, 0), QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        const auto target = feed.target(1);
+        const QPersistentModelIndex persistent {model->index(1, 0)};
+        second.name = u"z"_s;
+        second.category = CATEGORY;
+        second.tags.insert(TAG);
+        second.statuses.reset(TorrentFilter::Stopped);
+        second.statuses.set(TorrentFilter::Running);
+        second.state = TorrentState::Downloading;
+        first.trackers.clear();
+        first.announceStatus = {};
+        changed.clear();
+        feed.upsert({second, first});
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(status->item(TorrentFilter::Stopped)->text(), u"Stopped (2)"_s);
+        QCOMPARE(categories->index(2, 0).data(Qt::UserRole).toInt(), 2);
+        QCOMPARE(tags->index(2, 0).data(Qt::UserRole).toInt(), 2);
+        QCOMPARE(trackers->findItems(u"tracker.invalid"_s, Qt::MatchStartsWith).size(), 0);
+        QCOMPARE(feed.counts().warnings, 0);
+        QCOMPARE(announce.item(0)->text().right(3), u"(3)"_s);
+        list.startSelectedTorrents();
+        QCOMPARE(feed.received, QList<TransferTarget> {target});
+        QCOMPARE(feed.calls, 2);
+        list.stopSelectedTorrents();
+        list.deleteVisibleTorrents();
+        list.pauseSession();
+        list.resumeSession();
+        list.openSelectedTorrentsFolder();
+        list.setSelectedTorrentsLocation();
+        QCOMPARE(feed.calls, 2);
+        QVERIFY(model->setData(model->index(1, TransferListModel::TR_NAME), u"rename"_s, Qt::DisplayRole));
+        QCOMPARE(feed.name, u"rename"_s);
+        QCOMPARE(feed.received, QList<TransferTarget> {target});
+
+        FakeFeed another;
+        another.upsert({second});
+        QVERIFY(!another.dispatch(TransferAction::Start, {target}));
+        QVERIFY(!feed.dispatch(TransferAction::Start, {target, target}));
+        second.id = makeRow(4).id;
+        feed.rekey(target.id, second);
+        QVERIFY(persistent.isValid());
+        QCOMPARE(model->transfer(persistent)->id, second.id);
+        QVERIFY(!feed.dispatch(TransferAction::Start, {target}));
+        const auto replacement = feed.target(1);
+        feed.remove(first.id);
+        QCOMPARE(persistent.row(), 0);
+        QVERIFY(feed.contains(replacement));
+        feed.remove(second.id);
+        QVERIFY(!persistent.isValid());
+        QCOMPARE(categories->index(2, 0).data(Qt::UserRole).toInt(), 0);
+        QCOMPARE(tags->index(2, 0).data(Qt::UserRole).toInt(), 0);
+        feed.upsert({second});
+        QVERIFY(!feed.dispatch(TransferAction::Start, {feed.target(0), replacement}));
+        QCOMPARE(feed.calls, 3);
+        QCOMPARE(reset.size(), 0);
+    }
+
+    void testLargeBatch() const
+    {
+        FakeFeed feed;
+        QList<TransferRow> rows;
+        for (int i = 1; i <= 5000; ++i)
+            rows.append(makeRow(i));
+        QSignalSpy inserted {&feed, &TransferFeed::inserted};
+        QSignalSpy changed {&feed, &TransferFeed::rowsChanged};
+        feed.upsert(rows);
+        QCOMPARE(inserted.size(), 1);
+        QCOMPARE(feed.rows().size(), 5000);
+        const auto last = feed.target(4999);
+        feed.upsert({rows.at(4000), rows.at(1), rows.at(2)});
+        QCOMPARE(changed.size(), 2);
+        feed.upsert(rows);
+        QCOMPARE(changed.size(), 3);
+        QCOMPARE(feed.target(4999), last);
+        QCOMPARE(feed.counts().statuses[TorrentFilter::Stopped], 5000);
+    }
+#endif
 
     void testResume() const
     {
@@ -244,12 +445,19 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(torrent->state(), TorrentState::StoppedUploading, 10000);
 
 #ifndef DISABLE_GUI
-            TransferListModel model;
-            TransferListSortModel proxy;
-            proxy.setSourceModel(&model);
+            LocalTransferFeed feed {*session};
+            TransferListWidget list {nullptr, nullptr, feed};
+            TransferListFiltersWidget filters {nullptr, &list, false};
+            auto &model = *list.getSourceModel();
+            auto &proxy = *qobject_cast<TransferListSortModel *>(list.model());
             const QAbstractItemModelTester modelTester {&model};
             const QAbstractItemModelTester proxyTester {&proxy};
-            QItemSelectionModel selection {&proxy};
+            auto &selection = *list.selectionModel();
+            selection.clearCurrentIndex();
+            QSignalSpy details {&list, &TransferListWidget::currentTorrentChanged};
+            selection.setCurrentIndex(proxy.index(0, 0), QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            QVERIFY(!details.isEmpty());
+            QCOMPARE(details.last().first().value<Torrent *>(), torrent);
             checkTransferList(model, proxy, selection, torrent);
             if (QTest::currentTestFailed())
                 return;
@@ -257,7 +465,22 @@ private slots:
 
             QSignalSpy started {session, &Session::torrentStarted};
             QSignalSpy stopped {session, &Session::torrentStopped};
+#ifndef DISABLE_GUI
+            const auto target = feed.target(0);
+            QCOMPARE(feed.resolve(target), torrent);
+            const Tag extra {u"second"_s};
+            list.addSelectionTag(extra);
+            QVERIFY(feed.rows().first().tags.contains(extra));
+            list.removeSelectionTag(extra);
+            QVERIFY(!feed.rows().first().tags.contains(extra));
+            list.setSelectionCategory({});
+            QVERIFY(feed.rows().first().category.isEmpty());
+            list.setSelectionCategory(CATEGORY);
+            QCOMPARE(feed.rows().first().category, CATEGORY);
+            QVERIFY(feed.dispatch(TransferAction::Start, {target}));
+#else
             torrent->start();
+#endif
             QTRY_COMPARE(started.size(), 1);
             QVERIFY(torrent->isRunning());
             QTRY_COMPARE_WITH_TIMEOUT(torrent->state(), TorrentState::StalledUploading, 10000);
@@ -267,14 +490,32 @@ private slots:
             QVERIFY(selection.hasSelection());
             proxy.setStatusFilter(TorrentFilter::All);
             QSignalSpy removed {&model, &QAbstractItemModel::rowsRemoved};
-#endif
+            QVERIFY(feed.dispatch(TransferAction::Stop, {target}));
+#else
             torrent->stop();
+#endif
             QTRY_COMPARE(stopped.size(), 1);
             QVERIFY(torrent->isStopped());
             QTRY_COMPARE_WITH_TIMEOUT(torrent->state(), TorrentState::StoppedUploading, 10000);
 
             QSignalSpy removing {session, &Session::torrentAboutToBeRemoved};
+#ifndef DISABLE_GUI
+            // The confirmation must keep its original target across a change of filter.
+            Preferences::instance()->setConfirmTorrentDeletion(true);
+            proxy.setCategoryFilter(CATEGORY);
+            QCOMPARE(proxy.rowCount(), 1);
+            list.deleteVisibleTorrents();
+            auto *confirmation = list.findChild<QDialog *>(u"DeletionConfirmationDialog"_s);
+            QVERIFY(confirmation);
+            const auto *removeContent = confirmation->findChild<QCheckBox *>(u"checkRemoveContent"_s);
+            QVERIFY(removeContent && !removeContent->isChecked());
+            proxy.disableCategoryFilter();
+            QCOMPARE(proxy.rowCount(), 2);
+            confirmation->accept();
+            QVERIFY(!feed.resolve(target));
+#else
             QVERIFY(session->removeTorrent(id, TorrentRemoveOption::KeepContent));
+#endif
             QCOMPARE(removing.size(), 1);
             QVERIFY(!session->getTorrent(id));
 #ifndef DISABLE_GUI
@@ -396,6 +637,30 @@ private:
         {
             return model.index(0, column).data(role);
         };
+        // Follow the original column order and preserve the exact QVariant types used for sorting.
+        const QList<QVariant> expected {
+            torrent->queuePosition(), torrent->name(), torrent->wantedSize(), torrent->totalSize(),
+            torrent->progress() * 100, QVariant::fromValue(torrent->state()), torrent->seedsCount(),
+            torrent->leechsCount(), torrent->downloadPayloadRate(), torrent->uploadPayloadRate(),
+            torrent->eta(), torrent->realRatio(), torrent->popularity(), torrent->category(),
+            QVariant::fromValue(torrent->tags()), torrent->addedTime(), torrent->completedTime(),
+            torrent->currentTracker(), torrent->downloadLimit(), torrent->uploadLimit(), torrent->totalDownload(),
+            torrent->totalUpload(), torrent->totalPayloadDownload(), torrent->totalPayloadUpload(),
+            torrent->remainingSize(), torrent->activeTime(), torrent->savePath().data(), torrent->completedSize(),
+            torrent->effectiveShareLimits().ratioLimit, torrent->lastSeenComplete(), torrent->timeSinceActivity(),
+            torrent->distributedCopies(), torrent->downloadPath().data(), QVariant::fromValue(torrent->infoHash().v1()),
+            QVariant::fromValue(torrent->infoHash().v2()), torrent->nextAnnounce(), torrent->isPrivate(), torrent->creationDate()
+        };
+        QCOMPARE(expected.size(), static_cast<int>(Model::NB_COLUMNS));
+        for (int i = 0; i < Model::NB_COLUMNS; ++i)
+        {
+            const auto actual = value(static_cast<Model::Column>(i));
+            QCOMPARE(actual.metaType(), expected.at(i).metaType());
+            QCOMPARE(actual, expected.at(i));
+            QVERIFY(model.index(0, i).data(Qt::DisplayRole).isValid());
+        }
+        QCOMPARE(value(Model::TR_SEEDS, Model::AdditionalUnderlyingDataRole), QVariant(torrent->totalSeedsCount()));
+        QCOMPARE(value(Model::TR_TIME_ELAPSED, Model::AdditionalUnderlyingDataRole), QVariant(torrent->finishedTime()));
         QCOMPARE(value(Model::TR_NAME, Qt::DisplayRole).toString(), u"alpha.bin"_s);
         QCOMPARE(value(Model::TR_NAME).toString(), torrent->name());
         QCOMPARE(value(Model::TR_STATUS, Qt::DisplayRole).toString(), u"Completed"_s);
@@ -426,7 +691,7 @@ private:
         proxy.sort(Model::TR_NAME, Qt::DescendingOrder);
         QCOMPARE(selection.selectedRows().size(), 1);
         QCOMPARE(selection.selectedRows().first().row(), 1);
-        QCOMPARE(model.torrentHandle(proxy.mapToSource(selection.selectedRows().first())), torrent);
+        QCOMPARE(model.transfer(proxy.mapToSource(selection.selectedRows().first()))->id, torrent->id());
 
         proxy.setCategoryFilter(CATEGORY);
         QCOMPARE(proxy.rowCount(), 1);

@@ -75,7 +75,7 @@ TransferListFiltersWidget::TransferListFiltersWidget(QWidget *parent, TransferLi
     }
 
     {
-        auto *categoryFilterWidget = new CategoryFilterWidget(this);
+        auto *categoryFilterWidget = new CategoryFilterWidget(transferList, this);
         connect(categoryFilterWidget, &CategoryFilterWidget::actionDeleteTorrentsTriggered
                 , transferList, &TransferListWidget::deleteVisibleTorrents);
         connect(categoryFilterWidget, &CategoryFilterWidget::actionStopTorrentsTriggered
@@ -98,7 +98,7 @@ TransferListFiltersWidget::TransferListFiltersWidget(QWidget *parent, TransferLi
     }
 
     {
-        auto *tagFilterWidget = new TagFilterWidget(this);
+        auto *tagFilterWidget = new TagFilterWidget(transferList, this);
         connect(tagFilterWidget, &TagFilterWidget::actionDeleteTorrentsTriggered
                 , transferList, &TransferListWidget::deleteVisibleTorrents);
         connect(tagFilterWidget, &TagFilterWidget::actionStopTorrentsTriggered

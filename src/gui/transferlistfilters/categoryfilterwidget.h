@@ -30,13 +30,15 @@
 
 #include <QTreeView>
 
+class TransferListWidget;
+
 class CategoryFilterWidget final : public QTreeView
 {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(CategoryFilterWidget)
 
 public:
-    explicit CategoryFilterWidget(QWidget *parent = nullptr);
+    explicit CategoryFilterWidget(TransferListWidget *transferList, QWidget *parent = nullptr);
 
     QString currentCategory() const;
 
@@ -63,4 +65,6 @@ private:
     void rowsInserted(const QModelIndex &parent, int start, int end) override;
     bool hasAnySubcategory() const;
     void adjustIndentation();
+
+    const bool m_local;
 };
