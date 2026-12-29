@@ -501,7 +501,7 @@ private slots:
         const QString key(40, u'a');
         const auto hash = key.toLatin1();
         const auto paused = (action == Action::ResumeSession);
-        const auto full = "{\"rid\":8,\"full_update\":true,\"server_state\":{\"refresh_interval\":5000,\"queueing\":true,\"session_state\":"
+        const QByteArray full = "{\"rid\":8,\"full_update\":true,\"server_state\":{\"refresh_interval\":5000,\"queueing\":true,\"session_state\":"
                 + QByteArray(paused ? "true" : "false") + "},\"torrents\":{\"" + hash + "\":{\"name\":\"sample\",\"state\":\"stoppedDL\",\"priority\":2}}}";
         f.server.responses = {LOGIN, API, APP, {200, full}};
         Connection connection {f.profiles, nullptr, {300, 10, 0}};
@@ -621,7 +621,7 @@ private slots:
         const bool accepted = (action == Action::Recheck) || (action == Action::Reannounce);
         if (!accepted)
         {
-            const auto row = "\"" + hash + "\":{\"state\":\"" + state + "\",\"priority\":" + priority
+            const QByteArray row = "\"" + hash + "\":{\"state\":\"" + state + "\",\"priority\":" + priority
                     + ",\"tags\":\"" + tags + "\",\"dl_limit\":1024,\"up_limit\":1024}";
             f.server.responses.append({200, "{\"rid\":9,\"torrents\":{" + row
                     + (added.isEmpty() ? QByteArray() : ",\"" + added + "\":{\"name\":\"new\",\"state\":\"stoppedDL\"}")
@@ -816,7 +816,7 @@ private slots:
         QVERIFY(connection.inspect(Query::Limits).isNull());
         connection.setControlsEnabled(true);
 
-        const auto hashes = "hashes=" + first + "%7C" + second;
+        const QByteArray hashes = "hashes=" + first + "%7C" + second;
         const QByteArray check = preferences ? QByteArray("app/preferences") : ("torrents/info?" + hashes);
         const QByteArray valid = preferences ? QByteArray(R"({"up_limit":1024,"dl_limit":2048})")
                 : QJsonDocument(QJsonArray {row(first), row(second)}).toJson();
@@ -1494,8 +1494,8 @@ private slots:
             const QByteArray name = removeFiles ? "delete.bin" : "retain.bin";
             const QByteArray metadata = QByteArray(info).replace("sample.bin", name);
             const auto key = QString::fromLatin1(QCryptographicHash::hash(metadata, QCryptographicHash::Sha1).toHex());
-            const auto content = path + u'/' + QString::fromLatin1(name);
-            const auto destination = moved + u'/' + QString::fromLatin1(name);
+            const QString content = path + u'/' + QString::fromLatin1(name);
+            const QString destination = moved + u'/' + QString::fromLatin1(name);
             QVERIFY(QDir().mkpath(path));
             QFile payload(content);
             QVERIFY(payload.open(QIODevice::WriteOnly | QIODevice::NewOnly));

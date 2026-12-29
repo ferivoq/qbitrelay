@@ -28,6 +28,9 @@
 #include "commands.h"
 
 #include <libtorrent/add_torrent_params.hpp>
+#ifdef QBT_USES_LIBTORRENT2
+#include <libtorrent/load_torrent.hpp>
+#endif
 #include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/torrent_info.hpp>
 
@@ -94,10 +97,18 @@ namespace
         }
         else
         {
-            const lt::torrent_info parsed(data.constData(), static_cast<int>(data.size()), error);
-            if (error)
+            // The raw buffer constructor was removed in libtorrent 2.1.
+            try
+            {
+                const auto parsed = lt::load_torrent_buffer(lt::span<const char>(data.constData(), data.size()));
+                if (!parsed.ti)
+                    return {};
+                hashes = parsed.ti->info_hashes();
+            }
+            catch (const lt::system_error &)
+            {
                 return {};
-            hashes = parsed.info_hashes();
+            }
         }
         if (!hashes.has_v1() && !hashes.has_v2())
             return {};

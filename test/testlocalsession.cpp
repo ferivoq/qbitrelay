@@ -295,7 +295,7 @@ namespace
         QVERIFY(b.listen(QHostAddress::LocalHost));
         QVERIFY(rejected.listen(QHostAddress::LocalHost));
         const auto key = torrent->id().toString().toLatin1();
-        const auto frame = [&key](const QByteArray &name)
+        const auto frame = [&key](const QByteArray &name) -> QByteArray
         {
             return "{\"rid\":17,\"full_update\":true,\"server_state\":{\"refresh_interval\":5000},\"torrents\":{\"" + key
                     + "\":{\"name\":\"" + name + "\",\"state\":\"stoppedDL\",\"category\":\"Media/Film\",\"tags\":\"preview\","
@@ -1003,7 +1003,7 @@ private slots:
         const auto watch = root.filePath(u"watch"_s);
         QVERIFY(QDir().mkpath(watch));
         const auto seed = server.url("/watched.bin");
-        const auto watched = makeTorrent("watched.bin").chopped(1)
+        const QByteArray watched = makeTorrent("watched.bin").chopped(1)
                 + "8:url-list" + QByteArray::number(seed.size()) + ':' + seed + 'e';
         QVERIFY(writeFixture(QDir(watch).filePath(u"watched.torrent"_s), watched));
         const auto marker = root.filePath(u"completed"_s);
