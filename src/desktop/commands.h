@@ -60,6 +60,19 @@ namespace Remote
         friend bool operator==(const Target &, const Target &) = default;
     };
 
+    struct AddOptions
+    {
+        QString name;
+        QString category;
+        QStringList tags;
+        QString layout;
+        bool automatic = false;
+        bool sequential = false;
+        bool firstLast = false;
+        bool top = false;
+        QString previewId {};
+    };
+
     struct Command
     {
         static constexpr int MAX_TARGETS = 100;
@@ -74,6 +87,7 @@ namespace Remote
         bool reviewed = false;
         bool confirmedDeletion = false;
         LimitChanges limits {};
+        AddOptions add {};
     };
 
     enum class Outcome

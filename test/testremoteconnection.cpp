@@ -43,6 +43,7 @@
 #include "base/utils/password.h"
 #endif
 #include "desktop/connection.h"
+#include "desktop/desktopsecrets.h"
 #include "remotehttpserver.h"
 
 using namespace Remote;
@@ -117,6 +118,88 @@ private slots:
         QCOMPARE(enabledFeatures(u"controls, details"), Features {Feature::Sessions});
         const auto limited = enabledFeatures(u"adds, management, preferences, browsing");
         QCOMPARE(limited, Feature::Sessions | Feature::Details | Feature::Controls);
+    }
+
+    void desktopAccess()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        auto profile = makeProfile(QUrl(u"https://example.invalid/"_s));
+        QVERIFY(profile.normalize());
+        DesktopSecrets secrets(root.path());
+        QVERIFY(!secrets.controlsOnConnect(profile));
+        secrets.setControlsOnConnect(profile, true);
+        DesktopSecrets reopened(root.path());
+        QVERIFY(reopened.controlsOnConnect(profile));
+        auto changed = profile;
+        changed.username += u'2';
+        QVERIFY(!reopened.controlsOnConnect(changed));
+        changed = profile;
+        changed.endpoint.setHost(u"other.invalid"_s);
+        QVERIFY(!reopened.controlsOnConnect(changed));
+        DesktopSecrets separate(root.filePath(u"other"_s));
+        QVERIFY(!separate.controlsOnConnect(profile));
+        reopened.setControlsOnConnect(profile, false);
+        QVERIFY(!secrets.controlsOnConnect(profile));
+        changed.endpoint.setScheme(u"http"_s);
+        changed.allowInsecureHttp = true;
+        secrets.remember(changed, QUuid::createUuid().toString(), DesktopSecrets::Storage::Keychain);
+        bool missing = false;
+        secrets.lookup(changed, &secrets, [&](const SecretStatus status, const QString &)
+        {
+            missing = (status == SecretStatus::Missing);
+        });
+        QTRY_VERIFY(missing);
+        QVERIFY(!secrets.saved(changed));
+    }
+
+    void desktopKeychain()
+    {
+        const int mode = qEnvironmentVariableIntValue("QBITRELAY_TEST_ISOLATED_KEYCHAIN");
+        if ((mode != 1) && (mode != 2))
+            QSKIP("Requires a disposable OS keychain.");
+        QVERIFY(DesktopSecrets::supportsKeychain());
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        auto profile = makeProfile(QUrl(u"https://example.invalid/"_s));
+        QVERIFY(profile.normalize());
+        const QString value = QUuid::createUuid().toString();
+        {
+            DesktopSecrets secrets(root.path());
+            QSignalSpy failures(&secrets, &DesktopSecrets::storageError);
+            secrets.remember(profile, value, DesktopSecrets::Storage::Keychain);
+            QTRY_VERIFY_WITH_TIMEOUT(secrets.saved(profile) || !failures.isEmpty(), 10000);
+            if (mode == 2)
+            {
+                QVERIFY(!secrets.saved(profile));
+                QCOMPARE(failures.size(), 1);
+                bool inMemory = false;
+                secrets.lookup(profile, &secrets, [&](const SecretStatus status, const QString &result)
+                {
+                    inMemory = (status == SecretStatus::Available) && (value == result);
+                });
+                QTRY_VERIFY(inMemory);
+                return;
+            }
+            QVERIFY(failures.isEmpty());
+            QFile settings(root.filePath(u"qBitRelay/access.ini"_s));
+            QVERIFY(settings.open(QIODevice::ReadOnly));
+            const QByteArray data = settings.readAll();
+            QVERIFY(!data.contains(value.toUtf8()));
+            QVERIFY(!data.contains("example.invalid"));
+        }
+        DesktopSecrets reopened(root.path());
+        QSignalSpy failures(&reopened, &DesktopSecrets::storageError);
+        bool matched = false;
+        reopened.lookup(profile, &reopened, [&](const SecretStatus status, const QString &result)
+        {
+            matched = (status == SecretStatus::Available) && (value == result);
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(matched, 10000);
+        reopened.forget(profile.id);
+        QVERIFY(!reopened.saved(profile));
+        QTRY_VERIFY_WITH_TIMEOUT(reopened.children().isEmpty(), 10000);
+        QVERIFY(failures.isEmpty());
     }
 
     void profileValidation()
@@ -571,12 +654,15 @@ private slots:
         {
             command.targets.clear();
             command.serverPath = u"Z:/a + b&c"_s;
+            command.add = {u"Movie & 1"_s, {}, {tag, u"two"_s}, u"Subfolder"_s, false, true, true, true};
             if (action == Action::AddMagnet)
             {
                 added = QByteArray(40, 'b');
                 command.text = u"magnet:?xt=urn:btih:"_s + QString::fromLatin1(added) + u"&dn=Test+1";
                 expected = "urls=magnet%3A%3Fxt%3Durn%3Abtih%3A" + added
-                        + "%26dn%3DTest%2B1&stopped=true&autoTMM=false&savepath=Z%3A%2Fa%20%2B%20b%26c";
+                        + "%26dn%3DTest%2B1&stopped=true&autoTMM=false&savepath=Z%3A%2Fa%20%2B%20b%26c"
+                          "&tags=A%20%2B%20B%26%C3%A9%2Ctwo&rename=Movie%20%26%201&contentLayout=Subfolder"
+                          "&sequentialDownload=true&firstLastPiecePrio=true&addToTopOfQueue=true";
             }
             else
             {
@@ -588,6 +674,15 @@ private slots:
                 QFile file(command.text);
                 QVERIFY(file.open(QIODevice::WriteOnly));
                 QCOMPARE(file.write(fileBytes), fileBytes.size());
+                file.close();
+                Submission request;
+                command.add.previewId = QString(40, u'f');
+                MainDataSnapshot snapshot;
+                snapshot.serverState.queueing = true;
+                QCOMPARE(prepare(command, snapshot, {}, request), Outcome::Invalid);
+                QVERIFY(request.body.isEmpty());
+                command.add.previewId = QString::fromLatin1(added);
+                QCOMPARE(prepare(command, snapshot, {}, request), Outcome::Sending);
             }
         }
 
@@ -624,6 +719,12 @@ private slots:
             {
                 QVERIFY(request.headers.value("content-type").startsWith("multipart/form-data; boundary="));
                 QVERIFY(request.body.contains(fileBytes));
+                QVERIFY(request.body.contains("name=\"rename\"\r\n\r\nMovie & 1"));
+                QVERIFY(request.body.contains(QByteArray("name=\"tags\"\r\n\r\n" + tag.toUtf8() + ",two")));
+                QVERIFY(request.body.contains("name=\"contentLayout\"\r\n\r\nSubfolder"));
+                QVERIFY(request.body.contains("name=\"sequentialDownload\"\r\n\r\ntrue"));
+                QVERIFY(request.body.contains("name=\"firstLastPiecePrio\"\r\n\r\ntrue"));
+                QVERIFY(request.body.contains("name=\"addToTopOfQueue\"\r\n\r\ntrue"));
                 QVERIFY(!request.body.contains("private-name"));
                 QVERIFY(request.body.contains("Z:/a + b&c"));
                 QVERIFY(request.body.contains("name=\"stopped\"\r\n\r\ntrue"));
@@ -1021,6 +1122,21 @@ private slots:
         QCOMPARE(check({Action::FilePriority, {{key, 1}}, 2, {}, {0}}), Outcome::Invalid);
         QCOMPARE(check({Action::AddMagnet, {}, 0, u"file:///tmp/test.torrent"_s}), Outcome::Invalid);
         QCOMPARE(check({Action::AddMagnet, {}, 0, u"magnet:?xt=urn:btih:" + key + u"\nhttps://invalid"}), Outcome::Invalid);
+        Command add {Action::AddMagnet, {}, 0, u"magnet:?xt=urn:btih:"_s + QString(40, u'c')};
+        add.add.category = u"missing"_s;
+        QCOMPARE(check(add), Outcome::Invalid);
+        add.add.category.clear();
+        add.add.name = u"bad\r\nname"_s;
+        QCOMPARE(check(add), Outcome::Invalid);
+        add.add.name.clear();
+        add.add.tags = {u"one,two"_s};
+        QCOMPARE(check(add), Outcome::Invalid);
+        add.add.tags.clear();
+        add.add.automatic = true;
+        add.serverPath = u"/downloads"_s;
+        QCOMPARE(check(add), Outcome::Invalid);
+        add.serverPath.clear();
+        QCOMPARE(check(add), Outcome::Sending);
         QCOMPARE(interpretReply(200, "Fails.", key, api), Outcome::Rejected);
         QCOMPARE(interpretReply(200, "Ok.", key, QVersionNumber(2, 11, 2)), Outcome::Pending);
         QCOMPARE(interpretReply(200, "Ok.", key, api), Outcome::Unknown);
@@ -1471,7 +1587,13 @@ private slots:
         QVERIFY(upload.write("d4:info" + second + "e") > 0);
         upload.close();
         const auto path = root.filePath(u"server + files"_s);
-        run({Action::UploadTorrent, {}, 0, upload.fileName(), {}, path});
+        Command addFile {Action::UploadTorrent, {}, 0, upload.fileName(), {}, path};
+        addFile.add = {u"Renamed"_s, u"sample"_s, {u"test"_s}, u"Original"_s};
+        run(addFile);
+        const auto uploaded = current.value(QString::fromLatin1(QCryptographicHash::hash(second, QCryptographicHash::Sha1).toHex()));
+        QCOMPARE(uploaded.name.value_or(QString()), u"Renamed"_s);
+        QCOMPARE(uploaded.category.value_or(QString()), u"sample"_s);
+        QVERIFY(uploaded.tags && uploaded.tags->contains(u"test"_s));
         QVERIFY(upload.exists());
         run({Action::AddMagnet, {}, 0, u"magnet:?xt=urn:btih:"_s + QString(40, u'd'), {}, path});
         QCOMPARE(current.value(QString::fromLatin1(QCryptographicHash::hash(second, QCryptographicHash::Sha1).toHex())).savePath.value_or(QString()), path);

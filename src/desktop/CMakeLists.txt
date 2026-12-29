@@ -3,6 +3,8 @@ add_library(qbt_desktop STATIC
     commands.cpp
     connection.h
     connection.cpp
+    desktopsecrets.h
+    desktopsecrets.cpp
     details.h
     details.cpp
     maindata.h
@@ -21,3 +23,9 @@ target_link_libraries(qbt_desktop
         Qt::Core
         Qt::Network
 )
+
+find_package(Qt6Keychain 0.14 QUIET CONFIG)
+if (TARGET Qt6Keychain::Qt6Keychain)
+    target_link_libraries(qbt_desktop PRIVATE Qt6Keychain::Qt6Keychain)
+    target_compile_definitions(qbt_desktop PRIVATE QBITRELAY_KEYCHAIN)
+endif()

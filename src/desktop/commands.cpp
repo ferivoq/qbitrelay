@@ -27,6 +27,8 @@
 
 #include "commands.h"
 
+#include <utility>
+
 #include <libtorrent/add_torrent_params.hpp>
 #ifdef QBT_USES_LIBTORRENT2
 #include <libtorrent/load_torrent.hpp>
@@ -134,6 +136,20 @@ namespace
                 || command.text.isEmpty() || !singleLine(command.text))
             return Outcome::Invalid;
 
+        const AddOptions &options = command.add;
+        if (!singleLine(options.name) || (options.name.size() > 255) || (options.tags.size() > 100)
+                || (options.automatic && !command.serverPath.isEmpty())
+                || (options.top && !snapshot.serverState.queueing.value_or(false))
+                || (!options.category.isEmpty() && (!singleLine(options.category) || !snapshot.categories.contains(options.category)))
+                || (!options.layout.isEmpty() && (options.layout != u"Original") && (options.layout != u"Subfolder")
+                        && (options.layout != u"NoSubfolder")))
+            return Outcome::Invalid;
+        for (const QString &tag : options.tags)
+        {
+            if (tag.isEmpty() || (tag.size() > 255) || (tag.trimmed() != tag) || tag.contains(u',') || !singleLine(tag))
+                return Outcome::Invalid;
+        }
+
         QByteArray data;
         if (command.action == Action::UploadTorrent)
         {
@@ -151,7 +167,7 @@ namespace
             return Outcome::Invalid;
 
         const auto ids = torrentIds(command.text, data);
-        if (ids.isEmpty())
+        if (ids.isEmpty() || (!options.previewId.isEmpty() && !ids.contains(options.previewId)))
             return Outcome::Invalid;
         for (const auto &id : ids)
         {
@@ -165,24 +181,42 @@ namespace
         }
         request.addedId = ids.first();
 
-        const QByteArray stopped = command.stopped ? "true" : "false";
+        QList<QPair<QByteArray, QString>> fields {{"stopped", command.stopped ? u"true"_s : u"false"_s}};
+        if (options.automatic)
+            fields.append({"autoTMM", u"true"_s});
+        else if (!command.serverPath.isEmpty())
+        {
+            fields.append({"autoTMM", u"false"_s});
+            fields.append({"savepath", command.serverPath});
+        }
+        if (!options.category.isEmpty())
+            fields.append({"category", options.category});
+        if (!options.tags.isEmpty())
+            fields.append({"tags", options.tags.join(u',')});
+        if (!options.name.isEmpty())
+            fields.append({"rename", options.name});
+        if (!options.layout.isEmpty())
+            fields.append({"contentLayout", options.layout});
+        if (options.sequential)
+            fields.append({"sequentialDownload", u"true"_s});
+        if (options.firstLast)
+            fields.append({"firstLastPiecePrio", u"true"_s});
+        if (options.top)
+            fields.append({"addToTopOfQueue", u"true"_s});
+
         if (data.isEmpty())
         {
-            request.body = "urls=" + QUrl::toPercentEncoding(command.text) + "&stopped=" + stopped;
-            if (!command.serverPath.isEmpty())
-                request.body += "&autoTMM=false&savepath=" + QUrl::toPercentEncoding(command.serverPath);
+            request.body = "urls=" + QUrl::toPercentEncoding(command.text);
+            for (const auto &[field, value] : std::as_const(fields))
+                request.body += '&' + field + '=' + QUrl::toPercentEncoding(value);
         }
         else
         {
             const QByteArray boundary = QUuid::createUuid().toByteArray(QUuid::Id128);
             request.contentType = "multipart/form-data; boundary=" + boundary;
             const QByteArray part = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"";
-            request.body = part + "stopped\"\r\n\r\n" + stopped + "\r\n";
-            if (!command.serverPath.isEmpty())
-            {
-                request.body += part + "autoTMM\"\r\n\r\nfalse\r\n";
-                request.body += part + "savepath\"\r\n\r\n" + command.serverPath.toUtf8() + "\r\n";
-            }
+            for (const auto &[field, value] : std::as_const(fields))
+                request.body += part + field + "\"\r\n\r\n" + value.toUtf8() + "\r\n";
             request.body += part + "torrents\"; filename=\"upload.torrent\"\r\nContent-Type: application/x-bittorrent\r\n\r\n";
             request.body += data;
             request.body += "\r\n--" + boundary + "--\r\n";
