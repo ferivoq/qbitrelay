@@ -1,6 +1,6 @@
 # qBitRelay desktop architecture
 
-**Design and implementation status.** The [M2 local integration](LOCAL_TRANSFERS.md) implements the transfer feed directly in the GUI target, with an explicit constructor binding and a local-only bridge for properties and dialogs. The controller, remote implementation and switching behavior below are future work. Start from the [verified upstream release](UPSTREAM_ANALYSIS.md) and develop the remote client independently. The [reference fork review](REMOTE_FORK_ANALYSIS.md) explains why substituting the global session is unsafe. The [implementation plan](IMPLEMENTATION_PLAN.md) specifies how to introduce this boundary in small steps.
+**Design and implementation status.** The [M2 local integration](LOCAL_TRANSFERS.md) implements the transfer feed directly in the GUI target, with an explicit constructor binding and a local-only bridge for properties and dialogs. The [M3 client](REMOTE_CONNECTIONS.md) implements profile storage, authentication and version negotiation in `qbt_desktop`. The controller, remote transfer feed and switching behavior below are future work. Start from the [verified upstream release](UPSTREAM_ANALYSIS.md) and develop the remote client independently. The [reference fork review](REMOTE_FORK_ANALYSIS.md) explains why substituting the global session is unsafe. The [implementation plan](IMPLEMENTATION_PLAN.md) specifies how to introduce this boundary in small steps.
 
 ## Planned user experience
 
@@ -20,7 +20,7 @@ Application (existing process owner)
        └─ active view binding ───────────── models, actions, details, status
 ```
 
-Names describe responsibilities and can change. Add a small desktop library under a proposed `src/desktop/`, built under `GUI` and usable by Qt Test without constructing a window. Keep contracts and remote protocol code dependent only on Qt Core/Network and shared build settings. Compile the local adapter with `qbt_base`. Keep Widgets and presentation logic in `qbt_gui`. Let `qbt_app` own construction and inject the controller through the GUI application interface or explicit constructors. Keep `qbt_base`, `qbt_webui` and the nox target independent of desktop code. Do not fork the inbound HTTP controllers into a client library.
+Names describe responsibilities and can change. The [desktop library](../src/desktop/) builds under `GUI` and can be used by Qt Test without constructing a window. Keep contracts and remote protocol code dependent only on Qt Core/Network and shared build settings. Compile the local adapter with `qbt_base`. Keep Widgets and presentation logic in `qbt_gui`. Let `qbt_app` own construction and inject the controller through the GUI application interface or explicit constructors. Keep `qbt_base`, `qbt_webui` and the nox target independent of desktop code. Do not fork the inbound HTTP controllers into a client library.
 
 | Alternative | Benefit | Cost and decision |
 | --- | --- | --- |

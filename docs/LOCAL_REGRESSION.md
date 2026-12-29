@@ -10,7 +10,7 @@ The first parent of merge `c805e008793df0585c0aa1352f6d73f65b2c19e7` is [qBittor
 
 The development checkout uses `upstream` for `https://github.com/qbittorrent/qBittorrent.git` and keeps `origin` for qBitRelay. Remotes are local Git configuration. In a new clone without an upstream remote, add it with `git remote add upstream https://github.com/qbittorrent/qBittorrent.git`. Fetch the tag with `git fetch upstream tag release-5.3.2` if needed.
 
-Verify ancestry and review the production diff in a full clone. The sole M1 source change in [optionsdialog.cpp](../src/gui/optionsdialog.cpp) excludes four unused helpers and their constants when WebUI is disabled. The original [Ubuntu run](https://github.com/ferivoq/qbitrelay/actions/runs/52536159120) exposed this with `-Werror`. The guards match the existing call sites and leave WebUI-enabled builds unchanged.
+Verify ancestry and review the production diff in a full clone. The sole M1 source change in [optionsdialog.cpp](../src/gui/optionsdialog.cpp) excludes four unused helpers and their constants when WebUI is disabled. The original M1 Ubuntu run exposed this with `-Werror`. The guards match the existing call sites and leave WebUI-enabled builds unchanged.
 
 ```sh
 base=63f379494f2a95a49a977b235e5f48f06e883877
@@ -50,7 +50,7 @@ for config in desktop nox desktop-no-webui; do
 done
 ```
 
-CTest registers **24 tests** in the `test` subdirectory. The 23 upstream cases and one [Qt Test executable](../test/testlocalsession.cpp) run in every configuration. Use CTest so the [test registration](../test/CMakeLists.txt) supplies the path to the matching application on Linux. For a version check, run the executable with `--profile=<temporary-directory> --version` and a temporary home and temp directory.
+M1 registered **24 tests** in the `test` subdirectory. [M3](REMOTE_CONNECTIONS.md#linux-verification) adds a 25th test on desktop builds. The 23 upstream cases and one [Qt Test executable](../test/testlocalsession.cpp) run in every configuration. Use CTest so the [test registration](../test/CMakeLists.txt) supplies the path to the matching application on Linux. For a version check, run the executable with `--profile=<temporary-directory> --version` and a temporary home and temp directory.
 
 ### Additional network isolation
 
@@ -112,8 +112,8 @@ Two harness defects surfaced during development. An early disposable desktop run
 
 ## Hosted build verification
 
-The [Ubuntu](../.github/workflows/ci_ubuntu.yaml), [Windows](../.github/workflows/ci_windows.yaml) and [macOS](../.github/workflows/ci_macos.yaml) workflows use the upstream toolchain matrices. They run the labeled regression separately from the 23 upstream tests and fail on an empty test selection. Ubuntu also builds a desktop without WebUI against the 2.0 line. Each workflow supports manual dispatch on `main` if a push does not start a run.
+The [Ubuntu](../.github/workflows/ci_ubuntu.yaml), [Windows](../.github/workflows/ci_windows.yaml) and [macOS](../.github/workflows/ci_macos.yaml) workflows use the upstream toolchain matrices. They run the local regression separately from the other tests and fail on an empty test selection. Ubuntu also builds a desktop without WebUI against the 2.0 line. Each workflow supports manual dispatch on `main` if a push does not start a run.
 
-Check all three workflows against the same commit. Expect six Ubuntu jobs, six macOS jobs and three Windows jobs covering libtorrent 1.2.20, 2.0.16 and 2.1.3. Confirm the extra Ubuntu step runs all 24 tests. The builds exercise offscreen models and storage. Packaged application launches, signing and interactive desktop checks are separate release tests.
+Check all three workflows against the same commit. Expect six Ubuntu jobs, six macOS jobs and three Windows jobs covering libtorrent 1.2.20, 2.0.16 and 2.1.3. Confirm the extra Ubuntu step runs the full desktop suite. The builds exercise offscreen models and storage. Packaged application launches, signing and interactive desktop checks are separate release tests.
 
 Private checkouts require `contents: read`. Public repositories run CodeQL automatically. A private repository with GitHub Code Security enabled can set the Actions variable `CODE_SCANNING_ENABLED` to `true`. Otherwise the file health workflow saves its zizmor report as an artifact.

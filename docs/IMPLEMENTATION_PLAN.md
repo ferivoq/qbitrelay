@@ -1,6 +1,6 @@
 # Implementation plan
 
-**M2 is implemented locally.** The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The remaining [remote architecture](ARCHITECTURE.md) is a proposal. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
+**M3 is implemented and tested on Linux.** The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. Synchronization and the [remote desktop view](ARCHITECTURE.md) are planned. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
 
 ## Decisions for review
 
@@ -44,7 +44,7 @@ The order reflects technical dependencies. M3 and M4 can be developed independen
 
 ### M3 · Profiles, Qt Network and connection state
 
-**Depends on** M1 and the agreed profile/authentication policy.
+**Depends on** M1 and the agreed profile/authentication policy. See the [implementation and Linux verification record](REMOTE_CONNECTIONS.md).
 
 - Build a versioned profile store and asynchronous secret-provider interface with an in-memory implementation. Test switching, editing, removing, migration and a locked vault. Evaluate provider support, packaging and license cost separately. Never silently persist credentials.
 - Create a private Qt Network worker, scoped cookie jar, request limits, reply cleanup and typed errors. Add a loopback fake HTTP service using Qt Network with deterministic delays, disconnects, malformed payloads and an isolated TLS fixture.
@@ -128,4 +128,4 @@ The order reflects technical dependencies. M3 and M4 can be developed independen
 | Server or desktop overload | Poll overlap, backlog, repeated full updates, growing object count | Apply backpressure, bound details, slow polling, profile decode and batch notifications. |
 | Upstream merge cost | Growing changes in application lifecycle, session headers or copied forms | Keep integration points narrow. Recheck the GUI inventory and replay the local and protocol suites at each stable update. |
 
-**Next review.** Review the [local command and action inventory](LOCAL_TRANSFERS.md#action-inventory). Run the M2 revision on Windows and macOS when native builders are available. Confirm the M3 profile and authentication choices before introducing remote connections.
+**Next review.** Confirm the [M3 authentication and retry policy](REMOTE_CONNECTIONS.md#protocol-and-recovery). Start M4 with a full-state reference model and replay tests before attaching a single poll to the negotiated session. Verify the current revision on Windows and macOS when native builders are available.

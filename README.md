@@ -4,8 +4,11 @@
 
 Created in [T3 Code](https://t3.codes).
 
-qBitRelay is a native C++/Qt fork of qBittorrent. The desktop now uses a shared transfer list and command interface backed by [qBittorrent 5.3.2](https://github.com/qbittorrent/qBittorrent/tree/release-5.3.2). The application retains the upstream name and local behavior. Remote desktop management is planned.
+qBitRelay is a native C++/Qt fork of [qBittorrent 5.3.2](https://github.com/qbittorrent/qBittorrent/tree/release-5.3.2). The application retains the upstream name and local behavior. The desktop now has a tested Web API connection layer for remote servers. The visible transfer list remains local until synchronization and server selection are ready.
 
+[Compare main with upstream master](https://github.com/ferivoq/qbitrelay/compare/qbittorrent:master...ferivoq:main). GitHub counts commits unique to the stable release branch alongside qBitRelay changes.
+
+- [M3 profiles, Web API connections and tests](docs/REMOTE_CONNECTIONS.md)
 - [M2 transfer list, actions and verification](docs/LOCAL_TRANSFERS.md)
 - [Local regression tests and build results](docs/LOCAL_REGRESSION.md)
 - [Implementation plan](docs/IMPLEMENTATION_PLAN.md)

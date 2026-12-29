@@ -42,7 +42,7 @@ The full window remains local. Before enabling target selection, audit the remai
 
 ## Verification
 
-Use the [baseline build and isolation wrapper](LOCAL_REGRESSION.md#additional-network-isolation). The source and proxy now run under `QAbstractItemModelTester` during both fake and local changes. The test executable remains part of the same 24 CTest entries.
+Use the [baseline build and isolation wrapper](LOCAL_REGRESSION.md#additional-network-isolation). The source and proxy now run under `QAbstractItemModelTester` during both fake and local changes. The M2 suite kept the same 24 CTest entries.
 
 | Scenario | Assertions |
 | --- | --- |
@@ -51,7 +51,7 @@ Use the [baseline build and isolation wrapper](LOCAL_REGRESSION.md#additional-ne
 | Restored local session | Compare types and values of all 38 underlying roles with the live getters. Check alternate sort values, representative display strings, detail selection, category and tag edits, and start and stop signals. Change the filter during the real removal dialog and check that only the original row disappears and its content survives restart. |
 | Linux application services | A temporary watched folder supplies a private torrent. A Qt loopback server supplies a ten-byte web seed, an RSS article and a second torrent. A temporary RSS rule must add the second torrent. Completion runs only a marker command inside the disposable profile. Verify the bytes, marker, completion log and clean process restart with both stores. |
 
-The offline HTTP fixture exists only in the Linux test process. It never uses the qBittorrent Web API. The production desktop contains no new network client. Native interactive desktop and tray checks, other operating systems and performance measurements remain separate verification work.
+The offline HTTP fixture exists only in the Linux test process. It never uses the qBittorrent Web API. M2 added no production network client. [M3](REMOTE_CONNECTIONS.md) adds a separate outbound client. Native interactive desktop and tray checks, other operating systems and performance measurements remain separate verification work.
 
 ## Local build record
 
