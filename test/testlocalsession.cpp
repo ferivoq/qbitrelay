@@ -45,7 +45,12 @@
 #ifndef DISABLE_GUI
 #include <QAbstractItemModelTester>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QTabBar>
+#include <QTableView>
 #include <QItemSelectionModel>
 #include <QScopeGuard>
 #endif
@@ -61,7 +66,10 @@
 #include "base/profile.h"
 #include "base/settingsstorage.h"
 #ifndef DISABLE_GUI
+#include "desktop/connection.h"
 #include "gui/localtransferfeed.h"
+#include "gui/remotedetails.h"
+#include "gui/sessionpanel.h"
 #include "gui/transferlistfilters/categoryfiltermodel.h"
 #include "gui/transferlistfilters/statusfilterwidget.h"
 #include "gui/transferlistfilters/tagfiltermodel.h"
@@ -72,6 +80,7 @@
 #include "gui/transferlistsortmodel.h"
 #include "gui/transferlistwidget.h"
 #include "gui/uithememanager.h"
+#include "remotehttpserver.h"
 #endif
 
 using namespace BitTorrent;
@@ -269,6 +278,174 @@ namespace
     private:
         LocalProfile m_profile;
     };
+
+#ifndef DISABLE_GUI
+    void checkSwitching(LocalTransferFeed &feed, Torrent *torrent)
+    {
+        const auto localCount = feed.rows().size();
+        RemoteHttpServer a;
+        RemoteHttpServer b;
+        RemoteHttpServer rejected;
+        QVERIFY(a.listen(QHostAddress::LocalHost));
+        QVERIFY(b.listen(QHostAddress::LocalHost));
+        QVERIFY(rejected.listen(QHostAddress::LocalHost));
+        const auto key = torrent->id().toString().toLatin1();
+        const auto frame = [&key](const QByteArray &name)
+        {
+            return "{\"rid\":17,\"full_update\":true,\"server_state\":{\"refresh_interval\":5000},\"torrents\":{\"" + key
+                    + "\":{\"name\":\"" + name + "\",\"state\":\"stoppedDL\",\"category\":\"Media/Film\",\"tags\":\"preview\","
+                    + "\"save_path\":\"Z:/remote\",\"progress\":0.5}},\"trackers\":{\"https://tracker.invalid/path\":[\"" + key + "\"]}}";
+        };
+        a.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("First")},
+                {200, "{\"save_path\":\"old\"}", {}, 750}};
+        b.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("Second")},
+                {200, "{\"save_path\":\"new\"}"}, {200, "[{\"name\":\"file.bin\",\"size\":10}]"},
+                {200, "[{\"url\":\"https://tracker.invalid/path\",\"status\":2}]"},
+                {200, "{\"full_update\":true,\"rid\":88,\"peers\":{\"one\":{\"ip\":\"127.0.0.1\",\"client\":\"sample\"}}}"},
+                {200, "[{\"url\":\"https://seed.invalid/path\"}]"}, {200, "[0,0,1,2]"},
+                {404}, {200, "{\"rid\":18,\"torrents_removed\":[\"" + key + "\"]}"}, {403}};
+        rejected.responses = {{200, "Fails."}};
+
+        Remote::MemorySecrets secrets;
+        Remote::ProfileStore profiles {specialFolderLocation(SpecialFolder::Config).data(), secrets};
+        QVERIFY(profiles.load());
+        for (const auto *server : {&a, &b, &rejected})
+        {
+            Remote::ServerProfile profile;
+            profile.id = QUuid::createUuid();
+            profile.label = QString::number(server->serverPort());
+            profile.endpoint = server->endpoint(u"prefix/"_s);
+            if (server == &rejected)
+                profile.username = u"fixture"_s;
+            else
+                profile.authentication = Remote::Authentication::Anonymous;
+            QVERIFY(profiles.save(profile));
+        }
+
+        auto *local = new TransferListWidget(nullptr, nullptr, feed);
+        SessionPanel panel {nullptr, local, nullptr};
+        panel.resize(1100, 700);
+        panel.show();
+        auto *selector = panel.findChild<QComboBox *>(u"sessionSelector"_s);
+        auto *status = panel.findChild<QLabel *>(u"sessionStatus"_s);
+        auto *notice = panel.findChild<QLabel *>(u"sessionNotice"_s);
+        QVERIFY(selector && status && notice);
+        QSignalSpy switches {&panel, &SessionPanel::bindingChanged};
+        QCOMPARE(selector->count(), 4);
+        QCOMPARE(selector->currentIndex(), 0);
+        QVERIFY(local->isVisible());
+        QDialog dialog;
+        dialog.show();
+        selector->activated(1);
+        QCOMPARE(a.requests.size(), 0);
+        QVERIFY(notice->isVisible());
+        dialog.hide();
+        selector->activated(1);
+        QTRY_COMPARE(switches.size(), 1);
+        QVERIFY(!local->isVisible());
+        QVERIFY(!local->isEnabled());
+        auto *first = panel.remoteList();
+        QVERIFY(first && first->isVisible() && !first->isLocal());
+        QCOMPARE(first->feed().rows().first().name, u"First"_s);
+        QCOMPARE(first->model()->index(0, TransferListModel::TR_PRIVATE).data().toString(), u"Unavailable"_s);
+        QCOMPARE(first->feed().counts().statuses[TorrentFilter::Stopped], 1);
+        QCOMPARE(first->feed().counts().statuses[TorrentFilter::Downloading], 1);
+        QCOMPARE(first->feed().rows().first().savePathDisplay, u"Z:/remote"_s);
+        QVERIFY(first->feed().categories().contains(u"Media"_s));
+        QVERIFY(first->feed().tags().contains(Tag(u"preview"_s)));
+        QCOMPARE(first->feed().rows().first().trackers.size(), 1);
+        QVERIFY(status->text().contains(u"Updated"));
+        QVERIFY(!notice->isVisible());
+        const auto target = first->feed().target(0);
+        QCOMPARE(target.id, torrent->id());
+        QVERIFY(!feed.contains(target));
+        QVERIFY(!first->feed().dispatch(TransferAction::RemoveWithContent, {target}));
+        selector->activated(3);
+        QTRY_VERIFY(panel.findChild<QDialog *>());
+        auto *password = panel.findChild<QDialog *>();
+        password->findChild<QLineEdit *>()->setText(u"invalid"_s);
+        password->accept();
+        QTRY_VERIFY(notice->text().contains(u"Login failed"));
+        QCOMPARE(panel.remoteList(), first);
+        QCOMPARE(selector->currentIndex(), 1);
+        first->setCurrentIndex(first->model()->index(0, TransferListModel::TR_NAME));
+        first->selectAll();
+        QTRY_COMPARE(a.requests.size(), 4);
+        first->stopSelectedTorrents();
+        first->pauseSession();
+        first->openSelectedTorrentsFolder();
+        QTest::keyClick(first, Qt::Key_Delete);
+        QTest::keyClick(first, Qt::Key_Return);
+        QVERIFY(torrent->isRunning());
+        QVERIFY(!Session::instance()->isPaused());
+        selector->activated(2);
+        QTRY_COMPARE(switches.size(), 2);
+        auto *second = panel.remoteList();
+        QVERIFY(second);
+        QCOMPARE(second->feed().rows().first().name, u"Second"_s);
+        QVERIFY(!second->feed().contains(target));
+        second->setCurrentIndex(second->model()->index(0, TransferListModel::TR_NAME));
+        second->selectAll();
+        auto *details = panel.findChild<RemoteDetails *>();
+        QVERIFY(details);
+        auto *tabs = details->findChild<QTabBar *>();
+        auto *table = details->findChild<QTableView *>();
+        QVERIFY(tabs && table);
+        const auto cell = [table](const int col = 0) { return table->model()->index(0, col).data().toString(); };
+        QTRY_COMPARE(cell(1), u"new"_s);
+        QTest::qWait(800);
+        QCOMPARE(cell(1), u"new"_s);
+        tabs->setCurrentIndex(1);
+        QTRY_COMPARE(cell(), u"file.bin"_s);
+        tabs->setCurrentIndex(2);
+        QTRY_COMPARE(cell(), u"tracker.invalid"_s);
+        tabs->setCurrentIndex(3);
+        QTRY_COMPARE(cell(), u"127.0.0.1"_s);
+        QVERIFY(b.requests.last().line.contains("&rid=0 "));
+        tabs->setCurrentIndex(4);
+        QTRY_COMPARE(cell(), u"seed.invalid"_s);
+        tabs->setCurrentIndex(5);
+        QTRY_COMPARE(table->model()->rowCount(), 3);
+        tabs->setCurrentIndex(3);
+        QTRY_COMPARE(b.requests.size(), 10);
+        QVERIFY(b.requests.last().line.contains("&rid=0 "));
+        QTRY_COMPARE(details->findChild<QLabel *>()->text(), u"Unavailable"_s);
+
+        auto *connection = panel.findChild<Remote::Connection *>();
+        QVERIFY(connection);
+        connection->refresh();
+        QTRY_COMPARE(second->feed().rows().size(), 0);
+        QCOMPARE(second->feed().counts().statuses[TorrentFilter::All], 0);
+        QTRY_VERIFY(!table->isVisible());
+        connection->refresh();
+        QTRY_VERIFY(status->text().contains(u"Stale"));
+        QVERIFY(!second->isEnabled());
+        selector->activated(0);
+        QCOMPARE(switches.size(), 3);
+        QVERIFY(local->isEnabled() && local->isVisible());
+        QVERIFY(!panel.remoteList());
+        QCOMPARE(feed.rows().size(), localCount);
+        QVERIFY(torrent->isRunning());
+        QCOMPARE(rejected.requests.size(), 1);
+        QVERIFY(rejected.requests.first().line.startsWith("POST /prefix/api/v2/auth/login "));
+        for (const auto *server : {&a, &b})
+        {
+            for (const auto &request : server->requests)
+            {
+                QVERIFY(request.line.startsWith("GET /prefix/api/v2/"));
+                QVERIFY(request.body.isEmpty());
+            }
+        }
+
+        a.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("Late"), {}, 1500}};
+        selector->activated(1);
+        QTRY_COMPARE(a.requests.size(), 7);
+        QSignalSpy drained {&panel, &SessionPanel::drained};
+        QVERIFY(!panel.shutdown());
+        QTRY_COMPARE(drained.size(), 1);
+        QCOMPARE(switches.size(), 3);
+    }
+#endif
 }
 
 class TestLocalSession final : public QObject
@@ -603,6 +780,12 @@ private slots:
             QVERIFY(torrent->isRunning());
             QTRY_COMPARE_WITH_TIMEOUT(torrent->state(), TorrentState::StalledUploading, 10000);
 #ifndef DISABLE_GUI
+            checkSwitching(feed, torrent);
+            if (QTest::currentTestFailed())
+                return;
+            QCOMPARE(stopped.size(), 0);
+            QVERIFY(torrent->isRunning());
+            QCOMPARE(feed.resolve(target), torrent);
             proxy.setStatusFilter(TorrentFilter::Running);
             QCOMPARE(proxy.rowCount(), 1);
             QVERIFY(selection.hasSelection());

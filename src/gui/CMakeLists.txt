@@ -67,6 +67,9 @@ add_library(qbt_gui STATIC
     ipsubnetwhitelistoptionsdialog.h
     lineedit.h
     localtransferfeed.h
+    remotetransferfeed.h
+    remotedetails.h
+    sessionpanel.h
     log/logfiltermodel.h
     log/loglistview.h
     log/logmodel.h
@@ -175,6 +178,9 @@ add_library(qbt_gui STATIC
     ipsubnetwhitelistoptionsdialog.cpp
     lineedit.cpp
     localtransferfeed.cpp
+    remotetransferfeed.cpp
+    remotedetails.cpp
+    sessionpanel.cpp
     log/logfiltermodel.cpp
     log/loglistview.cpp
     log/logmodel.cpp

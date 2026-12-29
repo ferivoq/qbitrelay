@@ -92,6 +92,7 @@ TransferListModel::TransferListModel(TransferFeed &feed, QObject *parent)
     : QAbstractListModel {parent}
     , m_feed {feed}
     , m_statusStrings {
+        {BitTorrent::TorrentState::Unknown, tr("Unknown")},
         {BitTorrent::TorrentState::Downloading, tr("Downloading")},
         {BitTorrent::TorrentState::StalledDownloading, tr("Stalled", "Torrent is waiting for download to begin")},
         {BitTorrent::TorrentState::DownloadingMetadata, tr("Downloading metadata", "Used when loading a magnet link")},
@@ -257,6 +258,9 @@ QVariant TransferListModel::headerData(const int section, const Qt::Orientation 
 
 QString TransferListModel::displayValue(const TransferRow *torrent, const int column) const
 {
+    if (torrent->unavailableColumns[column])
+        return tr("Unavailable");
+
     bool hideValues = false;
     if (m_hideZeroValuesMode == HideZeroValuesMode::Always)
         hideValues = true;
@@ -353,7 +357,7 @@ QString TransferListModel::displayValue(const TransferRow *torrent, const int co
 
     const auto statusString = [this](const BitTorrent::TorrentState state, const QString &errorMessage) -> QString
     {
-        return (state == BitTorrent::TorrentState::Error)
+        return (state == BitTorrent::TorrentState::Error) && !errorMessage.isEmpty()
                    ? m_statusStrings[state] + u": " + errorMessage
                    : m_statusStrings[state];
     };
@@ -586,7 +590,10 @@ QVariant TransferListModel::data(const QModelIndex &index, const int role) const
         case TR_DOWNLOAD_PATH:
         case TR_INFOHASH_V1:
         case TR_INFOHASH_V2:
-            return displayValue(torrent, index.column());
+        {
+            const QString text = displayValue(torrent, index.column());
+            return text.contains(u'<') ? (u"<qt>"_s + text.toHtmlEscaped() + u"</qt>"_s) : text;
+        }
         }
         break;
     case Qt::TextAlignmentRole:

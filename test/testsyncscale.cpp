@@ -45,7 +45,7 @@
 #include "base/profile.h"
 #include "base/settingsstorage.h"
 #include "desktop/connection.h"
-#include "gui/transferfeed.h"
+#include "gui/remotetransferfeed.h"
 #include "gui/transferlistmodel.h"
 #include "gui/transferlistsortmodel.h"
 #include "gui/transferlistwidget.h"
@@ -110,50 +110,14 @@ namespace
         return QJsonDocument(data).toJson(QJsonDocument::Compact);
     }
 
-    // Test only the columns exercised by the workload. Production binding belongs to M5.
-    class ScaleFeed final : public TransferFeed
-    {
-    public:
-        QStringList categories() const override { return {CATEGORY}; }
-        TagSet tags() const override { return {}; }
-        bool supports(TransferAction) const override { return false; }
-
-        void apply(const MainDataUpdate &change)
-        {
-            QSet<BitTorrent::TorrentID> removed;
-            for (const QString &key : change.removedTorrents)
-                removed.insert(BitTorrent::TorrentID::fromString(key));
-            removeBatch(removed);
-            QList<TransferRow> rows;
-            rows.reserve(change.torrents.size());
-            for (const auto &[key, data] : change.torrents.asKeyValueRange())
-            {
-                TransferRow row;
-                row.id = BitTorrent::TorrentID::fromString(key);
-                row.name = data.name.value();
-                row.state = BitTorrent::TorrentState::Downloading;
-                row.statuses.set(TorrentFilter::All);
-                row.category = data.category.value();
-                row.downloadPayloadRate = static_cast<int>(data.downloadSpeed.value());
-                row.wantedSize = data.size.value();
-                row.totalSize = data.totalSize.value();
-                row.progress = data.progress.value();
-                rows.append(std::move(row));
-            }
-            upsert(std::move(rows));
-        }
-
-    private:
-        bool execute(TransferAction, const QList<TransferTarget> &, const QString &) override { return false; }
-    };
-
     struct Table
     {
-        ScaleFeed feed;
-        TransferListWidget view {nullptr, nullptr, feed};
+        std::unique_ptr<RemoteTransferFeed> feed;
+        TransferListWidget view {nullptr, nullptr, *feed};
         TransferListSortModel *proxy = qobject_cast<TransferListSortModel *>(view.model());
 
-        Table()
+        explicit Table(std::unique_ptr<RemoteTransferFeed> source)
+            : feed {std::move(source)}
         {
             proxy->setCategoryFilter(CATEGORY);
             view.sortByColumn(TransferListModel::TR_DLSPEED, Qt::DescendingOrder);
@@ -225,6 +189,7 @@ private slots:
         const ServerProfile profile {QUuid::createUuid(), u"Scale"_s, server.endpoint(), {}, Authentication::Anonymous};
         QVERIFY(profiles.save(profile));
         std::unique_ptr<Table> table;
+        std::unique_ptr<RemoteTransferFeed> replacement;
         int step = 0;
         int resets = 0;
         QList<double> batches;
@@ -248,35 +213,41 @@ private slots:
             timer.start();
             QTimer::singleShot(0, &connection, [&, timer] { eventLags.append(millis(timer)); });
             if (update.full)
+                replacement = std::make_unique<RemoteTransferFeed>();
+            auto *feed = update.full ? replacement.get() : table->feed.get();
+            connect(feed, &RemoteTransferFeed::applied, &connection, [&, timer, token, full = update.full]
             {
-                const QPointer<TransferListModel> previous = table ? table->view.getSourceModel() : nullptr;
-                table = std::make_unique<Table>();
-                QVERIFY(!previous);
-                connect(table->view.getSourceModel(), &QAbstractItemModel::modelReset, this, [&resets] { ++resets; });
-            }
-            table->feed.apply(update);
-            const int count = rows - ((step > steps + 1) ? std::min(rows / 10, 100) : 0);
-            QCOMPARE(table->view.getSourceModel()->rowCount(), count);
-            QCOMPARE(table->proxy->rowCount(), count / 2);
-            batches.append(millis(timer));
-            if (update.full)
-                table->view.viewport()->repaint();
-            delivery.append(millis(sent));
-            if (step == steps + 2)
-            {
-                int previous = std::numeric_limits<int>::max();
-                for (int i = 0; i < table->proxy->rowCount(); ++i)
+                if (full)
                 {
-                    const auto index = table->proxy->index(i, TransferListModel::TR_DLSPEED);
-                    const int speed = index.data(TransferListModel::UnderlyingDataRole).toInt();
-                    QVERIFY(speed < previous);
-                    previous = speed;
+                    const QPointer<TransferListModel> previous = table ? table->view.getSourceModel() : nullptr;
+                    table = std::make_unique<Table>(std::move(replacement));
+                    QVERIFY(!previous);
+                    connect(table->view.getSourceModel(), &QAbstractItemModel::modelReset, this, [&resets] { ++resets; });
                 }
-            }
-            ++step;
-            connection.acknowledge(token, true);
-            if ((step < steps + 4) && (!paced || (step > steps)))
-                connection.refresh();
+                const int count = rows - ((step > steps + 1) ? std::min(rows / 10, 100) : 0);
+                QCOMPARE(table->view.getSourceModel()->rowCount(), count);
+                QCOMPARE(table->proxy->rowCount(), count / 2);
+                batches.append(millis(timer));
+                if (full)
+                    table->view.viewport()->repaint();
+                delivery.append(millis(sent));
+                if (step == steps + 2)
+                {
+                    int previous = std::numeric_limits<int>::max();
+                    for (int i = 0; i < table->proxy->rowCount(); ++i)
+                    {
+                        const auto index = table->proxy->index(i, TransferListModel::TR_DLSPEED);
+                        const int speed = index.data(TransferListModel::UnderlyingDataRole).toInt();
+                        QVERIFY(speed < previous);
+                        previous = speed;
+                    }
+                }
+                ++step;
+                connection.acknowledge(token, true);
+                if ((step < steps + 4) && (!paced || (step > steps)))
+                    connection.refresh();
+            }, Qt::SingleShotConnection);
+            feed->apply(update);
         });
 
         QElapsedTimer duration;

@@ -51,4 +51,6 @@ private:
     void refresh();
     void updateTexts();
     void hideZeroItems();
+
+    const bool m_local;
 };

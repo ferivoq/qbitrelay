@@ -100,6 +100,7 @@
 #include "trackerlist/trackerlistwidget.h"
 #include "transferlistfilterswidget.h"
 #include "transferlistmodel.h"
+#include "sessionpanel.h"
 #include "transferlistwidget.h"
 #include "ui_mainwindow.h"
 #include "uithememanager.h"
@@ -305,7 +306,10 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     m_ui->centralWidgetLayout->addSpacing(8);
 #endif
 
-    m_ui->centralWidgetLayout->addWidget(m_tabs);
+    m_sessions = new SessionPanel(app, m_tabs, this);
+    m_ui->centralWidgetLayout->addWidget(m_sessions);
+    connect(m_sessions, &SessionPanel::bindingChanged, this, &MainWindow::updateSessionActions);
+    connect(m_sessions, &SessionPanel::drained, this, [] { QCoreApplication::exit(); });
 
     m_queueSeparator = m_ui->toolBar->insertSeparator(m_ui->actionTopQueuePos);
     m_queueSeparatorMenu = m_ui->menuEdit->insertSeparator(m_ui->actionTopQueuePos);
@@ -331,17 +335,25 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     }
 #endif // Q_OS_MACOS
 
-    // Transfer list slots
-    connect(m_ui->actionStart, &QAction::triggered, m_transferListWidget, &TransferListWidget::startSelectedTorrents);
-    connect(m_ui->actionStop, &QAction::triggered, m_transferListWidget, &TransferListWidget::stopSelectedTorrents);
-    connect(m_ui->actionPauseSession, &QAction::triggered, m_transferListWidget, &TransferListWidget::pauseSession);
-    connect(m_ui->actionResumeSession, &QAction::triggered, m_transferListWidget, &TransferListWidget::resumeSession);
-    connect(m_ui->actionOpenDestinationFolder, &QAction::triggered, m_transferListWidget, &TransferListWidget::openSelectedTorrentsFolder);
-    connect(m_ui->actionDelete, &QAction::triggered, m_transferListWidget, &TransferListWidget::softDeleteSelectedTorrents);
-    connect(m_ui->actionTopQueuePos, &QAction::triggered, m_transferListWidget, &TransferListWidget::topQueuePosSelectedTorrents);
-    connect(m_ui->actionIncreaseQueuePos, &QAction::triggered, m_transferListWidget, &TransferListWidget::increaseQueuePosSelectedTorrents);
-    connect(m_ui->actionDecreaseQueuePos, &QAction::triggered, m_transferListWidget, &TransferListWidget::decreaseQueuePosSelectedTorrents);
-    connect(m_ui->actionBottomQueuePos, &QAction::triggered, m_transferListWidget, &TransferListWidget::bottomQueuePosSelectedTorrents);
+    // Resolve the target at dispatch, including actions shared by the tray and toolbar.
+    const auto bindTransferAction = [this](QAction *action, void (TransferListWidget::*method)())
+    {
+        connect(action, &QAction::triggered, this, [this, method]
+        {
+            if (m_sessions->isEnabled())
+                (transferListWidget()->*method)();
+        });
+    };
+    bindTransferAction(m_ui->actionStart, &TransferListWidget::startSelectedTorrents);
+    bindTransferAction(m_ui->actionStop, &TransferListWidget::stopSelectedTorrents);
+    bindTransferAction(m_ui->actionPauseSession, &TransferListWidget::pauseSession);
+    bindTransferAction(m_ui->actionResumeSession, &TransferListWidget::resumeSession);
+    bindTransferAction(m_ui->actionOpenDestinationFolder, &TransferListWidget::openSelectedTorrentsFolder);
+    bindTransferAction(m_ui->actionDelete, &TransferListWidget::softDeleteSelectedTorrents);
+    bindTransferAction(m_ui->actionTopQueuePos, &TransferListWidget::topQueuePosSelectedTorrents);
+    bindTransferAction(m_ui->actionIncreaseQueuePos, &TransferListWidget::increaseQueuePosSelectedTorrents);
+    bindTransferAction(m_ui->actionDecreaseQueuePos, &TransferListWidget::decreaseQueuePosSelectedTorrents);
+    bindTransferAction(m_ui->actionBottomQueuePos, &TransferListWidget::bottomQueuePosSelectedTorrents);
     connect(m_ui->actionMinimize, &QAction::triggered, this, &MainWindow::minimizeWindow);
     connect(m_ui->actionUseAlternativeSpeedLimits, &QAction::triggered, this, &MainWindow::toggleAlternativeSpeeds);
 
@@ -899,6 +911,9 @@ void MainWindow::cleanup()
         m_programUpdateTimer->stop();
 #endif
 
+    delete m_sessions;
+    m_sessions = nullptr;
+
     // remove all child widgets
     while (auto *w = findChild<QWidget *>())
         delete w;
@@ -981,11 +996,17 @@ void MainWindow::createKeyboardShortcuts()
 // Keyboard shortcuts slots
 void MainWindow::displayTransferTab() const
 {
+    if (m_sessions && m_sessions->remoteList())
+        return;
+
     m_tabs->setCurrentWidget(m_splitter);
 }
 
 void MainWindow::displaySearchTab()
 {
+    if (m_sessions && m_sessions->remoteList())
+        return;
+
     if (!m_searchWidget)
     {
         m_ui->actionSearchWidget->setChecked(true);
@@ -997,6 +1018,9 @@ void MainWindow::displaySearchTab()
 
 void MainWindow::displayRSSTab()
 {
+    if (m_sessions && m_sessions->remoteList())
+        return;
+
     if (!m_rssWidget)
     {
         m_ui->actionRSSReader->setChecked(true);
@@ -1008,6 +1032,9 @@ void MainWindow::displayRSSTab()
 
 void MainWindow::displayExecutionLogTab()
 {
+    if (m_sessions && m_sessions->remoteList())
+        return;
+
     if (!m_executionLog)
     {
         m_ui->actionExecutionLogs->setChecked(true);
@@ -1021,6 +1048,9 @@ void MainWindow::displayExecutionLogTab()
 
 void MainWindow::on_actionSetGlobalSpeedLimits_triggered()
 {
+    if (m_sessions && m_sessions->remoteList())
+        return;
+
     auto *dialog = new SpeedLimitDialog {this};
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->open();
@@ -1053,6 +1083,8 @@ QWidget *MainWindow::currentTabWidget() const
 {
     if (isMinimized() || !isVisible())
         return nullptr;
+    if (m_sessions && m_sessions->remoteList())
+        return m_sessions->remoteList();
     if (m_tabs->currentIndex() == 0)
         return m_transferListWidget;
     return m_tabs->currentWidget();
@@ -1060,6 +1092,8 @@ QWidget *MainWindow::currentTabWidget() const
 
 TransferListWidget *MainWindow::transferListWidget() const
 {
+    if (m_sessions && m_sessions->remoteList())
+        return m_sessions->remoteList();
     return m_transferListWidget;
 }
 
@@ -1187,7 +1221,7 @@ void MainWindow::showEvent(QShowEvent *e)
 
 void MainWindow::keyPressEvent(QKeyEvent *event)
 {
-    if (event->matches(QKeySequence::Paste))
+    if (!m_sessions->remoteList() && event->matches(QKeySequence::Paste))
     {
         const QMimeData *mimeData = QGuiApplication::clipboard()->mimeData();
         if (mimeData->hasText())
@@ -1269,6 +1303,12 @@ void MainWindow::closeEvent(QCloseEvent *e)
     }
 
     // Accept exit
+    if (!m_sessions->shutdown())
+    {
+        e->ignore();
+        hide();
+        return;
+    }
     e->accept();
     qApp->exit();
 }
@@ -1276,6 +1316,9 @@ void MainWindow::closeEvent(QCloseEvent *e)
 // Display window to create a torrent
 void MainWindow::on_actionCreateTorrent_triggered()
 {
+    if (m_sessions && m_sessions->remoteList())
+        return;
+
     createTorrentTriggered({});
 }
 
@@ -1351,6 +1394,9 @@ bool MainWindow::event(QEvent *e)
 // torrents to download list
 void MainWindow::on_actionOpen_triggered()
 {
+    if (m_sessions && m_sessions->remoteList())
+        return;
+
     Preferences *const pref = Preferences::instance();
     // Open File Open Dialog
     // Note: it is possible to select more than one file
@@ -1538,6 +1584,9 @@ void MainWindow::reloadTorrentStats(const QList<BitTorrent::Torrent *> &torrents
 
 void MainWindow::downloadFromURLList(const QStringList &urlList)
 {
+    if (m_sessions && m_sessions->remoteList())
+        return;
+
     for (const QString &url : urlList)
         app()->addTorrentManager()->addTorrent(url);
 }
@@ -1694,6 +1743,9 @@ void MainWindow::on_actionSearchWidget_triggered()
 // an url
 void MainWindow::on_actionDownloadFromURL_triggered()
 {
+    if (m_sessions && m_sessions->remoteList())
+        return;
+
     if (!m_downloadFromURLDialog)
     {
         m_downloadFromURLDialog = new DownloadFromURLDialog(this);
@@ -1761,6 +1813,9 @@ void MainWindow::handleUpdateCheckFinished(ProgramUpdater *updater, const bool i
 
 void MainWindow::toggleAlternativeSpeeds()
 {
+    if (m_sessions && m_sessions->remoteList())
+        return;
+
     BitTorrent::Session *const session = BitTorrent::Session::instance();
     session->setAltGlobalSpeedLimitEnabled(!session->isAltGlobalSpeedLimitEnabled());
 }
@@ -1894,8 +1949,53 @@ void MainWindow::applyTransferListFilter()
     m_transferListWidget->applyFilter(m_columnFilterEdit->text(), m_columnFilterComboBox->currentData().value<TransferListModel::Column>());
 }
 
+void MainWindow::updateSessionActions()
+{
+    const bool remote = m_sessions->remoteList();
+    if (remote)
+    {
+        const QList<QAction *> actions
+        {
+            m_ui->actionOpen, m_ui->actionDownloadFromURL, m_ui->actionCreateTorrent, m_ui->actionOptions,
+            m_ui->actionStart, m_ui->actionStop, m_ui->actionPauseSession, m_ui->actionResumeSession,
+            m_ui->actionOpenDestinationFolder, m_ui->actionDelete, m_ui->actionTopQueuePos, m_ui->actionBottomQueuePos,
+            m_ui->actionIncreaseQueuePos, m_ui->actionDecreaseQueuePos, m_ui->actionSetGlobalSpeedLimits,
+            m_ui->actionUseAlternativeSpeedLimits, m_ui->actionStatistics, m_ui->actionSearchWidget, m_ui->actionRSSReader,
+            m_ui->actionExecutionLogs, m_ui->actionShowStatusbar, m_ui->actionShowFiltersSidebar, m_ui->actionSpeedInTitleBar,
+            m_ui->actionManageCookies, m_ui->actionManagePlugins, m_ui->menuPlugins->menuAction(),
+            m_ui->actionAutoExit, m_ui->actionAutoShutdown, m_ui->actionAutoReboot, m_ui->actionAutoShutdownDisabled,
+            m_ui->actionAutoSuspend, m_ui->actionAutoHibernate
+        };
+        for (auto *action : actions)
+        {
+            if (action->isEnabled())
+            {
+                m_suspendedActions.append(action);
+                action->setEnabled(false);
+            }
+        }
+        m_columnFilterAction->setVisible(false);
+    }
+    else
+    {
+        for (auto *action : std::as_const(m_suspendedActions))
+            action->setEnabled(true);
+        m_suspendedActions.clear();
+        tabChanged(m_tabs->currentIndex());
+    }
+    if (m_statusBar)
+        m_statusBar->setVisible(!remote);
+    loadSessionStats();
+}
+
 void MainWindow::refreshWindowTitle()
 {
+    if (m_sessions && m_sessions->remoteList())
+    {
+        setWindowTitle(m_sessions->remoteTitle() + u" — " + m_windowTitle);
+        return;
+    }
+
     const auto *btSession = BitTorrent::Session::instance();
     if (btSession->isPaused())
     {
@@ -1919,6 +2019,12 @@ void MainWindow::refreshWindowTitle()
 
 void MainWindow::refreshTrayIconTooltip()
 {
+    if (m_sessions && m_sessions->remoteList())
+    {
+        app()->desktopIntegration()->setToolTip(m_sessions->remoteTitle());
+        return;
+    }
+
     const auto *btSession = BitTorrent::Session::instance();
     if (!btSession->isPaused())
     {

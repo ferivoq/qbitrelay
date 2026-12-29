@@ -56,6 +56,7 @@ class ProgramUpdater;
 class PropertiesWidget;
 class RSSWidget;
 class SearchWidget;
+class SessionPanel;
 class StatsDialog;
 class StatusBar;
 class TorrentCreatorDialog;
@@ -205,6 +206,7 @@ private:
     void showStatusBar(bool show);
     void showFiltersSidebar(bool show);
     void applyTransferListFilter();
+    void updateSessionActions();
     void refreshWindowTitle();
     void refreshTrayIconTooltip();
 
@@ -229,6 +231,8 @@ private:
 
     QFileSystemWatcher *m_executableWatcher = nullptr;
     // GUI related
+    SessionPanel *m_sessions = nullptr;
+    QList<QAction *> m_suspendedActions;
     QPointer<QTabWidget> m_tabs;
     QPointer<StatusBar> m_statusBar;
     QPointer<OptionsDialog> m_options;

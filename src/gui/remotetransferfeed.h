@@ -1,0 +1,69 @@
+/*
+ * qBitRelay remote desktop
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ *
+ * In addition, as a special exception, the copyright holders give permission to
+ * link this program with the OpenSSL project's "OpenSSL" library (or with
+ * modified versions of it that use the same license as the "OpenSSL" library),
+ * and distribute the linked executables. You must obey the GNU General Public
+ * License in all respects for all of the code used other than "OpenSSL".  If you
+ * modify file(s), you may extend this exception to your version of the file(s),
+ * but you are not obligated to do so. If you do not wish to do so, delete this
+ * exception statement from your version.
+ */
+
+#pragma once
+
+#include "desktop/maindata.h"
+#include "transferfeed.h"
+
+class RemoteTransferFeed final : public TransferFeed
+{
+    Q_OBJECT
+    Q_DISABLE_COPY_MOVE(RemoteTransferFeed)
+
+public:
+    using TransferFeed::TransferFeed;
+
+    QStringList categories() const override { return m_categories.keys(); }
+    TagSet tags() const override;
+    bool supports(TransferAction) const override { return false; }
+    void apply(const Remote::MainDataUpdate &update);
+    const Remote::ServerState &statistics() const { return m_statistics; }
+
+signals:
+    void applied();
+
+private:
+    bool execute(TransferAction, const QList<TransferTarget> &, const QString &) override { return false; }
+    void categoryRef(const QString &category, int delta);
+    void tagRef(const Tag &tag, int delta);
+    void changeRefs(const TransferRow &row, int delta);
+    void updateTrackers(const QString &url, const QSet<QString> &members, QSet<QString> &changed);
+    void applySlice();
+
+    Remote::MainDataUpdate m_pending;
+    Remote::ServerState m_statistics;
+    QStringList m_changed;
+    QHash<QString, QSet<QString>> m_members;
+    QHash<QString, QSet<QString>> m_trackers;
+    QSet<QString> m_reportedCategories;
+    QSet<QString> m_reportedTags;
+    QHash<QString, int> m_categories;
+    QHash<QString, int> m_tags;
+    QSet<QString> m_unusedCategories;
+    QSet<QString> m_unusedTags;
+};

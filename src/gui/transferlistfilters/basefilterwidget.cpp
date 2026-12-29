@@ -29,6 +29,7 @@
 
 #include "basefilterwidget.h"
 
+#include "gui/transferlistwidget.h"
 #include "gui/utils.h"
 
 constexpr int ALL_ROW = 0;
@@ -51,7 +52,8 @@ BaseFilterWidget::BaseFilterWidget(QWidget *parent, TransferListWidget *transfer
 #endif
 
     setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(this, &BaseFilterWidget::customContextMenuRequested, this, &BaseFilterWidget::showMenu);
+    if (transferList->isLocal())
+        connect(this, &BaseFilterWidget::customContextMenuRequested, this, &BaseFilterWidget::showMenu);
     connect(this, &BaseFilterWidget::currentRowChanged, this, &BaseFilterWidget::applyFilter);
 }
 

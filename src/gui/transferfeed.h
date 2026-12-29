@@ -28,6 +28,7 @@
 #pragma once
 
 #include <array>
+#include <bitset>
 
 #include <QDateTime>
 #include <QHash>
@@ -39,6 +40,7 @@
 
 struct TransferRow : TorrentFilter::Values
 {
+    std::bitset<64> unavailableColumns;
     QString name;
     QString error;
     QString currentTracker;
@@ -149,6 +151,11 @@ signals:
     void tagRemoved(const Tag &tag);
 
 protected:
+    const TransferRow *findRow(const BitTorrent::TorrentID &id) const
+    {
+        const auto it = m_index.constFind(id);
+        return (it != m_index.cend()) ? &m_rows.at(it->row) : nullptr;
+    }
     bool hasRow(const BitTorrent::TorrentID &id) const { return m_index.contains(id); }
     void upsert(QList<TransferRow> rows);
     void rekey(const BitTorrent::TorrentID &previous, TransferRow row);

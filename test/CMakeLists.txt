@@ -43,7 +43,7 @@ foreach(testFile ${testFiles})
 endforeach()
 
 if (GUI)
-    target_link_libraries(testlocalsession PRIVATE qbt_gui)
+    target_link_libraries(testlocalsession PRIVATE qbt_gui qbt_desktop OpenSSL::Crypto)
     if (WEBUI)
         target_link_libraries(testlocalsession PRIVATE qbt_webui)
     endif()

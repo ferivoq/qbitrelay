@@ -40,6 +40,7 @@
 
 StatusFilterWidget::StatusFilterWidget(QWidget *parent, TransferListWidget *transferList)
     : BaseFilterWidget(parent, transferList)
+    , m_local {transferList->isLocal()}
 {
     // Add status filters
     auto *all = new QListWidgetItem(this);
@@ -91,7 +92,7 @@ StatusFilterWidget::StatusFilterWidget(QWidget *parent, TransferListWidget *tran
     const Preferences *const pref = Preferences::instance();
     connect(pref, &Preferences::changed, this, &StatusFilterWidget::configure);
 
-    const int storedRow = pref->getTransSelFilter();
+    const int storedRow = m_local ? pref->getTransSelFilter() : 0;
     if (item(((storedRow >= 0) && (storedRow < count())) ? storedRow : 0)->isHidden())
         setCurrentRow(TorrentFilter::All, QItemSelectionModel::SelectCurrent);
     else
@@ -100,7 +101,8 @@ StatusFilterWidget::StatusFilterWidget(QWidget *parent, TransferListWidget *tran
 
 StatusFilterWidget::~StatusFilterWidget()
 {
-    Preferences::instance()->setTransSelFilter(currentRow());
+    if (m_local)
+        Preferences::instance()->setTransSelFilter(currentRow());
 }
 
 QSize StatusFilterWidget::sizeHint() const
