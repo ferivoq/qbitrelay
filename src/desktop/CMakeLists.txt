@@ -7,6 +7,8 @@ add_library(qbt_desktop STATIC
     details.cpp
     maindata.h
     maindata.cpp
+    management.h
+    management.cpp
     profiles.h
     profiles.cpp
 )

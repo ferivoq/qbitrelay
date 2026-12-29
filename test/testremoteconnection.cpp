@@ -26,8 +26,10 @@
  */
 
 #include <QCryptographicHash>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -714,6 +716,266 @@ private slots:
         QCOMPARE(writes, 3);
     }
 
+    void serverPaths()
+    {
+        for (const auto &path : {u"/"_s, u"/media/春 + a&b"_s, u"D:\\"_s, u"d:/downloads/"_s,
+                u"\\\\server\\share"_s, u"//server/share/test"_s})
+            QVERIFY(ServerPath {path}.valid());
+        for (const auto &path : {QString(), u"relative"_s, u"file:///tmp"_s, u"http://example.invalid"_s,
+                u"//"_s, u"//host"_s, u"/dir//file"_s, u"/dir/../data"_s, u"/one\n/two"_s, u"/dir/\u202eexe"_s,
+                u"D:relative"_s, u"C:\\..\\temp"_s, u"\\\\?\\C:\\temp"_s, u"//host/share/.."_s, u"D:/data:stream"_s})
+            QVERIFY(!ServerPath {path}.valid());
+        QCOMPARE(ServerPath {u"/downloads/"_s}.parent(), u"/"_s);
+        QCOMPARE(ServerPath {u"C:\\downloads"_s}.parent(), u"C:\\"_s);
+        QCOMPARE(ServerPath {u"\\\\host\\share\\folder"_s}.parent(), u"\\\\host\\share"_s);
+        QVERIFY(ServerPath {u"\\\\host\\share"_s}.parent().isEmpty());
+        QVERIFY(ServerPath {u"/"_s}.parent().isEmpty());
+        QVERIFY(ServerPath {u"D:/"_s}.parent().isEmpty());
+
+        const ServerPath root {u"Z:\\server"_s};
+        const auto listing = inspectResponse(Query::Directories, R"(["Z:/server/ok","Z:\\server\\test"])", root);
+        QVERIFY(listing.available);
+        QCOMPARE(listing.directories.size(), 2);
+        for (const auto &body : {"{}", "[null]", R"(["Z:/server2/other"])", R"(["Z:/server/deep/child"])", R"(["/local"])"})
+            QVERIFY(!inspectResponse(Query::Directories, body, root).available);
+
+        const auto limits = inspectResponse(Query::Limits,
+                R"({"up_limit":1024,"dl_limit":null,"alt_up_limit":-1,"alt_dl_limit":0.5,"web_ui_port":1024,"autorun_enabled":true})");
+        QCOMPARE(limits.limits.size(), 1);
+        QCOMPARE(limits.limits.value(u"up_limit"_s), 1024);
+        LimitChanges patch {limits.limits, limits.limits};
+        QVERIFY(patch.form().isEmpty());
+        patch.changes[u"up_limit"_s] = 1;
+        QVERIFY(patch.form().isEmpty());
+        patch.changes[u"up_limit"_s] = 0;
+        QVERIFY(!patch.form().isEmpty());
+        patch.baseline.insert(u"web_ui_port"_s, 1024);
+        patch.changes.insert(u"web_ui_port"_s, 2048);
+        QVERIFY(patch.form().isEmpty());
+    }
+
+    void management_data()
+    {
+        QTest::addColumn<Action>("action");
+        QTest::addColumn<QByteArray>("method");
+        QTest::newRow("keep") << Action::Remove << QByteArray("torrents/delete");
+        QTest::newRow("delete") << Action::DeleteFiles << QByteArray("torrents/delete");
+        QTest::newRow("move") << Action::Move << QByteArray("torrents/setLocation");
+        QTest::newRow("category") << Action::SetCategory << QByteArray("torrents/setCategory");
+        QTest::newRow("auto") << Action::SetAutomatic << QByteArray("torrents/setAutoManagement");
+        QTest::newRow("preferences") << Action::SetPreferences << QByteArray("app/setPreferences");
+    }
+
+    void management()
+    {
+        QFETCH(Action, action);
+        QFETCH(QByteArray, method);
+        Fixture f;
+        QVERIFY(f.init());
+        const bool preferences = (action == Action::SetPreferences);
+        const QByteArray first(40, 'a');
+        const QByteArray second(40, 'b');
+        const auto key = QString::fromLatin1(first);
+        const auto other = QString::fromLatin1(second);
+
+        // A server can report a path that happens to exist on the desktop.
+        QFile sentinel(f.root.filePath(u"sample"_s));
+        QVERIFY(sentinel.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        QCOMPARE(sentinel.write("untouched"), 9);
+        sentinel.close();
+        const auto row = [&](const QByteArray &id)
+        {
+            return QJsonObject {{u"hash"_s, QString::fromLatin1(id)}, {u"name"_s, u"sample"_s}, {u"state"_s, u"stoppedDL"_s},
+                {u"save_path"_s, f.root.path()}, {u"content_path"_s, sentinel.fileName()}, {u"download_path"_s, u""_s},
+                {u"added_on"_s, 42}, {u"category"_s, u""_s}, {u"auto_tmm"_s, false}};
+        };
+        const QJsonObject full {{u"rid"_s, 1}, {u"full_update"_s, true},
+            {u"server_state"_s, QJsonObject {{u"refresh_interval"_s, 5000}}},
+            {u"torrents"_s, QJsonObject {{key, row(first)}, {other, row(second)}}}};
+        f.server.responses = {LOGIN, API, APP, {200, QJsonDocument(full).toJson()}};
+        Connection connection {f.profiles, nullptr, {300, 10, 0}};
+        SyncToken committed;
+        Command command {action};
+        connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token, const MainDataUpdate &change)
+        {
+            if (change.full && !preferences)
+            {
+                for (const auto &name : {key, other})
+                {
+                    const auto torrent = change.torrents.value(name);
+                    command.targets.append({name, torrent.incarnation, TorrentReview::from(torrent)});
+                }
+            }
+            committed = token;
+            connection.acknowledge(token, true);
+        });
+        connection.open(f.profile.id, f.password);
+        QTRY_COMPARE(connection.status().state, State::Negotiated);
+        connection.startSync();
+        QTRY_COMPARE(connection.status().state, State::Ready);
+        QVERIFY(connection.inspect(Query::Limits).isNull());
+        connection.setControlsEnabled(true);
+
+        const auto hashes = "hashes=" + first + "%7C" + second;
+        const QByteArray check = preferences ? QByteArray("app/preferences") : ("torrents/info?" + hashes);
+        const QByteArray valid = preferences ? QByteArray(R"({"up_limit":1024,"dl_limit":2048})")
+                : QJsonDocument(QJsonArray {row(first), row(second)}).toJson();
+        QByteArray expected = hashes;
+        if (preferences)
+        {
+            command.limits.baseline = {{u"up_limit"_s, 1024}, {u"dl_limit"_s, 0}};
+            command.limits.changes = {{u"up_limit"_s, 0}};
+            expected = "json=%7B%22up_limit%22%3A0%7D";
+        }
+        else
+        {
+            QCOMPARE(command.targets.size(), 2);
+            QVERIFY(command.targets.first().review);
+            command.reviewed = true;
+            if (action == Action::Move)
+            {
+                command.serverPath = u"\\\\host\\share\\A + B&é"_s;
+                expected += "&location=%5C%5Chost%5Cshare%5CA%20%2B%20B%26%C3%A9";
+            }
+            else if (action == Action::SetAutomatic)
+            {
+                command.value = 1;
+                expected += "&enable=true";
+            }
+            else if (action == Action::SetCategory)
+                expected += "&category=";
+            else
+            {
+                command.confirmedDeletion = (action == Action::DeleteFiles);
+                expected += command.confirmedDeletion ? "&deleteFiles=true" : "&deleteFiles=false";
+            }
+        }
+
+        QSignalSpy results {&connection, &Connection::commandChanged};
+        const auto run = [&](const Command &input, const QList<Response> &replies, const Outcome expectedResult, const bool revoke = false)
+        {
+            const auto before = f.server.requests.size();
+            results.clear();
+            f.server.responses = replies;
+            if (expectedResult == Outcome::Partial)
+                f.server.responses.append({200, R"({"rid":3})"});
+            QVERIFY(connection.submit(committed, input));
+            QVERIFY(!connection.submit(committed, input));
+            if (revoke)
+            {
+                QTRY_COMPARE(f.server.requests.size(), before + 1);
+                connection.invalidateReview();
+            }
+            // Wait directly for completion so a subsequent 500 ms reconciliation
+            // poll cannot race this assertion after a partial result.
+            QVERIFY(results.wait(2000));
+            QCOMPARE(results.size(), 2);
+            const auto result = results.last().first().value<CommandResult>();
+            QCOMPARE(result.outcome, expectedResult);
+            if (expectedResult == Outcome::Partial)
+            {
+                // A scheduled follow-up poll after a partial result must be a read.
+                QTRY_COMPARE(committed.sequence, 3);
+                QCOMPARE(f.server.requests.size(), before + replies.size() + 1);
+                QCOMPARE(f.server.requests.last().line, "GET /proxy/qbt/api/v2/sync/maindata?rid=2 HTTP/1.1");
+            }
+            else
+                QCOMPARE(f.server.requests.size(), before + replies.size());
+            if (!replies.isEmpty())
+                QCOMPARE(f.server.requests.at(before).line, "GET /proxy/qbt/api/v2/" + check + " HTTP/1.1");
+            if (replies.size() > 1)
+            {
+                const auto request = f.server.requests.at(before + 1);
+                QCOMPARE(request.line, "POST /proxy/qbt/api/v2/" + method + " HTTP/1.1");
+                QCOMPARE(request.body, expected);
+                if (expectedResult == Outcome::Partial)
+                    QCOMPARE(f.server.requests.at(before + 2).line, "GET /proxy/qbt/api/v2/sync/maindata?rid=1 HTTP/1.1");
+                if (preferences && (replies.size() == 3))
+                    QCOMPARE(f.server.requests.last().line, "GET /proxy/qbt/api/v2/app/preferences HTTP/1.1");
+            }
+        };
+        auto stale = committed;
+        stale.profileId = QUuid::createUuid();
+        QVERIFY(!connection.submit(stale, command));
+        stale = committed;
+        ++stale.generation;
+        QVERIFY(!connection.submit(stale, command));
+        stale = committed;
+        ++stale.attempt;
+        QVERIFY(!connection.submit(stale, command));
+        if (!preferences)
+        {
+            auto invalid = command;
+            invalid.reviewed = false;
+            run(invalid, {}, Outcome::Invalid);
+            invalid = command;
+            invalid.confirmedDeletion = !command.confirmedDeletion;
+            run(invalid, {}, Outcome::Invalid);
+            invalid = command;
+            invalid.targets.first().incarnation++;
+            run(invalid, {}, Outcome::Invalid);
+            invalid = command;
+            invalid.targets.first().id = u"all"_s;
+            run(invalid, {}, Outcome::Invalid);
+            invalid = command;
+            invalid.targets.first().review->save.text = u"/other"_s;
+            run(invalid, {}, Outcome::Invalid);
+            run(command, {{200, valid, {}, 200}}, Outcome::Invalid, true);
+            auto changed = row(first);
+            changed.insert(u"content_path"_s, u"/different"_s);
+            run(command, {{200, QJsonDocument(QJsonArray {changed, row(second)}).toJson()}}, Outcome::Conflict);
+            run(command, {{200, QJsonDocument(QJsonArray {row(first)}).toJson()}}, Outcome::Conflict);
+            run(command, {{200, QJsonDocument(QJsonArray {row(first), row(first)}).toJson()}}, Outcome::Conflict);
+        }
+        else
+            run(command, {{200, R"({"up_limit":0})"}}, Outcome::Conflict);
+
+        run(command, {{403}}, Outcome::Unavailable);
+        run(command, {{200, valid}, {409}}, Outcome::Rejected);
+        run(command, {{200, valid}, {0}}, Outcome::Unknown);
+        run(command, {{200, valid}, {200, {}, {}, 900}}, Outcome::Unknown);
+        if (preferences)
+        {
+            run(command, {{200, valid}, {204}, {200, valid}}, Outcome::Unknown);
+            run(command, {{200, valid}, {204}, {200, R"({"up_limit":0})"}}, Outcome::Confirmed);
+        }
+        else if ((action == Action::Remove) || (action == Action::DeleteFiles))
+        {
+            run(command, {{200, valid}, {204}, {200, "{\"rid\":2,\"torrents_removed\":[\"" + first + "\"]}"}}, Outcome::Partial);
+            QCOMPARE(results.last().first().value<CommandResult>().unconfirmed, QStringList {other});
+            run(command, {}, Outcome::Invalid);
+        }
+        else if (action == Action::Move)
+        {
+            // A new connection must never inherit an in-flight review.
+            const auto before = f.server.requests.size();
+            f.server.responses = {{200, valid, {}, 200}, {204}};
+            results.clear();
+            QVERIFY(connection.submit(committed, command));
+            QTRY_COMPARE(f.server.requests.size(), before + 1);
+            connection.close();
+            QTRY_COMPARE(results.size(), 2);
+            QCOMPARE(results.last().first().value<CommandResult>().outcome, Outcome::Invalid);
+            QVERIFY(!connection.controlsEnabled());
+            QTRY_COMPARE(f.server.requests.size(), before + 2);
+            QVERIFY(f.server.requests.last().line.startsWith("POST /proxy/qbt/api/v2/auth/logout "));
+        }
+        else if (action == Action::SetAutomatic)
+        {
+            // Even an identical row with the same hash is a different target after removal.
+            f.server.responses = {{200, "{\"rid\":2,\"torrents_removed\":[\"" + first + "\"]}"}};
+            connection.refresh();
+            QTRY_COMPARE(committed.sequence, 2);
+            const QJsonObject replacement {{u"rid"_s, 3}, {u"torrents"_s, QJsonObject {{key, row(first)}}}};
+            f.server.responses = {{200, QJsonDocument(replacement).toJson()}};
+            connection.refresh();
+            QTRY_COMPARE(committed.sequence, 3);
+            run(command, {}, Outcome::Invalid);
+        }
+        QVERIFY(sentinel.open(QIODevice::ReadOnly));
+        QCOMPARE(sentinel.readAll(), "untouched");
+    }
+
     void commandValidation()
     {
         const QVersionNumber api(2, 16, 2);
@@ -1108,7 +1370,7 @@ private slots:
         SyncToken committed;
         quint64 incarnation = 0;
         int frames = 0;
-        QHash<QString, QString> destinations;
+        QHash<QString, TorrentData> current;
         bool haveRow = false;
         bool haveCategory = false;
         connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token, const MainDataUpdate &change)
@@ -1126,7 +1388,9 @@ private slots:
                 haveRow = true;
             }
             for (auto it = change.torrents.cbegin(); it != change.torrents.cend(); ++it)
-                destinations.insert(it.key(), it->savePath.value_or(QString()));
+                current.insert(it.key(), it.value());
+            for (const auto &removed : change.removedTorrents)
+                current.remove(removed);
             haveCategory |= change.categories.contains(u"sample"_s);
             ++frames;
             connection.acknowledge(token, true);
@@ -1192,13 +1456,97 @@ private slots:
         run({Action::UploadTorrent, {}, 0, upload.fileName(), {}, path});
         QVERIFY(upload.exists());
         run({Action::AddMagnet, {}, 0, u"magnet:?xt=urn:btih:"_s + QString(40, u'd'), {}, path});
-        QCOMPARE(destinations.value(QString::fromLatin1(QCryptographicHash::hash(second, QCryptographicHash::Sha1).toHex())), path);
-        QCOMPARE(destinations.value(QString(40, u'd')), path);
+        QCOMPARE(current.value(QString::fromLatin1(QCryptographicHash::hash(second, QCryptographicHash::Sha1).toHex())).savePath.value_or(QString()), path);
+        QCOMPARE(current.value(QString(40, u'd')).savePath.value_or(QString()), path);
         run({Action::QueueDown, targets});
         run({Action::QueueUp, targets});
         run({Action::QueueBottom, targets});
         run({Action::QueueTop, targets});
         run({Action::Recheck, targets}, Outcome::Accepted);
+        QSignalSpy reads {&connection, &Connection::inspected};
+        QVERIFY(!connection.inspect(Query::Limits).isNull());
+        QTRY_COMPARE(reads.size(), 1);
+        auto limits = reads.takeFirst().at(1).value<Inspection>().limits;
+        QCOMPARE(limits.size(), 4);
+        Command settingsChange {Action::SetPreferences};
+        settingsChange.limits.baseline = limits;
+        limits[u"up_limit"_s] = 123 * 1024;
+        settingsChange.limits.changes.insert(u"up_limit"_s, 123 * 1024);
+        run(settingsChange);
+        run(settingsChange, Outcome::Conflict);
+        QVERIFY(!connection.inspect(Query::Limits).isNull());
+        QTRY_COMPARE(reads.size(), 1);
+        QCOMPARE(reads.takeFirst().at(1).value<Inspection>().limits, limits);
+
+        const QString moved = root.filePath(u"moved + files"_s);
+        QVERIFY(QDir().mkpath(moved));
+        QVERIFY(!connection.inspect(Query::Directories, {root.path()}).isNull());
+        QTRY_COMPARE(reads.size(), 1);
+        const auto listing = reads.takeFirst().at(1).value<Inspection>();
+        QVERIFY(listing.available);
+        QVERIFY(listing.directories.contains(moved));
+        QVERIFY(!listing.directories.contains(upload.fileName()));
+
+        // Only fixture-owned files are eligible for removal. Check the actual server
+        // directory independently of a successful response and disappearance from sync.
+        for (const bool removeFiles : {false, true})
+        {
+            const QByteArray name = removeFiles ? "delete.bin" : "retain.bin";
+            const QByteArray metadata = QByteArray(info).replace("sample.bin", name);
+            const auto key = QString::fromLatin1(QCryptographicHash::hash(metadata, QCryptographicHash::Sha1).toHex());
+            const auto content = path + u'/' + QString::fromLatin1(name);
+            const auto destination = moved + u'/' + QString::fromLatin1(name);
+            QVERIFY(QDir().mkpath(path));
+            QFile payload(content);
+            QVERIFY(payload.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+            QCOMPARE(payload.write("local data"), 10);
+            payload.close();
+            QVERIFY(upload.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QVERIFY(upload.write("d4:info" + metadata + "e") > 0);
+            upload.close();
+            run({Action::UploadTorrent, {}, 0, upload.fileName(), {}, path});
+            const auto reviewed = [&](const Action action)
+            {
+                const auto row = current.value(key);
+                Command command {action, {{key, row.incarnation, TorrentReview::from(row)}}};
+                command.reviewed = true;
+                return command;
+            };
+            QVERIFY(TorrentReview::from(current.value(key)));
+            if (!removeFiles)
+            {
+                auto category = reviewed(Action::SetCategory);
+                category.text = u"sample"_s;
+                run(category);
+                auto automatic = reviewed(Action::SetAutomatic);
+                automatic.value = 1;
+                run(automatic);
+                run(reviewed(Action::SetAutomatic));
+            }
+            auto move = reviewed(Action::Move);
+            move.serverPath = moved;
+            run(move);
+            QTRY_VERIFY(QFile::exists(destination));
+            QVERIFY(!QFile::exists(content));
+            auto removal = reviewed(removeFiles ? Action::DeleteFiles : Action::Remove);
+            removal.confirmedDeletion = removeFiles;
+            const auto &review = removal.targets.first().review;
+            QVERIFY(review);
+            QCOMPARE(review->content.text, destination);
+            QCOMPARE(review->save.text, moved);
+            QVERIFY(QFileInfo(destination).canonicalFilePath().startsWith(QFileInfo(root.path()).canonicalFilePath() + u'/'));
+            run(removal);
+            QVERIFY(!current.contains(key));
+            if (removeFiles)
+                QTRY_VERIFY(!QFile::exists(destination));
+            else
+                QVERIFY(QFile::exists(destination));
+        }
+        QFile retained(moved + u"/retain.bin");
+        QVERIFY(retained.open(QIODevice::ReadOnly));
+        QCOMPARE(retained.readAll(), "local data");
+        QVERIFY(upload.exists());
+        QVERIFY(current.contains(id));
         QSignalSpy drained {&connection, &Connection::drained};
         connection.shutdown();
         QTRY_COMPARE(drained.size(), 1);

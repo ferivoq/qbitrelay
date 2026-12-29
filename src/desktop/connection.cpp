@@ -221,7 +221,7 @@ namespace Remote
         }
 
         void submit(const SyncToken &token, const Command &command, const QUuid &id, const quint64 selection,
-                const std::shared_ptr<std::atomic_bool> &permission)
+                const std::shared_ptr<std::atomic_bool> &permission, const std::shared_ptr<std::atomic_bool> &review)
         {
             CommandResult result {id, command.action, Outcome::Invalid,
                     std::max(1, static_cast<int>(command.targets.size()))};
@@ -233,6 +233,8 @@ namespace Remote
                 return;
             }
 
+            if (command.action == Action::SetPreferences)
+                result.total = static_cast<int>(command.limits.changes.size());
             QSet<int> files;
             if ((command.action == Action::FilePriority) && (selection == m_selection) && (m_tab == Detail::Files)
                     && (command.targets.size() == 1) && (command.targets.first().id == m_detailId))
@@ -248,33 +250,69 @@ namespace Remote
                 return;
             }
 
-            auto request = makeRequest(m_profile.endpoint.resolved(QUrl(u"api/v2/" + submission.resource)), false);
-            request.setTransferTimeout(m_options.timeoutMs);
-            request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
-            request.setAttribute(QNetworkRequest::DoNotBufferUploadDataAttribute, true);
-            request.setHeader(QNetworkRequest::ContentTypeHeader, submission.contentType);
-            request.setHeader(QNetworkRequest::ContentLengthHeader, submission.body.size());
-            auto *upload = new SingleUseBody(std::move(submission.body));
-            auto *reply = m_manager->post(request, upload);
-            upload->setParent(reply);
-            m_operation.emplace(Operation {command, std::move(submission), result, reply});
-            reply->setReadBufferSize(MAX_BODY + 1);
-            connect(reply, &QNetworkReply::readyRead, this, [this, reply]
+            m_operation.emplace(Operation {command, std::move(submission), result, nullptr});
+            const auto &check = m_operation->submission.preflight;
+            if (check.isEmpty())
             {
-                if (reply->bytesAvailable() > MAX_BODY)
-                    finishCommand(Outcome::Unknown);
+                postCommand();
+                return;
+            }
+
+            m_operation->checking = true;
+            m_operation->reply = readJson(check, [this, token, permission, review](const QByteArray &body)
+            {
+                m_operation->reply = nullptr;
+                const auto &command = m_operation->command;
+                if (body.isEmpty())
+                    return finishCommand(Outcome::Unavailable);
+                if (!matchesReview(command, body))
+                    return finishCommand(Outcome::Conflict);
+
+                // Recheck the grant and the committed view after the asynchronous preflight.
+                if (!*permission || (review && !*review) || (token != m_committed) || m_data.pending()
+                        || !m_sync || m_recovering || !m_negotiated
+                        || !supportsCommand(command.action, m_info.apiVersion, m_data.snapshot().serverState))
+                    return finishCommand(Outcome::Invalid);
+                m_operation->checking = false;
+                postCommand();
             });
-            connect(reply, &QNetworkReply::finished, this, &ConnectionWorker::commandReply);
-            QTimer::singleShot(m_options.timeoutMs, reply, [this, reply]
+        }
+
+        void cancelInspection()
+        {
+            if (auto *reply = std::exchange(m_inspection, nullptr))
             {
-                if (m_operation && (m_operation->reply == reply))
-                    finishCommand(Outcome::Unknown);
+                reply->disconnect(this);
+                reply->abort();
+                reply->deleteLater();
+            }
+        }
+
+        void inspect(const SyncToken &token, const QUuid &id, const Query query, const ServerPath &path,
+                const std::shared_ptr<std::atomic_bool> &permission)
+        {
+            cancelInspection();
+            if (!*permission || !m_sync || !m_negotiated || m_recovering || !supportsControls(m_info.apiVersion)
+                    || (token.profileId != m_profile.id) || (token.generation != m_generation) || (token.attempt != m_attempt)
+                    || ((query == Query::Directories) && !path.valid()))
+            {
+                emit inspected(id, {});
+                return;
+            }
+
+            const auto resource = (query == Query::Limits) ? u"app/preferences"_s
+                    : u"app/getDirectoryContent?mode=dirs&dirPath=" + QString::fromLatin1(QUrl::toPercentEncoding(path.text));
+            m_inspection = readJson(resource, [this, id, query, path](const QByteArray &body)
+            {
+                m_inspection = nullptr;
+                emit inspected(id, inspectResponse(query, body, path));
             });
         }
 
         void close(const bool shutdown = false)
         {
             finishCommand(Outcome::Unknown);
+            cancelInspection();
             cancelDetail();
             m_shutdown = shutdown;
             m_sync = false;
@@ -293,6 +331,7 @@ namespace Remote
         }
 
     signals:
+        void inspected(const QUuid &id, const Remote::Inspection &result);
         void commandFinished(const Remote::CommandResult &result);
         void detailReceived(const Remote::SyncToken &token, quint64 selection, const Remote::DetailRows &result);
         void changed(const Remote::ConnectionStatus &status);
@@ -306,7 +345,64 @@ namespace Remote
             CommandResult result;
             QNetworkReply *reply;
             quint64 afterSequence = 0;
+            bool checking = false;
         };
+
+        // One cancellable dialog read and one command read can coexist with the main poll.
+        // Bound the decoded body even when the server omits Content-Length.
+        template <typename Callback>
+        QNetworkReply *readJson(const QString &resource, Callback callback)
+        {
+            auto request = makeRequest(m_profile.endpoint.resolved(QUrl(u"api/v2/" + resource)), true);
+            request.setTransferTimeout(m_options.timeoutMs);
+            auto *reply = m_manager->get(request);
+            constexpr int limit = 2 * 1024 * 1024;
+            reply->setReadBufferSize(limit + 1);
+            connect(reply, &QNetworkReply::readyRead, this, [reply]
+            {
+                if (reply->bytesAvailable() > limit)
+                    reply->abort();
+            });
+            QTimer::singleShot(m_options.timeoutMs, reply, &QNetworkReply::abort);
+            connect(reply, &QNetworkReply::finished, this, [reply, callback]
+            {
+                reply->deleteLater();
+                if ((reply->error() != QNetworkReply::NoError) || (reply->bytesAvailable() > limit)
+                        || (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200)
+                        || reply->rawHeader("Content-Type").toLower().contains("html"))
+                    callback({});
+                else
+                    callback(reply->readAll());
+            });
+            return reply;
+        }
+
+        void postCommand()
+        {
+            auto &submission = m_operation->submission;
+            auto request = makeRequest(m_profile.endpoint.resolved(QUrl(u"api/v2/" + submission.resource)), false);
+            request.setTransferTimeout(m_options.timeoutMs);
+            request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+            request.setAttribute(QNetworkRequest::DoNotBufferUploadDataAttribute, true);
+            request.setHeader(QNetworkRequest::ContentTypeHeader, submission.contentType);
+            request.setHeader(QNetworkRequest::ContentLengthHeader, submission.body.size());
+            auto *upload = new SingleUseBody(std::move(submission.body));
+            auto *reply = m_manager->post(request, upload);
+            upload->setParent(reply);
+            m_operation->reply = reply;
+            reply->setReadBufferSize(MAX_BODY + 1);
+            connect(reply, &QNetworkReply::readyRead, this, [this, reply]
+            {
+                if (reply->bytesAvailable() > MAX_BODY)
+                    finishCommand(Outcome::Unknown);
+            });
+            connect(reply, &QNetworkReply::finished, this, &ConnectionWorker::commandReply);
+            QTimer::singleShot(m_options.timeoutMs, reply, [this, reply]
+            {
+                if (m_operation && (m_operation->reply == reply))
+                    finishCommand(Outcome::Unknown);
+            });
+        }
 
         void finishCommand(const Outcome outcome)
         {
@@ -319,8 +415,8 @@ namespace Remote
                 reply->deleteLater();
             }
             auto result = m_operation->result;
+            result.outcome = (m_operation->checking && (outcome == Outcome::Unknown)) ? Outcome::Invalid : outcome;
             m_operation.reset();
-            result.outcome = outcome;
             emit commandFinished(result);
         }
 
@@ -339,6 +435,28 @@ namespace Remote
                 return finishCommand(outcome);
 
             const auto action = operation.command.action;
+            if (action == Action::SetPreferences)
+            {
+                operation.reply = readJson(u"app/preferences"_s, [this](const QByteArray &body)
+                {
+                    m_operation->reply = nullptr;
+                    const auto readback = inspectResponse(Query::Limits, body);
+                    if (!readback.available)
+                        return finishCommand(Outcome::Unknown);
+
+                    const auto &changes = m_operation->command.limits.changes;
+                    for (auto it = changes.cbegin(); it != changes.cend(); ++it)
+                    {
+                        if (readback.limits.value(it.key(), -1) != it.value())
+                            m_operation->result.unconfirmed.append(it.key());
+                    }
+                    const auto missing = m_operation->result.unconfirmed.size();
+                    if (missing == 0)
+                        return finishCommand(Outcome::Confirmed);
+                    finishCommand((missing < changes.size()) ? Outcome::Partial : Outcome::Unknown);
+                });
+                return;
+            }
             if ((action == Action::Reannounce) || (action == Action::Recheck))
                 return finishCommand(Outcome::Accepted);
 
@@ -427,6 +545,7 @@ namespace Remote
         void recover()
         {
             finishCommand(Outcome::Unknown);
+            cancelInspection();
             cancelDetail();
             m_data.discard();
             if (m_recovering)
@@ -447,6 +566,7 @@ namespace Remote
         void clearTransport()
         {
             finishCommand(Outcome::Unknown);
+            cancelInspection();
             m_committed = {};
             m_poll->stop();
             cancelDetail();
@@ -777,6 +897,7 @@ namespace Remote
         MainData m_data;
         SyncToken m_committed;
         std::optional<Operation> m_operation;
+        QNetworkReply *m_inspection = nullptr;
         QSet<int> m_fileIds;
         DetailReader m_detailReader;
         Detail m_tab = Detail::General;
@@ -831,6 +952,14 @@ Connection::Connection(ProfileStore &profiles, QObject *parent, ConnectionOption
         if ((selection == m_selection) && (m_status.state == State::Ready)
                 && (token.generation == m_generation) && (token.attempt == m_status.attempt))
             emit detailReceived(result);
+    });
+    connect(m_worker, &ConnectionWorker::inspected, this, [this](const QUuid &id, const Inspection &result)
+    {
+        if ((id == m_inspectionId) && controlsEnabled() && (m_status.state == State::Ready))
+        {
+            m_inspectionId = {};
+            emit inspected(id, result);
+        }
     });
     connect(m_worker, &ConnectionWorker::commandFinished, this, [this](const CommandResult &result)
     {
@@ -970,11 +1099,22 @@ void Connection::selectDetail(const QString &id, const Detail tab)
     }, Qt::QueuedConnection);
 }
 
+QString Connection::serverLabel() const
+{
+    const auto profile = m_profiles.find(m_status.profileId);
+    return profile ? (profile->label + u" — " + profile->endpoint.toDisplayString()) : QString();
+}
+
 void Connection::setControlsEnabled(const bool enabled)
 {
+    cancelInspection(m_inspectionId);
+    invalidateReview();
     if (m_permission)
+    {
         *m_permission = false;
-    m_permission.reset();
+        m_permission.reset();
+        emit controlsRevoked();
+    }
     if (enabled && (m_status.state == State::Ready) && supportsControls(m_status.server.apiVersion))
         m_permission = std::make_shared<std::atomic_bool>(true);
 }
@@ -986,14 +1126,48 @@ bool Connection::submit(const SyncToken &token, const Command &command)
             || (token.generation != m_generation) || (token.attempt != m_status.attempt))
         return false;
 
+    if (needsReview(command.action))
+        m_review = std::make_shared<std::atomic_bool>(true);
     m_commandId = QUuid::createUuid();
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, token, command, id = m_commandId,
-            selection = m_selection, permission = m_permission]
+            selection = m_selection, permission = m_permission, review = needsReview(command.action) ? m_review : nullptr]
     {
-        worker->submit(token, command, id, selection, permission);
+        worker->submit(token, command, id, selection, permission, review);
     }, Qt::QueuedConnection);
     emit commandChanged({m_commandId, command.action, Outcome::Sending, std::max(1, static_cast<int>(command.targets.size()))});
     return true;
+}
+
+void Connection::invalidateReview()
+{
+    if (m_review)
+        *m_review = false;
+    m_review.reset();
+}
+
+QUuid Connection::inspect(const Query query, const ServerPath &path)
+{
+    if (!m_worker || !controlsEnabled() || (m_status.state != State::Ready)
+            || ((query == Query::Directories) && !path.valid()))
+        return {};
+
+    m_inspectionId = QUuid::createUuid();
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, token = m_committed, id = m_inspectionId,
+            query, path, permission = m_permission]
+    {
+        worker->inspect(token, id, query, path, permission);
+    }, Qt::QueuedConnection);
+    return m_inspectionId;
+}
+
+void Connection::cancelInspection(const QUuid &id)
+{
+    if (!id.isNull() && (id == m_inspectionId))
+    {
+        m_inspectionId = {};
+        if (m_worker)
+            QMetaObject::invokeMethod(m_worker, &ConnectionWorker::cancelInspection, Qt::QueuedConnection);
+    }
 }
 
 void Connection::shutdown()

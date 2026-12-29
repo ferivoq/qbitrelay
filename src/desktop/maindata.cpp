@@ -190,6 +190,7 @@ namespace
                 && fields.read(u"has_metadata", data.hasMetadata)
                 && fields.read(u"private", data.isPrivate)
                 && fields.read(u"force_start", data.forceStart)
+                && fields.read(u"auto_tmm", data.automatic)
                 && fields.read(u"has_tracker_warning", data.hasTrackerWarning)
                 && fields.read(u"has_tracker_error", data.hasTrackerError)
                 && fields.read(u"has_other_announce_error", data.hasOtherAnnounceError)

@@ -135,10 +135,14 @@ namespace Remote
         void acknowledge(const SyncToken &token, bool applied);
         // An empty ID cancels the visible selection and resets its peer cursor.
         void selectDetail(const QString &id = {}, Detail tab = Detail::General);
+        QString serverLabel() const;
         void setControlsEnabled(bool enabled);
         bool controlsEnabled() const { return static_cast<bool>(m_permission); }
         bool commandPending() const { return !m_commandId.isNull(); }
         bool submit(const SyncToken &token, const Command &command);
+        void invalidateReview();
+        QUuid inspect(Query query, const ServerPath &path = {});
+        void cancelInspection(const QUuid &id);
         void shutdown();
 
     signals:
@@ -147,6 +151,8 @@ namespace Remote
         void mainDataReceived(const Remote::SyncToken &token, const Remote::MainDataUpdate &update);
         void detailReceived(const Remote::DetailRows &data);
         void commandChanged(const Remote::CommandResult &result);
+        void controlsRevoked();
+        void inspected(const QUuid &id, const Remote::Inspection &result);
         void drained();
 
     private:
@@ -157,6 +163,8 @@ namespace Remote
         ConnectionWorker *m_worker;
         ConnectionStatus m_status;
         std::shared_ptr<std::atomic_bool> m_permission;
+        std::shared_ptr<std::atomic_bool> m_review;
+        QUuid m_inspectionId;
         QUuid m_commandId;
         SyncToken m_committed;
         quint64 m_generation = 0;

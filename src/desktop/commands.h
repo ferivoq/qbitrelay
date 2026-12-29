@@ -30,7 +30,7 @@
 #include <QUuid>
 #include <QVersionNumber>
 
-#include "maindata.h"
+#include "management.h"
 
 namespace Remote
 {
@@ -38,13 +38,15 @@ namespace Remote
     {
         Start, Stop, QueueUp, QueueDown, QueueTop, QueueBottom, Recheck, Reannounce,
         DownloadLimit, UploadLimit, AddTag, RemoveTag, FilePriority, AddMagnet, UploadTorrent,
-        PauseSession, ResumeSession
+        PauseSession, ResumeSession, Remove, DeleteFiles, Move, SetCategory, SetAutomatic, SetPreferences
     };
 
     struct Target
     {
         QString id;
         quint64 incarnation = 0;
+        std::optional<TorrentReview> review {};
+        friend bool operator==(const Target &, const Target &) = default;
     };
 
     struct Command
@@ -58,11 +60,14 @@ namespace Remote
         QList<int> files {};
         QString serverPath {};
         bool stopped = true;
+        bool reviewed = false;
+        bool confirmedDeletion = false;
+        LimitChanges limits {};
     };
 
     enum class Outcome
     {
-        Sending, Invalid, Duplicate, Rejected, Accepted, Pending, Confirmed, Partial, Unknown
+        Sending, Invalid, Duplicate, Rejected, Accepted, Pending, Confirmed, Partial, Unknown, Conflict, Unavailable
     };
 
     struct CommandResult
@@ -80,9 +85,12 @@ namespace Remote
         QByteArray contentType = "application/x-www-form-urlencoded";
         QByteArray body;
         QString addedId;
+        QString preflight;
         QHash<QString, qint64> positions;
     };
 
+    bool needsReview(Action action);
+    bool matchesReview(const Command &command, const QByteArray &body);
     bool supportsControls(const QVersionNumber &api);
     bool supportsCommand(Action action, const QVersionNumber &api, const ServerState &state);
     Outcome prepare(const Command &command, const MainDataSnapshot &snapshot, const QSet<int> &fileIds, Submission &request);

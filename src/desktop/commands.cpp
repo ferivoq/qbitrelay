@@ -47,6 +47,12 @@ namespace
     {
         switch (action)
         {
+        case Action::Remove:
+        case Action::DeleteFiles: return u"torrents/delete"_s;
+        case Action::Move: return u"torrents/setLocation"_s;
+        case Action::SetCategory: return u"torrents/setCategory"_s;
+        case Action::SetAutomatic: return u"torrents/setAutoManagement"_s;
+        case Action::SetPreferences: return u"app/setPreferences"_s;
         case Action::Start: return u"torrents/start"_s;
         case Action::Stop: return u"torrents/stop"_s;
         case Action::QueueUp: return u"torrents/increasePrio"_s;
@@ -113,8 +119,8 @@ namespace
 
     Outcome prepareAdd(const Command &command, const MainDataSnapshot &snapshot, Submission &request)
     {
-        if (!command.targets.isEmpty() || !singleLine(command.serverPath) || (command.serverPath.size() > 4096)
-                || (command.serverPath.trimmed() != command.serverPath) || command.text.isEmpty() || !singleLine(command.text))
+        if (!command.targets.isEmpty() || (!command.serverPath.isEmpty() && !ServerPath {command.serverPath}.valid())
+                || command.text.isEmpty() || !singleLine(command.text))
             return Outcome::Invalid;
 
         QByteArray data;
@@ -174,6 +180,46 @@ namespace
     }
 }
 
+bool Remote::needsReview(const Action action)
+{
+    return (action == Action::Remove) || (action == Action::DeleteFiles) || (action == Action::Move)
+            || (action == Action::SetCategory) || (action == Action::SetAutomatic);
+}
+
+bool Remote::matchesReview(const Command &command, const QByteArray &body)
+{
+    if (command.action == Action::SetPreferences)
+    {
+        const auto result = inspectResponse(Query::Limits, body);
+        return result.available && command.limits.matches(result.limits);
+    }
+
+    const auto rows = QJsonDocument::fromJson(body).array();
+    if (rows.isEmpty() || (rows.size() != command.targets.size()))
+        return false;
+    QHash<QString, TorrentReview> expected;
+    for (const auto &target : command.targets)
+    {
+        if (!target.review)
+            return false;
+        expected.insert(target.id, *target.review);
+    }
+    for (const auto &value : rows)
+    {
+        const auto row = value.toObject();
+        const auto id = row.value(u"hash").toString();
+        if (!expected.contains(id))
+            return false;
+        const auto review = expected.take(id);
+        if ((row.value(u"name") != review.name) || (row.value(u"added_on").toInteger(-1) != review.addedOn)
+                || (row.value(u"save_path") != review.save.text) || (row.value(u"download_path") != review.download.text)
+                || (row.value(u"content_path") != review.content.text) || (row.value(u"category") != review.category)
+                || (row.value(u"auto_tmm") != review.automatic) || !row.value(u"state").isString() || (row.value(u"state").toString() == u"moving"))
+            return false;
+    }
+    return expected.isEmpty();
+}
+
 bool Remote::supportsControls(const QVersionNumber &api)
 {
     return (api == QVersionNumber(2, 11, 2)) || (api == QVersionNumber(2, 11, 4))
@@ -210,6 +256,15 @@ Outcome Remote::prepare(const Command &command, const MainDataSnapshot &snapshot
     if ((action == Action::PauseSession) || (action == Action::ResumeSession))
         return command.targets.isEmpty() ? Outcome::Sending : Outcome::Invalid;
 
+    if (action == Action::SetPreferences)
+    {
+        request.preflight = u"app/preferences"_s;
+        request.body = command.limits.form();
+        return (command.targets.isEmpty() && !request.body.isEmpty()) ? Outcome::Sending : Outcome::Invalid;
+    }
+
+    if (needsReview(action) && (!command.reviewed || (command.confirmedDeletion != (action == Action::DeleteFiles))))
+        return Outcome::Invalid;
     if (command.targets.isEmpty() || (command.targets.size() > Command::MAX_TARGETS))
         return Outcome::Invalid;
     QStringList ids;
@@ -220,13 +275,39 @@ Outcome Remote::prepare(const Command &command, const MainDataSnapshot &snapshot
         if ((target.id.size() != 40) || (it == snapshot.torrents.cend())
                 || !target.incarnation || (it->incarnation != target.incarnation) || ids.contains(target.id))
             return Outcome::Invalid;
+        if (needsReview(action) && (!target.review || (target.review != TorrentReview::from(*it))
+                || (it->state == u"moving") || ((action == Action::DeleteFiles) && target.review->content.parent().isEmpty())))
+            return Outcome::Invalid;
         ids.append(target.id);
         request.positions.insert(target.id, it->priority.value_or(-1));
     }
 
     request.body = "hashes=" + QUrl::toPercentEncoding(ids.join(u'|'));
+    if (needsReview(action))
+        request.preflight = u"torrents/info?" + QString::fromLatin1(request.body);
     switch (action)
     {
+    case Action::Remove:
+        request.body += "&deleteFiles=false";
+        break;
+    case Action::DeleteFiles:
+        request.body += "&deleteFiles=true";
+        break;
+    case Action::Move:
+        if (!ServerPath {command.serverPath}.valid())
+            return Outcome::Invalid;
+        request.body += "&location=" + QUrl::toPercentEncoding(command.serverPath);
+        break;
+    case Action::SetCategory:
+        if (!singleLine(command.text) || (!command.text.isEmpty() && !snapshot.categories.contains(command.text)))
+            return Outcome::Invalid;
+        request.body += "&category=" + QUrl::toPercentEncoding(command.text);
+        break;
+    case Action::SetAutomatic:
+        if ((command.value != 0) && (command.value != 1))
+            return Outcome::Invalid;
+        request.body += command.value ? "&enable=true" : "&enable=false";
+        break;
     case Action::DownloadLimit:
     case Action::UploadLimit:
         if (command.value < 0)
@@ -297,6 +378,8 @@ QStringList Remote::unconfirmedTargets(const Command &command, const Submission 
     for (const auto &target : command.targets)
     {
         const auto it = snapshot.torrents.constFind(target.id);
+        if (((command.action == Action::Remove) || (command.action == Action::DeleteFiles)) && (it == snapshot.torrents.cend()))
+            continue;
         bool confirmed = false;
         if ((it != snapshot.torrents.cend()) && (it->incarnation == target.incarnation))
         {
@@ -304,6 +387,16 @@ QStringList Remote::unconfirmedTargets(const Command &command, const Submission 
             const auto position = request.positions.value(target.id);
             switch (command.action)
             {
+            case Action::Move:
+                confirmed = (row.automatic == false) && row.savePath && (row.state != u"moving")
+                        && (ServerPath {*row.savePath}.comparable() == ServerPath {command.serverPath}.comparable());
+                break;
+            case Action::SetCategory:
+                confirmed = (row.category == command.text);
+                break;
+            case Action::SetAutomatic:
+                confirmed = (row.automatic == static_cast<bool>(command.value));
+                break;
             case Action::Start:
             case Action::Stop:
                 if (row.state)

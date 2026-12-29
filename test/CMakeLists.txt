@@ -65,7 +65,7 @@ if (GUI)
     endif()
     add_test(NAME testremoteconnection COMMAND testremoteconnection)
     add_dependencies(check testremoteconnection)
-    set_tests_properties(testremoteconnection PROPERTIES LABELS "remote-connection" TIMEOUT 90)
+    set_tests_properties(testremoteconnection PROPERTIES LABELS "remote-connection" TIMEOUT 150)
 
     add_executable(testmaindata testmaindata.cpp)
     target_link_libraries(testmaindata PRIVATE qbt_desktop Qt::Test)
