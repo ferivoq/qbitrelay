@@ -1,6 +1,6 @@
 # M1 local regression baseline
 
-The [M1 exit criteria](IMPLEMENTATION_PLAN.md#m1--establish-the-source-line-and-local-regression-harness) cover the native desktop on Linux, Windows and macOS, plus two additional Linux configurations. Windows and macOS results are still pending. No remote client code, branding change or engine patch is part of this baseline.
+The [M1 exit criteria](IMPLEMENTATION_PLAN.md#m1--establish-the-source-line-and-local-regression-harness) cover the native desktop on Linux, Windows and macOS, plus two additional Linux configurations. Check the [hosted runs on main](https://github.com/ferivoq/qbitrelay/actions?query=branch%3Amain) for the exact revision under review. No remote client code, branding change or engine patch is part of this baseline.
 
 ## Source and provenance
 
@@ -8,7 +8,7 @@ The first parent of merge `c805e008793df0585c0aa1352f6d73f65b2c19e7` is [qBittor
 
 The development checkout uses `upstream` for `https://github.com/qbittorrent/qBittorrent.git` and keeps `origin` for qBitRelay. Remotes are local Git configuration. In a new clone without an upstream remote, add it with `git remote add upstream https://github.com/qbittorrent/qBittorrent.git`. Fetch the tag with `git fetch upstream tag release-5.3.2` if needed.
 
-Verify ancestry and unchanged production sources on the M1 revision in a full clone.
+Verify ancestry and review the production diff in a full clone. The sole M1 source change in [optionsdialog.cpp](../src/gui/optionsdialog.cpp) excludes four unused helpers and their constants when WebUI is disabled. The original [Ubuntu run](https://github.com/ferivoq/qbitrelay/actions/runs/52536159120) exposed this with `-Werror`. The guards match the existing call sites and leave WebUI-enabled builds unchanged.
 
 ```sh
 base=63f379494f2a95a49a977b235e5f48f06e883877
@@ -16,7 +16,8 @@ test "$(git rev-parse release-5.3.2^{commit})" = "$base"
 git merge-base --is-ancestor "$base" HEAD
 git merge-base --is-ancestor a0b339d903dc432198698cb099b09c02ab61703c HEAD
 git rev-list --count "$base"
-git diff --exit-code "$base" HEAD -- src cmake CMakeLists.txt AUTHORS COPYING COPYING.GPLv2 COPYING.GPLv3
+git diff "$base" HEAD -- src/gui/optionsdialog.cpp
+git diff --exit-code "$base" HEAD -- src cmake CMakeLists.txt AUTHORS COPYING COPYING.GPLv2 COPYING.GPLv3 ':(exclude)src/gui/optionsdialog.cpp'
 ```
 
 For a future upstream update, run this suite before and after the merge. Review changed settings, storage paths, signal timing, log messages and model roles against the new release before changing the expected values.
@@ -107,4 +108,10 @@ All three binaries reported `qBittorrent v5.3.2`. The desktop process test also 
 
 Two harness defects surfaced during development. An early disposable desktop run read defaults and briefly listened beyond loopback because the driver and application used different profile directory names. The driver now uses the application's name and checks the on-disk settings before either launch. A shutdown timed out when the test used the first restore message as its readiness check. The results above use the later command-line add event and the loopback-only namespace.
 
-The [Ubuntu](../.github/workflows/ci_ubuntu.yaml), [Windows](../.github/workflows/ci_windows.yaml) and [macOS](../.github/workflows/ci_macos.yaml) workflows use the upstream toolchain matrices. They run the labeled regression separately from the other tests and fail on an empty test selection. Ubuntu also builds a desktop without WebUI against the 2.0 line. The three workflows passed local syntax checks with actionlint 1.7.9. Hosted runs, other libtorrent versions and native Windows and macOS results remain unverified. Keep M1 open until the native desktop results are available.
+## Hosted build verification
+
+The [Ubuntu](../.github/workflows/ci_ubuntu.yaml), [Windows](../.github/workflows/ci_windows.yaml) and [macOS](../.github/workflows/ci_macos.yaml) workflows use the upstream toolchain matrices. They run the labeled regression separately from the 23 upstream tests and fail on an empty test selection. Ubuntu also builds a desktop without WebUI against the 2.0 line. Each workflow supports manual dispatch on `main` if a push does not start a run.
+
+Check all three workflows against the same commit. Expect six Ubuntu jobs, six macOS jobs and three Windows jobs covering libtorrent 1.2.20, 2.0.16 and 2.1.3. Confirm the extra Ubuntu step runs all 24 tests. The builds exercise offscreen models and storage. Packaged application launches, signing and interactive desktop checks are separate release tests.
+
+Private checkouts require `contents: read`. Public repositories run CodeQL automatically. A private repository with GitHub Code Security enabled can set the Actions variable `CODE_SCANNING_ENABLED` to `true`. Otherwise the file health workflow saves its zizmor report as an artifact.
