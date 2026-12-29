@@ -14,6 +14,7 @@ set(testFiles
     testconceptsstringable.cpp
     testglobal.cpp
     testhttprequestparser.cpp
+    testlocalsession.cpp
     testorderedset.cpp
     testpath.cpp
     testutilsbytearray.cpp
@@ -40,3 +41,17 @@ foreach(testFile ${testFiles})
 
     add_dependencies(check "${testFilename}")
 endforeach()
+
+if (GUI)
+    target_link_libraries(testlocalsession PRIVATE qbt_gui)
+    if (WEBUI)
+        target_link_libraries(testlocalsession PRIVATE qbt_webui)
+    endif()
+    target_sources(testlocalsession PRIVATE "${qBittorrent_SOURCE_DIR}/src/icons/icons.qrc")
+    set_tests_properties(testlocalsession PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_dependencies(testlocalsession qbt_app)
+    set_property(TEST testlocalsession APPEND PROPERTY ENVIRONMENT "QBT_TEST_APP=$<TARGET_FILE:qbt_app>")
+endif()
+set_tests_properties(testlocalsession PROPERTIES LABELS "local-session" TIMEOUT 120)
