@@ -8,11 +8,16 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: ${{ github.head_ref != '' }}
 
+# Private repositories can opt in once GitHub Code Security is available.
+env:
+  CODE_SCANNING: ${{ !github.event.repository.private || vars.CODE_SCANNING_ENABLED == 'true' }}
+
 jobs:
   ci:
     name: Check
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       security-events: write
 
     defaults:
@@ -53,11 +58,11 @@ jobs:
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.CODE_SCANNING == 'true' }}
         with:
           config-file: .github/workflows/helper/codeql/js.yaml
           languages: javascript
 
       - name: Run CodeQL analysis
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.CODE_SCANNING == 'true' }}
         uses: github/codeql-action/analyze@v4

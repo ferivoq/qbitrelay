@@ -8,11 +8,16 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: ${{ github.head_ref != '' }}
 
+# Private repositories can opt in once GitHub Code Security is available.
+env:
+  CODE_SCANNING: ${{ !github.event.repository.private || vars.CODE_SCANNING_ENABLED == 'true' }}
+
 jobs:
   ci:
     name: Check
     runs-on: ubuntu-slim
     permissions:
+      contents: read
       security-events: write
     steps:
       - name: Checkout repository
@@ -65,7 +70,15 @@ jobs:
               | (.runs[].tool.driver.rules |= map(select($IGNORE_ID)))" \
             > "${{ runner.temp }}/zizmor_results.sarif"
 
+      - name: Save zizmor results as a workflow artifact
+        if: env.CODE_SCANNING != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: zizmor-results
+          path: ${{ runner.temp }}/zizmor_results.sarif
+
       - name: Upload zizmor results
+        if: env.CODE_SCANNING == 'true'
         uses: github/codeql-action/upload-sarif@v4
         with:
           category: zizmor
