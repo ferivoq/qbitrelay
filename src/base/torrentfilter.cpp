@@ -145,21 +145,49 @@ bool TorrentFilter::setAnnounceStatus(const std::optional<TorrentAnnounceStatus>
     return false;
 }
 
+TorrentFilter::Values TorrentFilter::values(const Torrent *torrent)
+{
+    Values result;
+    result.id = torrent->id();
+    for (int i = 0; i < _Count; ++i)
+        result.statuses[i] = matchStatus(static_cast<Status>(i), torrent);
+    result.category = torrent->category();
+    result.tags = torrent->tags();
+    result.isPrivate = torrent->isPrivate();
+    result.announceStatus = torrent->announceStatus();
+    result.trackers = torrent->trackers();
+    return result;
+}
+
+bool TorrentFilter::match(const Values &values) const
+{
+    if (!values.statuses.test(m_status) || (m_idSet && !m_idSet->contains(values.id)))
+        return false;
+    if (m_category && (values.category != *m_category) && !values.category.startsWith(*m_category + u'/'))
+        return false;
+    if (m_tag && !(m_tag->isEmpty() ? values.tags.isEmpty() : values.tags.contains(*m_tag)))
+        return false;
+    if (m_private && (*m_private != values.isPrivate))
+        return false;
+    return matchTracker(values.announceStatus, values.trackers);
+}
+
 bool TorrentFilter::match(const Torrent *const torrent) const
 {
     Q_ASSERT(torrent);
     if (!torrent) [[unlikely]]
         return false;
 
-    return (matchStatus(torrent) && matchHash(torrent) && matchCategory(torrent)
-            && matchTag(torrent) && matchPrivate(torrent) && matchTracker(torrent));
+    return (matchStatus(m_status, torrent) && matchHash(torrent) && matchCategory(torrent)
+            && matchTag(torrent) && matchPrivate(torrent) && ((!m_trackerHost && !m_announceStatus)
+                || matchTracker(torrent->announceStatus(), torrent->trackers())));
 }
 
-bool TorrentFilter::matchStatus(const Torrent *const torrent) const
+bool TorrentFilter::matchStatus(const Status status, const Torrent *const torrent)
 {
     const TorrentState state = torrent->state();
 
-    switch (m_status)
+    switch (status)
     {
     case All:
         return true;
@@ -236,26 +264,25 @@ bool TorrentFilter::matchPrivate(const Torrent *const torrent) const
     return m_private == torrent->isPrivate();
 }
 
-bool TorrentFilter::matchTracker(const Torrent *torrent) const
+bool TorrentFilter::matchTracker(const TorrentAnnounceStatus status, const QList<TrackerEntryStatus> &trackers) const
 {
     if (!m_trackerHost)
     {
         if (!m_announceStatus)
             return true;
 
-        const TorrentAnnounceStatus announceStatus = torrent->announceStatus();
         const TorrentAnnounceStatus &testAnnounceStatus = *m_announceStatus;
         if (!testAnnounceStatus)
-            return !announceStatus;
+            return !status;
 
-        return announceStatus.testAnyFlags(testAnnounceStatus);
+        return status.testAnyFlags(testAnnounceStatus);
     }
 
     // Trackerless torrent
     if (m_trackerHost->isEmpty())
-        return torrent->trackers().isEmpty() && !m_announceStatus;
+        return trackers.isEmpty() && !m_announceStatus;
 
-    return std::ranges::any_of(asConst(torrent->trackers())
+    return std::ranges::any_of(trackers
             , [trackerHost = m_trackerHost, announceStatus = m_announceStatus](const TrackerEntryStatus &trackerEntryStatus)
     {
         if (getTrackerHost(trackerEntryStatus.url) != trackerHost)

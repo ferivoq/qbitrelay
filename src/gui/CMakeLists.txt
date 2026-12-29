@@ -66,6 +66,7 @@ add_library(qbt_gui STATIC
     interfaces/iguiapplication.h
     ipsubnetwhitelistoptionsdialog.h
     lineedit.h
+    localtransferfeed.h
     log/logfiltermodel.h
     log/loglistview.h
     log/logmodel.h
@@ -123,6 +124,7 @@ add_library(qbt_gui STATIC
     trackerlist/trackerlistwidget.h
     trackersadditiondialog.h
     transferlistdelegate.h
+    transferfeed.h
     transferlistfilters/basefilterwidget.h
     transferlistfilters/categoryfiltermodel.h
     transferlistfilters/categoryfilterproxymodel.h
@@ -172,6 +174,7 @@ add_library(qbt_gui STATIC
     hidabletabwidget.cpp
     ipsubnetwhitelistoptionsdialog.cpp
     lineedit.cpp
+    localtransferfeed.cpp
     log/logfiltermodel.cpp
     log/loglistview.cpp
     log/logmodel.cpp
@@ -229,6 +232,7 @@ add_library(qbt_gui STATIC
     trackerlist/trackerlistwidget.cpp
     trackersadditiondialog.cpp
     transferlistdelegate.cpp
+    transferfeed.cpp
     transferlistfilters/basefilterwidget.cpp
     transferlistfilters/categoryfiltermodel.cpp
     transferlistfilters/categoryfilterproxymodel.cpp

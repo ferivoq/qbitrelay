@@ -28,6 +28,7 @@
 
 #pragma once
 
+#include <bitset>
 #include <optional>
 
 #include <QSet>
@@ -35,7 +36,8 @@
 
 #include "base/bittorrent/infohash.h"
 #include "base/bittorrent/torrentannouncestatus.h"
-#include "base/tag.h"
+#include "base/bittorrent/trackerentrystatus.h"
+#include "base/tagset.h"
 
 namespace BitTorrent
 {
@@ -67,6 +69,17 @@ public:
         _Count
     };
 
+    struct Values
+    {
+        BitTorrent::TorrentID id;
+        std::bitset<_Count> statuses;
+        QString category;
+        TagSet tags;
+        bool isPrivate = false;
+        BitTorrent::TorrentAnnounceStatus announceStatus;
+        QList<BitTorrent::TrackerEntryStatus> trackers;
+    };
+
     // These mean any permutation, including no category / tag.
     static const std::optional<TorrentIDSet> AnyID;
     static const std::optional<QString> AnyCategory;
@@ -92,15 +105,18 @@ public:
     bool setTrackerHost(const std::optional<QString> &trackerHost);
     bool setAnnounceStatus(const std::optional<BitTorrent::TorrentAnnounceStatus> &announceStatus);
 
+    static Values values(const BitTorrent::Torrent *torrent);
+    bool match(const Values &values) const;
     bool match(const BitTorrent::Torrent *torrent) const;
 
 private:
-    bool matchStatus(const BitTorrent::Torrent *torrent) const;
+    static bool matchStatus(Status status, const BitTorrent::Torrent *torrent);
     bool matchHash(const BitTorrent::Torrent *torrent) const;
     bool matchCategory(const BitTorrent::Torrent *torrent) const;
     bool matchTag(const BitTorrent::Torrent *torrent) const;
     bool matchPrivate(const BitTorrent::Torrent *torrent) const;
-    bool matchTracker(const BitTorrent::Torrent *torrent) const;
+    bool matchTracker(BitTorrent::TorrentAnnounceStatus status
+            , const QList<BitTorrent::TrackerEntryStatus> &trackers) const;
 
     Status m_status {All};
     std::optional<QString> m_category;
