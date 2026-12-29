@@ -150,6 +150,11 @@ private:
         {
             RemoteControls::menu(*m_list, m_feed);
         });
+        connect(m_list->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this]
+        {
+            if (m_online)
+                m_connection.invalidateReview();
+        });
         m_details = new RemoteDetails(m_connection, *m_list, vertical);
         vertical->setSizes({450, 180});
         vertical->setCollapsible(0, false);
@@ -197,6 +202,7 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
     , m_profiles {specialFolderLocation(SpecialFolder::Config).data(), m_secrets}
     , m_selector {new QComboBox(this)}
     , m_controls {new QCheckBox(tr("Enable controls"), this)}
+    , m_preferences {new QPushButton(tr("Server preferences…"), this)}
     , m_results {new QComboBox(this)}
     , m_status {plainLabel(this)}
     , m_notice {plainLabel(this)}
@@ -214,7 +220,14 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
     bar->addWidget(m_selector);
     bar->addWidget(m_manage);
     bar->addWidget(m_status, 1);
+    bar->addWidget(m_preferences);
     bar->addWidget(m_controls);
+    m_preferences->setObjectName(u"serverPreferences"_s);
+    connect(m_preferences, &QPushButton::clicked, this, [this]
+    {
+        if (m_page && !m_candidate)
+            RemoteControls::preferences(m_page, m_page->feed());
+    });
     bar->addWidget(m_retry);
     bar->addWidget(m_cancel);
     layout->addWidget(m_notice);
@@ -450,7 +463,7 @@ void SessionPanel::select(const QUuid &id)
             m_results->removeItem(index);
         m_results->insertItem(0, message, result.id);
         if (!result.unconfirmed.isEmpty())
-            m_results->setItemData(0, tr("Unconfirmed IDs — %1").arg(result.unconfirmed.join(u", "_s)), Qt::ToolTipRole);
+            m_results->setItemData(0, tr("Unconfirmed items — %1").arg(result.unconfirmed.join(u", "_s)), Qt::ToolTipRole);
         if (m_results->count() > 100)
             m_results->removeItem(100);
         m_results->setCurrentIndex(0);
@@ -592,6 +605,8 @@ void SessionPanel::refresh()
 {
     m_retry->setVisible(m_active && !m_candidate);
     m_cancel->setVisible(m_candidate);
+    m_preferences->setVisible(m_active);
+    m_preferences->setEnabled(m_page && !m_candidate && m_page->feed().canSubmit(Action::SetPreferences));
     m_controls->setVisible(m_active);
     m_controls->setChecked(m_active && m_active->controlsEnabled());
     const bool ready = m_active && !m_candidate && (m_active->status().state == State::Ready);

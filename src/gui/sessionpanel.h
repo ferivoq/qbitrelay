@@ -87,6 +87,7 @@ private:
     Remote::ProfileStore m_profiles;
     QComboBox *m_selector;
     QCheckBox *m_controls;
+    QPushButton *m_preferences;
     QComboBox *m_results;
     QLabel *m_status;
     QLabel *m_notice;

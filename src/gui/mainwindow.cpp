@@ -1976,6 +1976,7 @@ void MainWindow::updateRemoteActions()
     {
         item->setEnabled(feed->canSubmit(action));
     };
+    update(m_ui->actionDelete, Action::Remove);
     update(m_ui->actionStart, Action::Start);
     update(m_ui->actionStop, Action::Stop);
     update(m_ui->actionOpen, Action::UploadTorrent);
@@ -2006,7 +2007,7 @@ void MainWindow::updateSessionActions()
     {
         const QList<QAction *> actions
         {
-            m_ui->actionCreateTorrent, m_ui->actionOptions, m_ui->actionOpenDestinationFolder, m_ui->actionDelete,
+            m_ui->actionCreateTorrent, m_ui->actionOptions, m_ui->actionOpenDestinationFolder,
             m_ui->actionSetGlobalSpeedLimits,
             m_ui->actionUseAlternativeSpeedLimits, m_ui->actionStatistics, m_ui->actionSearchWidget, m_ui->actionRSSReader,
             m_ui->actionExecutionLogs, m_ui->actionShowStatusbar, m_ui->actionShowFiltersSidebar, m_ui->actionSpeedInTitleBar,
@@ -2027,7 +2028,7 @@ void MainWindow::updateSessionActions()
     }
     else
     {
-        for (auto *action : {m_ui->actionOpen, m_ui->actionDownloadFromURL, m_ui->actionStart, m_ui->actionStop,
+        for (auto *action : {m_ui->actionOpen, m_ui->actionDownloadFromURL, m_ui->actionDelete, m_ui->actionStart, m_ui->actionStop,
                 m_ui->actionPauseSession, m_ui->actionResumeSession})
             action->setEnabled(true);
         const auto *session = BitTorrent::Session::instance();

@@ -30,6 +30,11 @@
 #include <QCoreApplication>
 
 #include "desktop/commands.h"
+#include "transferfeed.h"
+
+class QDialog;
+class QFormLayout;
+class QLineEdit;
 
 class RemoteTransferFeed;
 class TransferListWidget;
@@ -44,5 +49,10 @@ public:
     static QString describe(const Remote::CommandResult &result);
     static void menu(TransferListWidget &list, RemoteTransferFeed &feed);
     static void add(QWidget *parent, RemoteTransferFeed &feed, const QString &server, bool upload);
+    static void review(TransferListWidget &list, RemoteTransferFeed &feed, const QList<TransferTarget> &targets, Remote::Action action);
+    static void preferences(QWidget *parent, RemoteTransferFeed &feed);
     static void changeSession(QWidget *parent, RemoteTransferFeed &feed, const QString &server, bool pause);
+
+private:
+    static QLineEdit *serverPath(QDialog *dialog, QFormLayout *form, RemoteTransferFeed &feed);
 };

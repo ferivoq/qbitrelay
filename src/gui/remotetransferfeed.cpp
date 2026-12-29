@@ -226,6 +226,11 @@ namespace
 
 void RemoteTransferFeed::bind(Remote::Connection *connection, const Remote::SyncToken &token)
 {
+    if (m_connection && (m_connection != connection))
+    {
+        m_connection->invalidateReview();
+        emit retired();
+    }
     m_connection = connection;
     m_token = token;
 }
@@ -248,9 +253,30 @@ bool RemoteTransferFeed::execute(const TransferAction action, const QList<Transf
     return mapped && submit({*mapped, {}, 0, value}, targets);
 }
 
+QList<Remote::Target> RemoteTransferFeed::review(const QList<TransferTarget> &targets) const
+{
+    if (!m_connection || m_pending.rid || (targets.size() > Remote::Command::MAX_TARGETS))
+        return {};
+
+    QList<Remote::Target> result;
+    for (const auto &target : targets)
+    {
+        const auto key = target.id.toString();
+        const auto it = m_reviews.constFind(key);
+        if (!contains(target) || (it == m_reviews.cend()))
+            return {};
+        result.append({key, m_incarnations.value(key), it.value()});
+    }
+    return result;
+}
+
 bool RemoteTransferFeed::submit(Remote::Command command, const QList<TransferTarget> &targets)
 {
-    if (!canSubmit(command.action) || m_pending.rid || !command.targets.isEmpty())
+    if (!canSubmit(command.action) || m_pending.rid)
+        return false;
+    if (Remote::needsReview(command.action))
+        return !command.targets.isEmpty() && (command.targets == review(targets)) && m_connection->submit(m_token, command);
+    if (!command.targets.isEmpty())
         return false;
 
     for (const auto &target : targets)
@@ -373,6 +399,7 @@ void RemoteTransferFeed::apply(const Remote::MainDataUpdate &update)
         if (const auto *row = findRow(id))
             changeRefs(*row, -1);
         m_incarnations.remove(key);
+        m_reviews.remove(key);
         removed.insert(id);
         changed.remove(key);
     }
@@ -393,7 +420,13 @@ void RemoteTransferFeed::applySlice()
         if (!old && (it == m_pending.torrents.cend()))
             continue;
         if (it != m_pending.torrents.cend())
+        {
             m_incarnations.insert(key, it->incarnation);
+            if (const auto review = Remote::TorrentReview::from(*it); review && it->state && (it->state != u"moving"))
+                m_reviews.insert(key, *review);
+            else
+                m_reviews.remove(key);
+        }
         auto row = (it != m_pending.torrents.cend()) ? project(id, it.value()) : *old;
         if (!old || (row.category != old->category) || (row.tags != old->tags))
         {

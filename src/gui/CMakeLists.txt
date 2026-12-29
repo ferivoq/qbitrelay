@@ -181,6 +181,7 @@ add_library(qbt_gui STATIC
     localtransferfeed.cpp
     remotetransferfeed.cpp
     remotecontrols.cpp
+    remotemanagement.cpp
     remotedetails.cpp
     sessionpanel.cpp
     log/logfiltermodel.cpp

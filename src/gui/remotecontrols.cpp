@@ -50,6 +50,12 @@ QString RemoteControls::actionName(const Action action)
 {
     switch (action)
     {
+    case Action::Remove: return tr("Remove torrents");
+    case Action::DeleteFiles: return tr("Delete server files");
+    case Action::Move: return tr("Set location");
+    case Action::SetCategory: return tr("Set category");
+    case Action::SetAutomatic: return tr("Automatic management");
+    case Action::SetPreferences: return tr("Server preferences");
     case Action::Start: return tr("Start");
     case Action::Stop: return tr("Stop");
     case Action::QueueUp: return tr("Move up");
@@ -81,8 +87,21 @@ QString RemoteControls::describe(const Remote::CommandResult &result)
     case Outcome::Rejected: return tr("Server rejected the request.");
     case Outcome::Accepted: return tr("Accepted by server. Result unconfirmed.");
     case Outcome::Pending: return tr("Add pending. Check the list before trying again.");
-    case Outcome::Confirmed: return tr("Confirmed");
-    case Outcome::Partial: return tr("%1 of %2 confirmed. Check the remaining items.")
+    case Outcome::Unavailable: return tr("Not sent. Could not check the server. Review again.");
+    case Outcome::Conflict: return tr("Not sent. Server data changed. Reopen and review.");
+    case Outcome::Confirmed:
+        if (result.action == Action::DeleteFiles)
+            return tr("Removed from the list. File deletion cannot be verified.");
+        if (result.action == Action::Remove)
+            return tr("Removed from the list. Files were requested to be kept.");
+        if (result.action == Action::Move)
+            return tr("Save path updated. Check the files on the server.");
+        return tr("Confirmed");
+    case Outcome::Partial:
+        if ((result.action == Action::DeleteFiles) || (result.action == Action::Remove))
+            return tr("%1 of %2 removed from the list. Check the files on the server.")
+                    .arg(result.total - result.unconfirmed.size()).arg(result.total);
+        return tr("%1 of %2 confirmed. Check the remaining items.")
             .arg(result.total - result.unconfirmed.size()).arg(result.total);
     case Outcome::Unknown: return tr("Outcome unknown. Check the server before trying again.");
     }
@@ -113,7 +132,9 @@ void RemoteControls::menu(TransferListWidget &list, RemoteTransferFeed &feed)
         {
             if (!feed.canSubmit(action))
                 return;
-            if ((action == Action::DownloadLimit) || (action == Action::UploadLimit))
+            if (Remote::needsReview(action))
+                review(list, feed, targets, action);
+            else if ((action == Action::DownloadLimit) || (action == Action::UploadLimit))
             {
                 auto *dialog = new QInputDialog(&list);
                 dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -163,6 +184,11 @@ void RemoteControls::menu(TransferListWidget &list, RemoteTransferFeed &feed)
                 feed.submit({action}, targets);
         });
         item->setEnabled(feed.canSubmit(action));
+        if (Remote::needsReview(action) && feed.review(targets).isEmpty())
+        {
+            item->setEnabled(false);
+            item->setToolTip(tr("Wait for complete server paths and any moves to finish."));
+        }
     };
 
     add(menu, Action::Start);
@@ -181,6 +207,9 @@ void RemoteControls::menu(TransferListWidget &list, RemoteTransferFeed &feed)
     menu->addSeparator();
     add(menu, Action::Recheck);
     add(menu, Action::Reannounce);
+    menu->addSeparator();
+    for (const auto action : {Action::Move, Action::SetCategory, Action::SetAutomatic, Action::Remove})
+        add(menu, action);
     menu->popup(QCursor::pos());
 }
 
@@ -193,6 +222,8 @@ void RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QStrin
     auto *dialog = new QDialog(parent);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(tr("%1 — %2").arg(actionName(action), server));
+    QObject::connect(&feed, &RemoteTransferFeed::retired, dialog, &QDialog::reject);
+    QObject::connect(feed.connection(), &Remote::Connection::controlsRevoked, dialog, &QDialog::reject);
     auto *form = new QFormLayout(dialog);
     auto *target = new QLabel(dialog);
     target->setTextFormat(Qt::PlainText);
@@ -221,10 +252,8 @@ void RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QStrin
         source->setPlaceholderText(u"magnet:?xt=urn:btih:…"_s);
         form->addRow(tr("Magnet link"), source);
     }
-    auto *path = new QLineEdit(dialog);
-    path->setMaxLength(4096);
+    auto *path = serverPath(dialog, form, feed);
     path->setPlaceholderText(tr("Leave empty for server defaults"));
-    form->addRow(tr("Server save path"), path);
     auto *stopped = new QCheckBox(tr("Add stopped"), dialog);
     stopped->setChecked(true);
     form->addRow(stopped);
@@ -233,10 +262,14 @@ void RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QStrin
     auto *send = buttons->button(QDialogButtonBox::Ok);
     send->setText(upload ? tr("Upload to server") : tr("Add to server"));
     send->setEnabled(false);
-    QObject::connect(source, &QLineEdit::textChanged, dialog, [send, upload](const QString &text)
+    const auto validate = [send, source, path, upload]
     {
-        send->setEnabled(upload ? !text.isEmpty() : text.trimmed().startsWith(u"magnet:?"));
-    });
+        const auto text = source->text();
+        send->setEnabled((upload ? !text.isEmpty() : text.trimmed().startsWith(u"magnet:?"))
+                && (path->text().isEmpty() || Remote::ServerPath {path->text()}.valid()));
+    };
+    QObject::connect(source, &QLineEdit::textChanged, dialog, validate);
+    QObject::connect(path, &QLineEdit::textChanged, dialog, validate);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [&feed, action, source, path, stopped, dialog]
     {

@@ -63,6 +63,7 @@
 #include "mainwindow.h"
 #include "optionsdialog.h"
 #include "previewselectdialog.h"
+#include "remotecontrols.h"
 #include "remotetransferfeed.h"
 #include "speedlimitdialog.h"
 #include "torrentcategorydialog.h"
@@ -432,7 +433,10 @@ void TransferListWidget::permDeleteSelectedTorrents()
 
 void TransferListWidget::deleteSelectedTorrents(const bool deleteLocalFiles)
 {
-    if (isLocal() && app() && (app()->mainWindow()->currentTabWidget() == this))
+    // Both remote shortcuts start with keep-files selected, regardless of local preferences.
+    if (auto *remote = qobject_cast<RemoteTransferFeed *>(&m_feed))
+        RemoteControls::review(*this, *remote, selectedTargets(), Remote::Action::Remove);
+    else if (isLocal() && app() && (app()->mainWindow()->currentTabWidget() == this))
         confirmRemoval(selectedTargets(), deleteLocalFiles);
 }
 

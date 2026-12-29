@@ -42,6 +42,9 @@ public:
     TagSet tags() const override;
     bool supports(TransferAction action) const override;
     void bind(Remote::Connection *connection, const Remote::SyncToken &token);
+    Remote::Connection *connection() const { return m_connection; }
+    QStringList serverCategories() const { return m_reportedCategories.values(); }
+    QList<Remote::Target> review(const QList<TransferTarget> &targets) const;
     bool canSubmit(Remote::Action action) const;
     bool submit(Remote::Command command, const QList<TransferTarget> &targets = {});
     void apply(const Remote::MainDataUpdate &update);
@@ -49,6 +52,7 @@ public:
 
 signals:
     void applied();
+    void retired();
 
 private:
     bool execute(TransferAction action, const QList<TransferTarget> &targets, const QString &value) override;
@@ -61,6 +65,7 @@ private:
     Remote::Connection *m_connection = nullptr;
     Remote::SyncToken m_token;
     QHash<QString, quint64> m_incarnations;
+    QHash<QString, Remote::TorrentReview> m_reviews;
     Remote::MainDataUpdate m_pending;
     Remote::ServerState m_statistics;
     QStringList m_changed;

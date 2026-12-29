@@ -51,6 +51,9 @@
 #include <QPushButton>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QSpinBox>
 #include <QTabBar>
 #include <QTableView>
 #include <QItemSelectionModel>
@@ -296,6 +299,7 @@ namespace
         {
             return "{\"rid\":17,\"full_update\":true,\"server_state\":{\"refresh_interval\":5000},\"torrents\":{\"" + key
                     + "\":{\"name\":\"" + name + "\",\"state\":\"stoppedDL\",\"category\":\"Media/Film\",\"tags\":\"preview\","
+                    + "\"added_on\":42,\"download_path\":\"\",\"content_path\":\"Z:/remote/file.bin\",\"auto_tmm\":false,"
                     + "\"save_path\":\"Z:/remote\",\"progress\":0.5}},\"trackers\":{\"https://tracker.invalid/path\":[\"" + key + "\"]}}";
         };
         a.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("First")},
@@ -463,6 +467,34 @@ namespace
         QVERIFY(!list->feed().supports(TransferAction::QueueTop));
         QVERIFY(!list->feed().dispatch(TransferAction::Stop, {target}));
         QVERIFY(!list->feed().dispatch(TransferAction::Remove, {list->feed().target(0)}));
+        auto *preferences = panel.findChild<QPushButton *>(u"serverPreferences"_s);
+        QVERIFY(preferences && preferences->isEnabled());
+        list->permDeleteSelectedTorrents();
+        auto *review = list->findChild<QDialog *>(u"remoteReview"_s);
+        QVERIFY(review && review->isVisible());
+        auto *removeFiles = review->findChild<QCheckBox *>(u"deleteServerFiles"_s);
+        QVERIFY(removeFiles && removeFiles->isEnabled() && !removeFiles->isChecked());
+        auto *buttons = review->findChild<QDialogButtonBox *>();
+        QVERIFY(buttons->button(QDialogButtonBox::Cancel)->isDefault());
+        removeFiles->click();
+        buttons->button(QDialogButtonBox::Ok)->click();
+        auto *warning = review->findChild<QMessageBox *>(u"confirmRemoteDeletion"_s);
+        QVERIFY(warning && warning->isVisible());
+        QCOMPARE(warning->defaultButton(), warning->button(QMessageBox::Cancel));
+        warning->button(QMessageBox::Cancel)->click();
+        QVERIFY(!removeFiles->isChecked());
+        review->reject();
+        QTRY_VERIFY(!list->findChild<QDialog *>(u"remoteReview"_s));
+        list->softDeleteSelectedTorrents();
+        review = list->findChild<QDialog *>(u"remoteReview"_s);
+        QVERIFY(review && review->isVisible());
+        list->clearSelection();
+        QVERIFY(!review->isVisible());
+        a.responses.prepend({200, R"({"save_path":"remote"})"});
+        list->selectAll();
+        QVERIFY(!history->isVisible());
+        QTRY_COMPARE(a.requests.size(), 9);
+        QVERIFY(a.requests.last().line.startsWith("GET /prefix/api/v2/torrents/properties?"));
         panel.addRemote(false);
         auto *input = panel.findChild<QLineEdit *>(u"remoteSource"_s);
         QVERIFY(input);
@@ -470,29 +502,90 @@ namespace
         auto *add = qobject_cast<QDialog *>(input->window());
         QVERIFY(add);
         QVERIFY(!add->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->isEnabled());
+        auto *path = add->findChild<QLineEdit *>(u"serverPath"_s);
+        auto *browse = add->findChild<QPushButton *>(u"browseServer"_s);
+        auto *directories = add->findChild<QListWidget *>();
+        QVERIFY(path && browse && directories);
+        a.responses.prepend({200, R"(["/media"])"});
+        browse->click();
+        QTRY_COMPARE(directories->count(), 1);
+        QVERIFY(path->text().isEmpty());
+        QVERIFY(a.requests.last().line.startsWith("GET /prefix/api/v2/app/getDirectoryContent?mode=dirs&dirPath="));
+        a.responses.prepend({200, "[]"});
+        directories->itemActivated(directories->item(0));
+        QTRY_COMPARE(a.requests.size(), 11);
+        QCOMPARE(path->text(), u"/media"_s);
         add->reject();
+        const auto startIndex = a.requests.size();
         list->startSelectedTorrents();
         QVERIFY(!list->feed().supports(TransferAction::Stop));
-        QTRY_COMPARE(a.requests.size(), 11);
+        QTRY_COMPARE(a.requests.size(), startIndex + 3);
         QTRY_VERIFY(history->currentText().contains(u"Confirmed"));
-        QCOMPARE(a.requests.at(8).line, "POST /prefix/api/v2/torrents/start HTTP/1.1");
-        QCOMPARE(a.requests.at(8).body, "hashes=" + key);
+        QCOMPARE(a.requests.at(startIndex).line, "POST /prefix/api/v2/torrents/start HTTP/1.1");
+        QCOMPARE(a.requests.at(startIndex).body, "hashes=" + key);
         QCOMPARE(list->feed().counts().statuses[TorrentFilter::Stopped], 0);
+        const auto editorIndex = a.requests.size();
+        const auto localLimit = Session::instance()->globalUploadSpeedLimit();
+        a.responses.prepend({200, R"({"up_limit":1024,"dl_limit":0})"});
+        a.responses.prepend({204});
+        a.responses.prepend({200, R"({"up_limit":0,"dl_limit":0})"});
+        a.responses.prepend({200, R"({"up_limit":0,"dl_limit":0})"});
+        preferences->click();
+        auto *editor = panel.findChild<QDialog *>(u"remotePreferences"_s);
+        QVERIFY(editor && editor->isVisible());
+        auto *upload = editor->findChild<QSpinBox *>(u"up_limit"_s);
+        auto *save = editor->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
+        QTRY_VERIFY(upload->isEnabled());
+        QVERIFY(!save->isEnabled());
+        QVERIFY(!editor->findChild<QSpinBox *>(u"alt_up_limit"_s)->isEnabled());
+        upload->setValue(1);
+        QVERIFY(save->isEnabled());
+        save->click();
+        QTRY_COMPARE(a.requests.size(), editorIndex + 4);
+        QTRY_VERIFY(history->currentText().contains(u"Confirmed"));
+        QCOMPARE(a.requests.at(editorIndex + 2).line, "POST /prefix/api/v2/app/setPreferences HTTP/1.1");
+        QCOMPARE(a.requests.at(editorIndex + 2).body, "json=%7B%22up_limit%22%3A1024%7D");
+        QCOMPARE(Session::instance()->globalUploadSpeedLimit(), localLimit);
+        // Confirm both steps against the mock. The server rejects the one write.
+        auto info = QJsonDocument::fromJson(frame("Controls")).object().value(u"torrents").toObject()
+                .value(QString::fromLatin1(key)).toObject();
+        info.insert(u"hash"_s, QString::fromLatin1(key));
+        a.responses.prepend({409});
+        a.responses.prepend({200, QJsonDocument(QJsonArray {info}).toJson()});
+        const auto removalIndex = a.requests.size();
+        list->softDeleteSelectedTorrents();
+        review = list->findChild<QDialog *>(u"remoteReview"_s);
+        QVERIFY(review);
+        review->findChild<QCheckBox *>(u"deleteServerFiles"_s)->click();
+        review->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        warning = review->findChild<QMessageBox *>(u"confirmRemoteDeletion"_s);
+        QVERIFY(warning);
+        for (auto *button : warning->buttons())
+        {
+            if (warning->buttonRole(button) == QMessageBox::DestructiveRole)
+                button->click();
+        }
+        QTRY_VERIFY(history->currentText().contains(u"rejected"));
+        QCOMPARE(a.requests.size(), removalIndex + 2);
+        QCOMPARE(a.requests.at(removalIndex).line, "GET /prefix/api/v2/torrents/info?hashes=" + key + " HTTP/1.1");
+        QCOMPARE(a.requests.last().body, "hashes=" + key + "&deleteFiles=true");
+        QVERIFY(torrent->isRunning());
+        const auto stopIndex = a.requests.size();
         list->stopSelectedTorrents();
-        QTRY_COMPARE(a.requests.size(), 12);
+        QTRY_COMPARE(a.requests.size(), stopIndex + 1);
         QCOMPARE(a.requests.last().line, "POST /prefix/api/v2/torrents/stop HTTP/1.1");
         QCOMPARE(a.requests.last().body, "hashes=" + key);
         selector->activated(0);
         QTRY_VERIFY(history->currentText().contains(u"unknown"));
-        QCOMPARE(history->count(), 2);
+        QCOMPARE(history->count(), 4);
         QCOMPARE(switches.size(), 5);
         QVERIFY(!controls->isChecked());
         QVERIFY(torrent->isRunning());
-        QCOMPARE(a.requests.size(), 12);
+        QCOMPARE(a.requests.size(), stopIndex + 1);
 
         a.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("Late"), {}, 1500}};
         selector->activated(1);
-        QTRY_COMPARE(a.requests.size(), 15);
+        QTRY_COMPARE(a.requests.size(), stopIndex + 4);
         QSignalSpy drained {&panel, &SessionPanel::drained};
         QVERIFY(!panel.shutdown());
         QTRY_COMPARE(drained.size(), 1);
