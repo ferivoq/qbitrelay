@@ -4,10 +4,11 @@ qBitRelay extends the native C++/Qt qBittorrent desktop client. Preserve local B
 
 ## Current state
 
-M1 integrates the complete history of qBittorrent `release-5.3.2` and establishes the local regression baseline. M2 routes the desktop list, filters and common commands through a local transfer feed. M3 adds the desktop profile store and asynchronous Web API negotiation. M4 adds acknowledged main-data synchronization, a batch removal path and scale tests. Only tests instantiate the remote client or inject a fake feed. M5 introduces the read-only server selector.
+M1 integrates the complete history of qBittorrent `release-5.3.2` and establishes the local regression baseline. M2 routes the desktop list, filters and common commands through a local transfer feed. M3 adds the desktop profile store and asynchronous Web API negotiation. M4 adds acknowledged main-data synchronization, a batch removal path and scale tests. M5 introduces the native read-only selector and visible-selection detail reads. Start on Local. Keep remote writes disabled until the per-action checks in M6 and M7.
 
 Read the relevant documents before changing the project.
 
+* [M5 desktop switching, details and tests](docs/REMOTE_DESKTOP.md)
 * [M4 synchronization contract and verification](docs/REMOTE_SYNC.md)
 * [M3 connection policy, ownership and tests](docs/REMOTE_CONNECTIONS.md)
 * [M2 transfer feed, action inventory and tests](docs/LOCAL_TRANSFERS.md)

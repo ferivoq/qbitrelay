@@ -4,10 +4,11 @@
 
 Created in [T3 Code](https://t3.codes).
 
-qBitRelay is a native C++/Qt fork of [qBittorrent 5.3.2](https://github.com/qbittorrent/qBittorrent/tree/release-5.3.2). The application retains the upstream name and local behavior. The desktop client can authenticate to a remote server and synchronize torrent data in tests. The visible transfer list remains local. The next milestone adds a read-only server selector.
+qBitRelay is a native C++/Qt fork of [qBittorrent 5.3.2](https://github.com/qbittorrent/qBittorrent/tree/release-5.3.2). The application retains the upstream name and local behavior. The desktop starts on **Local**. Use **Servers… → Add server…** to save a Web UI endpoint, then select it under **Session** to browse the remote list, filters, statistics and six detail tabs. Remote access is read only in this preview. Local transfers continue running.
 
 [Compare main with upstream master](https://github.com/ferivoq/qbitrelay/compare/qbittorrent:master...ferivoq:main). GitHub counts commits unique to the stable release branch alongside qBitRelay changes.
 
+- [M5 desktop preview, setup and verification](docs/REMOTE_DESKTOP.md)
 - [M4 synchronization, compatibility and scale results](docs/REMOTE_SYNC.md)
 - [M3 profiles, Web API connections and tests](docs/REMOTE_CONNECTIONS.md)
 - [M2 transfer list, actions and verification](docs/LOCAL_TRANSFERS.md)

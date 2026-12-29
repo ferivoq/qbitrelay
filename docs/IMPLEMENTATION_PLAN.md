@@ -1,6 +1,6 @@
 # Implementation plan
 
-**M4 is implemented and tested on Linux.** The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [remote desktop view](ARCHITECTURE.md) is planned for M5. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
+**M5 is implemented and tested on Linux.** The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
 
 ## Decisions for review
 
@@ -64,7 +64,7 @@ The order reflects technical dependencies. M3 and M4 can be developed independen
 
 ### M5 · Read-only desktop preview
 
-**Depends on** M2, M3 and M4.
+**Depends on** M2, M3 and M4. See the [implementation and Linux verification](REMOTE_DESKTOP.md).
 
 - Wire the selector and active binding into the existing window. Prime a candidate connection before replacing the view. Switch rows, filter counts, stats, details and command policy as one operation. Show profile, connection state and last successful refresh. Keep remote writes disabled at dispatch, including shortcuts and automatic paths.
 - Add visible-selection reads for general properties, files, trackers, peers, web seeds and piece states one tab at a time. Cancel obsolete requests, isolate peer cursors and render missing features as unavailable. Do not fetch a tracker icon or open a remote path locally.
@@ -128,4 +128,4 @@ The order reflects technical dependencies. M3 and M4 can be developed independen
 | Server or desktop overload | Poll overlap, backlog, repeated full updates, growing object count | Apply backpressure, bound details, slow polling, profile decode and batch notifications. |
 | Upstream merge cost | Growing changes in application lifecycle, session headers or copied forms | Keep integration points narrow. Recheck the GUI inventory and replay the local and protocol suites at each stable update. |
 
-**Next review.** Review [M4 scale and responsiveness](REMOTE_SYNC.md#scale-and-responsiveness). In M5, prepare a read-only candidate binding and verify the full [action inventory](LOCAL_TRANSFERS.md#action-inventory) before allowing target selection. Verify the current revision on Windows and macOS when native builders are available.
+**Next review.** Review [M5 switching and read-only safety](REMOTE_DESKTOP.md) before M6. Require per-action capability tests and handling of uncertain results before enabling any write. Verify the current revision on Windows and macOS when native builders are available.

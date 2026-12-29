@@ -1,6 +1,6 @@
 # M2 · Native transfer list and command routing
 
-The desktop still starts one local engine. The current [main window](../src/gui/mainwindow.cpp) constructs a [local feed](../src/gui/localtransferfeed.cpp) from the restored session and passes it to the existing list. The other feeds live in [local tests](../test/testlocalsession.cpp) and the [M4 scale fixture](../test/testsyncscale.cpp). There is no target selector yet.
+The desktop still starts one local engine. The current [main window](../src/gui/mainwindow.cpp) constructs a [local feed](../src/gui/localtransferfeed.cpp) from the restored session and passes it to the existing list. The [M5 selector](REMOTE_DESKTOP.md) adds an independent read-only remote view. The [scale fixture](../test/testsyncscale.cpp) now exercises the production remote feed.
 
 ## Reading the list
 
@@ -11,7 +11,7 @@ The desktop still starts one local engine. The current [main window](../src/gui/
 - The [proxy](../src/gui/transferlistsortmodel.cpp) and [sidebar](../src/gui/transferlistfilterswidget.cpp) consume the same filter values. The shared [filter](../src/base/torrentfilter.cpp) retains its live-object entry point for existing callers. Both paths use the same status definitions and tracker matching rules. The feed maintains status and announce counts. Category and tag models count memberships in one pass on startup and update from deltas. Tracker counts use distinct hosts per torrent. Empty categories and tags come from the feed's registry.
 - A feed must publish a new category and its ancestors or a new tag before assigning it to rows. Clear memberships before removing the registry entry. The local adapter forwards the existing session signals. A future sync adapter must order its own batches accordingly.
 
-The classes are part of the existing GUI target. The filter value type in the base library has no dependency on the desktop. The headless binary keeps its existing lifecycle, inbound WebUI and engine. This first adapter reuses upstream IDs, status enums and tracker values. A remote decoder will need to handle missing fields, unknown enum values and server-specific IDs before exposing any remote row.
+The classes are part of the existing GUI target. The filter value type in the base library has no dependency on the desktop. The headless binary keeps its existing lifecycle, inbound WebUI and engine. This first adapter reuses upstream IDs, status enums and tracker values. The remote adapter also handles absent fields, unfamiliar states and server-specific IDs.
 
 ## Command identity and safety
 
@@ -38,7 +38,7 @@ The [list widget](../src/gui/transferlistwidget.cpp) maps proxy rows to source t
 | Status, tag, category, tracker and announce filters, search, sort and column menus | Read the feed, proxy and local presentation preferences. Nonlocal feeds cannot initiate tracker favicon downloads. Context menus that depend on local objects are gated. |
 | Pause or resume session, including tray and Ctrl+Shift+P or S | The shared actions reach local-only list slots. Tray visibility, speed limits, add actions and quit remain application operations. |
 
-The full window remains local. Before enabling target selection, audit the remaining application-wide controls, property tabs, drop handlers outside the list and tray state. An unsupported or unconfirmed remote operation must stay disabled. Remote paths must never reach shell, preview, export or local filesystem helpers.
+The [M5 desktop](REMOTE_DESKTOP.md) guards window controls, property tabs, drop handlers and tray actions when a server is selected. An unsupported or unconfirmed remote operation must stay disabled. Remote paths must never reach shell, preview, export or local filesystem helpers.
 
 ## Verification
 

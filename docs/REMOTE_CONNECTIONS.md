@@ -1,6 +1,6 @@
 # M3 remote connections
 
-The desktop can now build and test an outbound qBittorrent Web API client. The application still starts locally and opens no remote connection. Only the test harness constructs a client at M3. [M4](REMOTE_SYNC.md) adds main-data synchronization and extends the real-server checks. The first user-facing server selector belongs to M5.
+The desktop can now build and test an outbound qBittorrent Web API client. The application still starts locally and opens no remote connection. Only the test harness constructs a client at M3. [M4](REMOTE_SYNC.md) adds main-data synchronization and extends the real-server checks. The [M5 selector](REMOTE_DESKTOP.md) starts a connection when the user chooses a server.
 
 ## Ownership and use
 

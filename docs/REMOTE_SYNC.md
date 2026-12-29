@@ -1,6 +1,6 @@
 # M4 remote synchronization
 
-qBitRelay can authenticate to a stock qBittorrent server and maintain an in-memory copy of its transfer list through `GET api/v2/sync/maindata`. [M3](REMOTE_CONNECTIONS.md) owns the profile, login, cookies and version checks. M4 adds an opt-in stream of validated changes. Only tests start the stream. The shipping desktop still opens the local session and makes no remote requests on startup.
+qBitRelay can authenticate to a stock qBittorrent server and maintain an in-memory copy of its transfer list through `GET api/v2/sync/maindata`. [M3](REMOTE_CONNECTIONS.md) owns the profile, login, cookies and version checks. M4 adds an opt-in stream of validated changes. The [M5 desktop](REMOTE_DESKTOP.md) starts the stream on explicit server selection. Startup remains local.
 
 ## Consumer contract
 
@@ -152,4 +152,4 @@ This endurance run started before the final aggregate text limit, per-row tag co
 
 ### Next integration
 
-M5 should prepare a read-only binding offscreen, commit the visible switch after the first validated snapshot and retain the current local target on candidate failure. Split expensive work across GUI turns with cancellation checks. Keep commands, local file actions, remote detail reads and preference writes disabled until their own gates pass. Windows, macOS, interactive input, a real WAN and TLS-terminating reverse proxies remain outside this Linux verification.
+The [M5 desktop record](REMOTE_DESKTOP.md) covers the consumer, read-only binding, detail requests and updated scale fixture. Windows, macOS, interactive input, a real WAN and TLS-terminating reverse proxies remain outside this Linux verification.
