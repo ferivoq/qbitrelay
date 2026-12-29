@@ -98,8 +98,10 @@
 
 #define SETTINGS_KEY(name) u"OptionsDialog/" name
 
+#ifndef DISABLE_WEBUI
 const int WEBUI_MIN_USERNAME_LENGTH = 3;
 const int WEBUI_MIN_PASSWORD_LENGTH = 6;
+#endif
 
 namespace
 {
@@ -127,6 +129,7 @@ namespace
         }
     };
 
+#ifndef DISABLE_WEBUI
     bool isValidWebUIUsernameLength(const QString &username)
     {
         return (username.length() >= WEBUI_MIN_USERNAME_LENGTH);
@@ -150,6 +153,7 @@ namespace
 
         return key.first(4) + QString((key.length() - 10), QChar(u'•')) + key.last(6);
     }
+#endif
 
     // Shortcuts for frequently used signals that have more than one overload. They would require
     // type casts and that is why we declare required member pointer here instead.
