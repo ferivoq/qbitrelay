@@ -1,4 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#4f46e5"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">Q</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="104" height="104" viewBox="0 0 64 64">
+    <title>qBitRelay</title>
+    <defs>
+        <linearGradient id="tile" x1="0.11" y1="0" x2="0.88" y2="1">
+            <stop stop-color="#521aff"/>
+            <stop offset="0.55" stop-color="#2610a1"/>
+            <stop offset="1" stop-color="#08083e"/>
+        </linearGradient>
+    </defs>
+    <rect x="1" y="1" width="62" height="62" rx="15" fill="url(#tile)"/>
+    <path fill="#fff" d="M36.29 48.79A20.2 20.2 0 1 1 46.26 41.26L40.9 35.9A12.8 12.8 0 1 0 30 42.5Z"/>
+    <path fill="#33f5c2" d="M26.5 35H36.5L47 45.5 51.5 41V55H37.5L42 50.5Z"/>
 </svg>
