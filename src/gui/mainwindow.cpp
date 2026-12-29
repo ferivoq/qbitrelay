@@ -117,9 +117,6 @@
 #include "macosstatusitem/statusitem.h"
 #include "macutilities.h"
 #endif
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
-#include "programupdater.h"
-#endif
 
 using namespace std::chrono_literals;
 
@@ -371,15 +368,13 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     connect(m_ui->actionMinimize, &QAction::triggered, this, &MainWindow::minimizeWindow);
     connect(m_ui->actionUseAlternativeSpeedLimits, &QAction::triggered, this, &MainWindow::toggleAlternativeSpeeds);
 
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
-    connect(m_ui->actionCheckForUpdates, &QAction::triggered, this, [this]() { checkProgramUpdate(true); });
-
-    // trigger an early check on startup
-    if (pref->isUpdateCheckEnabled())
-        checkProgramUpdate(false);
-#else
-    m_ui->actionCheckForUpdates->setVisible(false);
-#endif
+    // Upstream's updater offers stock qBittorrent installers.
+    m_ui->actionCheckForUpdates->setText(tr("qBitRelay releases…"));
+    m_ui->actionCheckForUpdates->setToolTip(tr("Open qBitRelay releases on GitHub"));
+    connect(m_ui->actionCheckForUpdates, &QAction::triggered, this, []
+    {
+        QDesktopServices::openUrl(QUrl(u"https://github.com/ferivoq/qbitrelay/releases"_s));
+    });
 
     // Certain menu items should reside at specific places on macOS.
     // Qt partially does it on its own, but updates and different languages require tuning.
@@ -920,11 +915,6 @@ void MainWindow::cleanup()
     m_preventTimer->stop();
     delete m_pwr;
 
-#if (defined(Q_OS_WIN) || defined(Q_OS_MACOS))
-    if (m_programUpdateTimer)
-        m_programUpdateTimer->stop();
-#endif
-
     delete m_sessions;
     m_sessions = nullptr;
 
@@ -1140,7 +1130,7 @@ void MainWindow::notifyOfUpdate(const QString &)
 {
     // Show restart message
     m_statusBar->showRestartRequired();
-    LogMsg(tr("qBittorrent was just updated and needs to be restarted for the changes to be effective.")
+    LogMsg(tr("qBitRelay was just updated and needs to be restarted for the changes to be effective.")
                                    , Log::CRITICAL);
     // Delete the executable watcher
     delete m_executableWatcher;
@@ -1538,25 +1528,6 @@ void MainWindow::loadPreferences()
     // Torrent properties
     m_propertiesWidget->reloadPreferences();
 
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
-    if (pref->isUpdateCheckEnabled())
-    {
-        if (!m_programUpdateTimer)
-        {
-            m_programUpdateTimer = new QTimer(this);
-            m_programUpdateTimer->setInterval(24h);
-            m_programUpdateTimer->setSingleShot(true);
-            connect(m_programUpdateTimer, &QTimer::timeout, this, [this]() { checkProgramUpdate(false); });
-            m_programUpdateTimer->start();
-        }
-    }
-    else
-    {
-        delete m_programUpdateTimer;
-        m_programUpdateTimer = nullptr;
-    }
-#endif
-
 #ifdef Q_OS_MACOS
     // Clear dock badge immediately if speed display is disabled
     if (!pref->isSpeedInDockEnabled())
@@ -1768,62 +1739,6 @@ void MainWindow::on_actionDownloadFromURL_triggered()
         m_downloadFromURLDialog->open();
     }
 }
-
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
-void MainWindow::handleUpdateCheckFinished(ProgramUpdater *updater, const bool invokedByUser)
-{
-    m_ui->actionCheckForUpdates->setEnabled(true);
-    m_ui->actionCheckForUpdates->setText(tr("&Check for Updates"));
-    m_ui->actionCheckForUpdates->setToolTip(tr("Check for program updates"));
-
-    const auto cleanup = [this, updater]()
-    {
-        if (m_programUpdateTimer)
-            m_programUpdateTimer->start();
-        updater->deleteLater();
-    };
-
-    const ProgramUpdater::Version newVersion = updater->getNewVersion();
-    if (newVersion.isValid())
-    {
-        const QString msg {tr("A new version is available.") + u"<br/>"
-            + tr("Do you want to download %1?").arg(newVersion.toString()) + u"<br/><br/>"
-            + u"<a href=\"https://www.qbittorrent.org/news\">%1</a>"_s.arg(tr("Open changelog..."))};
-        auto *msgBox = new QMessageBox {QMessageBox::Question, tr("qBittorrent Update Available"), msg
-            , (QMessageBox::Yes | QMessageBox::No), this};
-        msgBox->setAttribute(Qt::WA_DeleteOnClose);
-        msgBox->setAttribute(Qt::WA_ShowWithoutActivating);
-        msgBox->setDefaultButton(QMessageBox::Yes);
-        msgBox->setWindowModality(Qt::NonModal);
-        connect(msgBox, &QMessageBox::buttonClicked, this, [msgBox, updater](QAbstractButton *button)
-        {
-            if (msgBox->buttonRole(button) == QMessageBox::YesRole)
-            {
-                updater->updateProgram();
-            }
-        });
-        connect(msgBox, &QDialog::finished, this, cleanup);
-        msgBox->show();
-    }
-    else
-    {
-        if (invokedByUser)
-        {
-            auto *msgBox = new QMessageBox {QMessageBox::Information, u"qBittorrent"_s
-                , tr("No updates available.\nYou are already using the latest version.")
-                , QMessageBox::Ok, this};
-            msgBox->setAttribute(Qt::WA_DeleteOnClose);
-            msgBox->setWindowModality(Qt::NonModal);
-            connect(msgBox, &QDialog::finished, this, cleanup);
-            msgBox->show();
-        }
-        else
-        {
-            cleanup();
-        }
-    }
-}
-#endif
 
 void MainWindow::toggleAlternativeSpeeds()
 {
@@ -2104,26 +2019,6 @@ void MainWindow::refreshTrayIconTooltip()
         app()->desktopIntegration()->setToolTip(m_windowTitle + u'\n' + tr("Paused"));
     }
 }
-
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
-void MainWindow::checkProgramUpdate(const bool invokedByUser)
-{
-    if (m_programUpdateTimer)
-        m_programUpdateTimer->stop();
-
-    m_ui->actionCheckForUpdates->setEnabled(false);
-    m_ui->actionCheckForUpdates->setText(tr("Checking for Updates..."));
-    m_ui->actionCheckForUpdates->setToolTip(tr("Already checking for program updates in the background"));
-
-    auto *updater = new ProgramUpdater(this);
-    connect(updater, &ProgramUpdater::updateCheckFinished
-        , this, [this, invokedByUser, updater]()
-    {
-        handleUpdateCheckFinished(updater, invokedByUser);
-    });
-    updater->checkForUpdates();
-}
-#endif
 
 #ifdef Q_OS_WIN
 void MainWindow::installPython()

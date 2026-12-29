@@ -144,20 +144,21 @@ jobs:
       - name: Verify the application version
         run: |
           if [ "${{ matrix.qbt_gui }}" = "GUI=ON" ]; then
-            build/qbittorrent.app/Contents/MacOS/qbittorrent --profile="$RUNNER_TEMP/version" -v
+            build/qBitRelay.app/Contents/MacOS/qBitRelay --profile="$RUNNER_TEMP/version" -v
           else
             build/qbittorrent-nox.app/Contents/MacOS/qbittorrent-nox --profile="$RUNNER_TEMP/version" -v
           fi
 
       - name: Prepare build artifacts
         run: |
-          appName="qbittorrent"
+          appName="qBitRelay"
           if [ "${{ matrix.qbt_gui }}" = "GUI=OFF" ]; then
             appName="qbittorrent-nox"
           fi
           pushd build
           # packaging
           macdeployqt "$appName.app" -no-strip
+          cp ../AUTHORS ../COPYING ../COPYING.GPLv2 ../COPYING.GPLv3 "$appName.app/Contents/Resources/"
           # code signing
           xattr -cr "$appName.app"
           codesign --force --sign - \
@@ -187,5 +188,5 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: qBittorrent-CI_macOS_${{ matrix.qbt_gui }}_libtorrent-${{ matrix.libtorrent.version }}_Qt-${{ matrix.qt_version }}
+          name: qBitRelay-CI_macOS_${{ matrix.qbt_gui }}_libtorrent-${{ matrix.libtorrent.version }}_Qt-${{ matrix.qt_version }}
           path: upload

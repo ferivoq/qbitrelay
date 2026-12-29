@@ -2,7 +2,7 @@
 Type=Application
 Name=qBitRelay
 GenericName=BitTorrent client
-Comment=Manage local transfers and view remote qBittorrent servers
+Comment=Manage local and remote qBittorrent transfers
 Icon=io.github.ferivoq.qBitRelay
 Exec=qbitrelay %U
 StartupWMClass=qBitRelay

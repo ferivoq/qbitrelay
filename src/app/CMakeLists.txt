@@ -66,10 +66,10 @@ target_link_libraries(qbt_app PRIVATE
 )
 
 set_target_properties(qbt_app PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
-if (GUI AND UNIX AND NOT APPLE)
-    set_target_properties(qbt_app PROPERTIES OUTPUT_NAME qbitrelay)
+if (GUI AND APPLE)
+    set_target_properties(qbt_app PROPERTIES OUTPUT_NAME qBitRelay)
 elseif (GUI)
-    set_target_properties(qbt_app PROPERTIES OUTPUT_NAME qbittorrent)
+    set_target_properties(qbt_app PROPERTIES OUTPUT_NAME qbitrelay)
 else()
     set_target_properties(qbt_app PROPERTIES OUTPUT_NAME qbittorrent-nox)
 endif()

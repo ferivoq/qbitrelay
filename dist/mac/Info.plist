@@ -20,7 +20,7 @@
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
-			<string>Owner</string>
+			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>org.bittorrent.torrent</string>
@@ -30,7 +30,7 @@
 				<string>org.bittorrent.torrent</string>
 			</array>
 			<key>LSIsAppleDefaultForType</key>
-			<true/>
+			<false/>
 		</dict>
 		<dict>
 			<key>CFBundleTypeExtensions</key>
@@ -44,7 +44,7 @@
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
-			<string>Owner</string>
+			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>io.github.ferivoq.qBitRelay.incompletedata</string>
@@ -54,7 +54,7 @@
 				<string>io.github.ferivoq.qBitRelay.incompletedata</string>
 			</array>
 			<key>LSIsAppleDefaultForType</key>
-			<true/>
+			<false/>
 		</dict>
 	</array>
 	<key>CFBundleURLTypes</key>

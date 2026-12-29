@@ -34,9 +34,9 @@ BEGIN
             VALUE "CompanyName",      "qBitRelay contributors"
             VALUE "FileDescription",  "qBitRelay - A BitTorrent Client"
             VALUE "FileVersion",      VER_FILEVERSION_STR
-            VALUE "InternalName",     "qbittorrent"
+            VALUE "InternalName",     "qbitrelay"
             VALUE "LegalCopyright",   "Copyright ©2006-2026 The qBittorrent Project"
-            VALUE "OriginalFilename", "qbittorrent.exe"
+            VALUE "OriginalFilename", "qbitrelay.exe"
             VALUE "ProductName",      "qBitRelay"
             VALUE "ProductVersion",   VER_PRODUCTVERSION_STR
         END
