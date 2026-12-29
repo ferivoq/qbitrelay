@@ -28,9 +28,11 @@
 #include "connection.h"
 
 #include <algorithm>
+#include <cstring>
 #include <utility>
 
 #include <QDateTime>
+#include <QIODevice>
 #include <QNetworkAccessManager>
 #include <QNetworkCookie>
 #include <QNetworkCookieJar>
@@ -48,6 +50,37 @@ namespace
 {
     constexpr int MAX_BODY = 4096;
     constexpr int MAX_BACKOFF_MS = 60000;
+
+    // A non-rewindable upload prevents transparent retries on a dropped persistent connection.
+    class SingleUseBody final : public QIODevice
+    {
+    public:
+        explicit SingleUseBody(QByteArray bytes)
+            : m_bytes {std::move(bytes)}
+        {
+            open(QIODevice::ReadOnly | QIODevice::Unbuffered);
+        }
+
+        bool isSequential() const override { return true; }
+        bool reset() override { return false; }
+        qint64 bytesAvailable() const override { return m_bytes.size() - m_offset; }
+
+    private:
+        qint64 readData(char *data, const qint64 maxSize) override
+        {
+            const qint64 size = std::min(maxSize, bytesAvailable());
+            if (!size)
+                return -1;
+            std::memcpy(data, m_bytes.constData() + m_offset, size);
+            m_offset += size;
+            return size;
+        }
+
+        qint64 writeData(const char *, qint64) override { return -1; }
+
+        QByteArray m_bytes;
+        qint64 m_offset = 0;
+    };
 
     enum class Request
     {
@@ -165,6 +198,8 @@ namespace Remote
             if (m_data.pending()->full || m_data.pending()->removedTorrents.contains(m_detailId))
                 cancelDetail();
             m_data.commit();
+            m_committed = token;
+            reconcile();
             m_recovering = false;
             m_retries = 0;
             m_reauthenticated = false;
@@ -185,8 +220,61 @@ namespace Remote
             readDetail();
         }
 
+        void submit(const SyncToken &token, const Command &command, const QUuid &id, const quint64 selection,
+                const std::shared_ptr<std::atomic_bool> &permission)
+        {
+            CommandResult result {id, command.action, Outcome::Invalid,
+                    std::max(1, static_cast<int>(command.targets.size()))};
+            const auto &snapshot = m_data.snapshot();
+            if (!*permission || m_operation || !m_sync || m_recovering || !m_negotiated || m_data.pending()
+                    || (token != m_committed) || !supportsCommand(command.action, m_info.apiVersion, snapshot.serverState))
+            {
+                emit commandFinished(result);
+                return;
+            }
+
+            QSet<int> files;
+            if ((command.action == Action::FilePriority) && (selection == m_selection) && (m_tab == Detail::Files)
+                    && (command.targets.size() == 1) && (command.targets.first().id == m_detailId))
+                files = m_fileIds;
+
+            Submission submission;
+            result.outcome = prepare(command, snapshot, files, submission);
+            if (!*permission)
+                result.outcome = Outcome::Invalid;
+            if (result.outcome != Outcome::Sending)
+            {
+                emit commandFinished(result);
+                return;
+            }
+
+            auto request = makeRequest(m_profile.endpoint.resolved(QUrl(u"api/v2/" + submission.resource)), false);
+            request.setTransferTimeout(m_options.timeoutMs);
+            request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+            request.setAttribute(QNetworkRequest::DoNotBufferUploadDataAttribute, true);
+            request.setHeader(QNetworkRequest::ContentTypeHeader, submission.contentType);
+            request.setHeader(QNetworkRequest::ContentLengthHeader, submission.body.size());
+            auto *upload = new SingleUseBody(std::move(submission.body));
+            auto *reply = m_manager->post(request, upload);
+            upload->setParent(reply);
+            m_operation.emplace(Operation {command, std::move(submission), result, reply});
+            reply->setReadBufferSize(MAX_BODY + 1);
+            connect(reply, &QNetworkReply::readyRead, this, [this, reply]
+            {
+                if (reply->bytesAvailable() > MAX_BODY)
+                    finishCommand(Outcome::Unknown);
+            });
+            connect(reply, &QNetworkReply::finished, this, &ConnectionWorker::commandReply);
+            QTimer::singleShot(m_options.timeoutMs, reply, [this, reply]
+            {
+                if (m_operation && (m_operation->reply == reply))
+                    finishCommand(Outcome::Unknown);
+            });
+        }
+
         void close(const bool shutdown = false)
         {
+            finishCommand(Outcome::Unknown);
             cancelDetail();
             m_shutdown = shutdown;
             m_sync = false;
@@ -205,11 +293,114 @@ namespace Remote
         }
 
     signals:
+        void commandFinished(const Remote::CommandResult &result);
         void detailReceived(const Remote::SyncToken &token, quint64 selection, const Remote::DetailRows &result);
         void changed(const Remote::ConnectionStatus &status);
         void mainDataReceived(const Remote::SyncToken &token, const Remote::MainDataUpdate &update);
 
     private:
+        struct Operation
+        {
+            Command command;
+            Submission submission;
+            CommandResult result;
+            QNetworkReply *reply;
+            quint64 afterSequence = 0;
+        };
+
+        void finishCommand(const Outcome outcome)
+        {
+            if (!m_operation)
+                return;
+            if (auto *reply = m_operation->reply)
+            {
+                reply->disconnect(this);
+                reply->abort();
+                reply->deleteLater();
+            }
+            auto result = m_operation->result;
+            m_operation.reset();
+            result.outcome = outcome;
+            emit commandFinished(result);
+        }
+
+        void commandReply()
+        {
+            auto &operation = *m_operation;
+            auto *reply = std::exchange(operation.reply, nullptr);
+            reply->deleteLater();
+            const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if ((reply->bytesAvailable() > MAX_BODY) || ((code < 400) && ((reply->error() != QNetworkReply::NoError)
+                    || reply->rawHeader("Content-Type").toLower().contains("html"))))
+                return finishCommand(Outcome::Unknown);
+
+            const auto outcome = interpretReply(code, reply->readAll(), operation.submission.addedId, m_info.apiVersion);
+            if ((outcome != Outcome::Accepted) && (outcome != Outcome::Pending))
+                return finishCommand(outcome);
+
+            const auto action = operation.command.action;
+            if ((action == Action::Reannounce) || (action == Action::Recheck))
+                return finishCommand(Outcome::Accepted);
+
+            // Never use a poll already in flight as evidence of a write.
+            operation.afterSequence = m_sequence;
+            QTimer::singleShot(std::min(m_options.timeoutMs, 8000), this, [this, id = operation.result.id]
+            {
+                if (!m_operation || (m_operation->result.id != id))
+                    return;
+                const auto &result = m_operation->result;
+                if (!result.unconfirmed.isEmpty() && (result.unconfirmed.size() < result.total))
+                    return finishCommand(Outcome::Partial);
+                finishCommand(m_operation->submission.addedId.isEmpty() ? Outcome::Accepted : Outcome::Pending);
+            });
+            refresh();
+        }
+
+        void reconcile()
+        {
+            if (!m_operation || m_operation->reply || (m_sequence <= m_operation->afterSequence))
+                return;
+            auto &operation = *m_operation;
+            const auto &snapshot = m_data.snapshot();
+            const auto &command = operation.command;
+            if (!operation.submission.addedId.isEmpty())
+            {
+                const auto row = snapshot.torrents.constFind(operation.submission.addedId);
+                if ((row != snapshot.torrents.cend()) && (!command.stopped
+                        || (row->state == u"stoppedDL") || (row->state == u"stoppedUP")))
+                    finishCommand(Outcome::Confirmed);
+            }
+            else if ((command.action == Action::PauseSession) || (command.action == Action::ResumeSession))
+            {
+                if (snapshot.serverState.paused == (command.action == Action::PauseSession))
+                    finishCommand(Outcome::Confirmed);
+            }
+            else if (command.action != Action::FilePriority)
+            {
+                operation.result.unconfirmed = unconfirmedTargets(command, operation.submission, snapshot);
+                if (operation.result.unconfirmed.isEmpty())
+                    finishCommand(Outcome::Confirmed);
+            }
+        }
+
+        void observeFiles(const DetailRows &data, const quint64 sequence)
+        {
+            m_fileIds = QSet<int>(data.fileIds.cbegin(), data.fileIds.cend());
+            if (!m_operation || m_operation->reply || (sequence <= m_operation->afterSequence)
+                    || (m_operation->command.action != Action::FilePriority))
+                return;
+            const auto &command = m_operation->command;
+            const auto &target = command.targets.first();
+            if ((target.id != m_detailId) || (target.incarnation != m_data.snapshot().torrents.value(target.id).incarnation))
+                return;
+            for (const int index : command.files)
+            {
+                if (!m_fileIds.contains(index) || (data.rows.at(index).at(3).toInt() != command.value))
+                    return;
+            }
+            finishCommand(Outcome::Confirmed);
+        }
+
         SyncToken currentToken() const
         {
             return {m_profile.id, m_generation, m_attempt, m_sequence};
@@ -217,6 +408,11 @@ namespace Remote
 
         void schedulePoll()
         {
+            if (m_operation && !m_operation->reply)
+            {
+                m_poll->start(500);
+                return;
+            }
             const auto hint = m_data.snapshot().serverState.refreshInterval.value_or(1500);
             m_poll->start(m_background ? 10000 : static_cast<int>(std::clamp<qint64>(hint, 500, 5000)));
         }
@@ -230,6 +426,7 @@ namespace Remote
 
         void recover()
         {
+            finishCommand(Outcome::Unknown);
             cancelDetail();
             m_data.discard();
             if (m_recovering)
@@ -249,6 +446,8 @@ namespace Remote
 
         void clearTransport()
         {
+            finishCommand(Outcome::Unknown);
+            m_committed = {};
             m_poll->stop();
             cancelDetail();
             m_data = {};
@@ -341,6 +540,7 @@ namespace Remote
                 reply->deleteLater();
             }
             m_detailBody.clear();
+            m_fileIds.clear();
             m_detailReader = {};
             m_detailId.clear();
         }
@@ -370,7 +570,7 @@ namespace Remote
                     unavailable();
             });
             connect(reply, &QNetworkReply::readyRead, this, &ConnectionWorker::consumeDetail);
-            connect(reply, &QNetworkReply::finished, this, [this, reply]
+            connect(reply, &QNetworkReply::finished, this, [this, reply, sequence = m_sequence]
             {
                 if ((reply->error() != QNetworkReply::NoError)
                         || (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200))
@@ -383,6 +583,8 @@ namespace Remote
                 auto result = m_detailReader.parse(m_tab, std::exchange(m_detailBody, {}));
                 if (!result.available)
                     return unavailable();
+                if (m_tab == Detail::Files)
+                    observeFiles(result, sequence);
                 emit detailReceived(currentToken(), m_selection, result);
             });
         }
@@ -573,6 +775,9 @@ namespace Remote
         QTimer *const m_retry;
         QTimer *const m_poll;
         MainData m_data;
+        SyncToken m_committed;
+        std::optional<Operation> m_operation;
+        QSet<int> m_fileIds;
         DetailReader m_detailReader;
         Detail m_tab = Detail::General;
         QNetworkReply *m_detailReply = nullptr;
@@ -627,6 +832,12 @@ Connection::Connection(ProfileStore &profiles, QObject *parent, ConnectionOption
                 && (token.generation == m_generation) && (token.attempt == m_status.attempt))
             emit detailReceived(result);
     });
+    connect(m_worker, &ConnectionWorker::commandFinished, this, [this](const CommandResult &result)
+    {
+        if (m_commandId == result.id)
+            m_commandId = {};
+        emit commandChanged(result);
+    });
     connect(&profiles, &ProfileStore::invalidated, this, [this](const QUuid &id)
     {
         if (m_status.profileId == id)
@@ -637,6 +848,7 @@ Connection::Connection(ProfileStore &profiles, QObject *parent, ConnectionOption
 
 Connection::~Connection()
 {
+    setControlsEnabled(false);
     if (m_worker)
         QMetaObject::invokeMethod(m_worker, [worker = m_worker] { worker->close(true); }, Qt::QueuedConnection);
 }
@@ -737,6 +949,8 @@ void Connection::acknowledge(const SyncToken &token, const bool applied)
             || (token.profileId != m_status.profileId))
         return;
 
+    if (applied)
+        m_committed = token;
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, token, applied]
     {
         worker->acknowledge(token, applied);
@@ -756,6 +970,32 @@ void Connection::selectDetail(const QString &id, const Detail tab)
     }, Qt::QueuedConnection);
 }
 
+void Connection::setControlsEnabled(const bool enabled)
+{
+    if (m_permission)
+        *m_permission = false;
+    m_permission.reset();
+    if (enabled && (m_status.state == State::Ready) && supportsControls(m_status.server.apiVersion))
+        m_permission = std::make_shared<std::atomic_bool>(true);
+}
+
+bool Connection::submit(const SyncToken &token, const Command &command)
+{
+    if (!m_worker || !controlsEnabled() || commandPending() || (token != m_committed)
+            || (m_status.state != State::Ready) || (token.profileId != m_status.profileId)
+            || (token.generation != m_generation) || (token.attempt != m_status.attempt))
+        return false;
+
+    m_commandId = QUuid::createUuid();
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, token, command, id = m_commandId,
+            selection = m_selection, permission = m_permission]
+    {
+        worker->submit(token, command, id, selection, permission);
+    }, Qt::QueuedConnection);
+    emit commandChanged({m_commandId, command.action, Outcome::Sending, std::max(1, static_cast<int>(command.targets.size()))});
+    return true;
+}
+
 void Connection::shutdown()
 {
     auto *worker = std::exchange(m_worker, nullptr);
@@ -769,6 +1009,8 @@ void Connection::shutdown()
 
 void Connection::publish(ConnectionStatus status)
 {
+    if (status.state != State::Ready)
+        setControlsEnabled(false);
     m_status = status;
     emit changed(status);
 }

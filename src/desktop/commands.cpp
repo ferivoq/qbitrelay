@@ -1,0 +1,346 @@
+/*
+ * qBitRelay remote commands
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ *
+ * In addition, as a special exception, the copyright holders give permission to
+ * link this program with the OpenSSL project's "OpenSSL" library (or with
+ * modified versions of it that use the same license as the "OpenSSL" library),
+ * and distribute the linked executables. You must obey the GNU General Public
+ * License in all respects for all of the code used other than "OpenSSL".  If you
+ * modify file(s), you may extend this exception to your version of the file(s),
+ * but you are not obligated to do so. If you do not wish to do so, delete this
+ * exception statement from your version.
+ */
+
+#include "commands.h"
+
+#include <libtorrent/add_torrent_params.hpp>
+#include <libtorrent/magnet_uri.hpp>
+#include <libtorrent/torrent_info.hpp>
+
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QUrl>
+
+using namespace Remote;
+using namespace Qt::Literals::StringLiterals;
+
+namespace
+{
+    QString resource(const Action action)
+    {
+        switch (action)
+        {
+        case Action::Start: return u"torrents/start"_s;
+        case Action::Stop: return u"torrents/stop"_s;
+        case Action::QueueUp: return u"torrents/increasePrio"_s;
+        case Action::QueueDown: return u"torrents/decreasePrio"_s;
+        case Action::QueueTop: return u"torrents/topPrio"_s;
+        case Action::QueueBottom: return u"torrents/bottomPrio"_s;
+        case Action::Recheck: return u"torrents/recheck"_s;
+        case Action::Reannounce: return u"torrents/reannounce"_s;
+        case Action::DownloadLimit: return u"torrents/setDownloadLimit"_s;
+        case Action::UploadLimit: return u"torrents/setUploadLimit"_s;
+        case Action::AddTag: return u"torrents/addTags"_s;
+        case Action::RemoveTag: return u"torrents/removeTags"_s;
+        case Action::FilePriority: return u"torrents/filePrio"_s;
+        case Action::AddMagnet:
+        case Action::UploadTorrent: return u"torrents/add"_s;
+        case Action::PauseSession: return u"transfer/pauseSession"_s;
+        case Action::ResumeSession: return u"transfer/resumeSession"_s;
+        }
+        return {};
+    }
+
+    bool singleLine(const QString &text)
+    {
+        return !text.contains(u'\n') && !text.contains(u'\r') && !text.contains(QChar::Null);
+    }
+
+    // Only decode metadata. Never open a local session, read its preferences or resolve a server path.
+    QStringList torrentIds(const QString &magnet, const QByteArray &data)
+    {
+        lt::error_code error;
+#ifdef QBT_USES_LIBTORRENT2
+        lt::info_hash_t hashes;
+        if (data.isEmpty())
+        {
+            const auto parsed = lt::parse_magnet_uri(magnet.toStdString(), error);
+            if (error)
+                return {};
+            hashes = parsed.info_hashes;
+        }
+        else
+        {
+            const lt::torrent_info parsed(data.constData(), static_cast<int>(data.size()), error);
+            if (error)
+                return {};
+            hashes = parsed.info_hashes();
+        }
+        if (!hashes.has_v1() && !hashes.has_v2())
+            return {};
+
+        QStringList ids;
+        if (hashes.has_v2())
+            ids.append(QString::fromLatin1(QByteArray(hashes.v2.data(), 20).toHex()));
+        if (hashes.has_v1())
+            ids.append(QString::fromLatin1(QByteArray(hashes.v1.data(), 20).toHex()));
+        return ids;
+#else
+        const auto hash = data.isEmpty() ? lt::parse_magnet_uri(magnet.toStdString(), error).info_hash
+                : lt::torrent_info(data.constData(), static_cast<int>(data.size()), error).info_hash();
+        if (error || hash.is_all_zeros())
+            return {};
+        return {QString::fromLatin1(QByteArray(hash.data(), 20).toHex())};
+#endif
+    }
+
+    Outcome prepareAdd(const Command &command, const MainDataSnapshot &snapshot, Submission &request)
+    {
+        if (!command.targets.isEmpty() || !singleLine(command.serverPath) || (command.serverPath.size() > 4096)
+                || (command.serverPath.trimmed() != command.serverPath) || command.text.isEmpty() || !singleLine(command.text))
+            return Outcome::Invalid;
+
+        QByteArray data;
+        if (command.action == Action::UploadTorrent)
+        {
+            constexpr int maxBytes = 16 * 1024 * 1024;
+            const QFileInfo info(command.text);
+            QFile file(command.text);
+            if (!info.isAbsolute() || !info.isFile() || (info.suffix().compare(u"torrent", Qt::CaseInsensitive) != 0)
+                    || (info.size() <= 0) || (info.size() > maxBytes) || !file.open(QIODevice::ReadOnly))
+                return Outcome::Invalid;
+            data = file.read(maxBytes + 1);
+            if ((data.size() != info.size()) || (file.error() != QFileDevice::NoError))
+                return Outcome::Invalid;
+        }
+        else if (!command.text.startsWith(u"magnet:?") || (command.text.size() > 32768))
+            return Outcome::Invalid;
+
+        const auto ids = torrentIds(command.text, data);
+        if (ids.isEmpty())
+            return Outcome::Invalid;
+        for (const auto &id : ids)
+        {
+            if (snapshot.torrents.contains(id))
+                return Outcome::Duplicate;
+            for (const auto &row : snapshot.torrents)
+            {
+                if ((row.infoHashV1 == id) || (row.infoHashV2 && row.infoHashV2->startsWith(id)))
+                    return Outcome::Duplicate;
+            }
+        }
+        request.addedId = ids.first();
+
+        const QByteArray stopped = command.stopped ? "true" : "false";
+        if (data.isEmpty())
+        {
+            request.body = "urls=" + QUrl::toPercentEncoding(command.text) + "&stopped=" + stopped;
+            if (!command.serverPath.isEmpty())
+                request.body += "&autoTMM=false&savepath=" + QUrl::toPercentEncoding(command.serverPath);
+        }
+        else
+        {
+            const QByteArray boundary = QUuid::createUuid().toByteArray(QUuid::Id128);
+            request.contentType = "multipart/form-data; boundary=" + boundary;
+            const QByteArray part = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"";
+            request.body = part + "stopped\"\r\n\r\n" + stopped + "\r\n";
+            if (!command.serverPath.isEmpty())
+            {
+                request.body += part + "autoTMM\"\r\n\r\nfalse\r\n";
+                request.body += part + "savepath\"\r\n\r\n" + command.serverPath.toUtf8() + "\r\n";
+            }
+            request.body += part + "torrents\"; filename=\"upload.torrent\"\r\nContent-Type: application/x-bittorrent\r\n\r\n";
+            request.body += data;
+            request.body += "\r\n--" + boundary + "--\r\n";
+        }
+        return Outcome::Sending;
+    }
+}
+
+bool Remote::supportsControls(const QVersionNumber &api)
+{
+    return (api == QVersionNumber(2, 11, 2)) || (api == QVersionNumber(2, 11, 4))
+            || (api == QVersionNumber(2, 15, 1)) || (api == QVersionNumber(2, 16, 2));
+}
+
+bool Remote::supportsCommand(const Action action, const QVersionNumber &api, const ServerState &state)
+{
+    if (!supportsControls(api))
+        return false;
+    switch (action)
+    {
+    case Action::PauseSession:
+    case Action::ResumeSession:
+        return (api == QVersionNumber(2, 16, 2)) && (state.paused == (action == Action::ResumeSession));
+    case Action::QueueUp:
+    case Action::QueueDown:
+    case Action::QueueTop:
+    case Action::QueueBottom:
+        return state.queueing.value_or(false);
+    default:
+        return !resource(action).isEmpty();
+    }
+}
+
+Outcome Remote::prepare(const Command &command, const MainDataSnapshot &snapshot, const QSet<int> &fileIds, Submission &request)
+{
+    const auto action = command.action;
+    request.resource = resource(action);
+    if (request.resource.isEmpty())
+        return Outcome::Invalid;
+    if ((action == Action::AddMagnet) || (action == Action::UploadTorrent))
+        return prepareAdd(command, snapshot, request);
+    if ((action == Action::PauseSession) || (action == Action::ResumeSession))
+        return command.targets.isEmpty() ? Outcome::Sending : Outcome::Invalid;
+
+    if (command.targets.isEmpty() || (command.targets.size() > Command::MAX_TARGETS))
+        return Outcome::Invalid;
+    QStringList ids;
+    for (const auto &target : command.targets)
+    {
+        // MainData accepts only canonical 40-character API keys.
+        const auto it = snapshot.torrents.constFind(target.id);
+        if ((target.id.size() != 40) || (it == snapshot.torrents.cend())
+                || !target.incarnation || (it->incarnation != target.incarnation) || ids.contains(target.id))
+            return Outcome::Invalid;
+        ids.append(target.id);
+        request.positions.insert(target.id, it->priority.value_or(-1));
+    }
+
+    request.body = "hashes=" + QUrl::toPercentEncoding(ids.join(u'|'));
+    switch (action)
+    {
+    case Action::DownloadLimit:
+    case Action::UploadLimit:
+        if (command.value < 0)
+            return Outcome::Invalid;
+        request.body += "&limit=" + QByteArray::number(command.value);
+        break;
+    case Action::AddTag:
+    case Action::RemoveTag:
+        // An empty removeTags argument means clear ALL tags on stock servers.
+        if (command.text.isEmpty() || (command.text.size() > 256) || command.text.contains(u',')
+                || !singleLine(command.text) || (command.text.trimmed() != command.text))
+            return Outcome::Invalid;
+        request.body += "&tags=" + QUrl::toPercentEncoding(command.text);
+        break;
+    case Action::FilePriority:
+    {
+        if ((ids.size() != 1) || command.files.isEmpty() || (command.files.size() > Command::MAX_TARGETS)
+                || ((command.value != 0) && (command.value != 1) && (command.value != 6) && (command.value != 7)))
+            return Outcome::Invalid;
+        QStringList indexes;
+        for (const int index : command.files)
+        {
+            if ((index < 0) || !fileIds.contains(index) || indexes.contains(QString::number(index)))
+                return Outcome::Invalid;
+            indexes.append(QString::number(index));
+        }
+        request.body = "hash=" + ids.first().toLatin1() + "&id=" + QUrl::toPercentEncoding(indexes.join(u'|'))
+                + "&priority=" + QByteArray::number(command.value);
+        break;
+    }
+    default:
+        break;
+    }
+    return Outcome::Sending;
+}
+
+Outcome Remote::interpretReply(const int status, const QByteArray &body, const QString &addedId, const QVersionNumber &api)
+{
+    if ((status >= 400) && (status < 500) && (status != 408))
+        return Outcome::Rejected;
+    if ((status != 200) && (status != 204) && (status != 202))
+        return Outcome::Unknown;
+    if (body.trimmed() == "Fails.")
+        return Outcome::Rejected;
+    if (addedId.isEmpty())
+        return ((status != 202) && body.isEmpty()) ? Outcome::Accepted : Outcome::Unknown;
+    if (api < QVersionNumber(2, 14))
+        return ((status == 200) && (body.trimmed() == "Ok.")) ? Outcome::Pending : Outcome::Unknown;
+
+    const auto result = QJsonDocument::fromJson(body).object();
+    const int success = result.value(u"success_count").toInt(-1);
+    const int pending = result.value(u"pending_count").toInt(-1);
+    const int failure = result.value(u"failure_count").toInt(-1);
+    const auto ids = result.value(u"added_torrent_ids");
+    if (!ids.isArray() || (success < 0) || (pending < 0) || (failure < 0)
+            || ((static_cast<qint64>(success) + pending + failure) != 1) || (ids.toArray().size() != success))
+        return Outcome::Unknown;
+    if (failure)
+        return Outcome::Rejected;
+    if (success && (ids.toArray().first().toString() != addedId))
+        return Outcome::Unknown;
+    return Outcome::Pending;
+}
+
+QStringList Remote::unconfirmedTargets(const Command &command, const Submission &request, const MainDataSnapshot &snapshot)
+{
+    QStringList remaining;
+    for (const auto &target : command.targets)
+    {
+        const auto it = snapshot.torrents.constFind(target.id);
+        bool confirmed = false;
+        if ((it != snapshot.torrents.cend()) && (it->incarnation == target.incarnation))
+        {
+            const auto &row = it.value();
+            const auto position = request.positions.value(target.id);
+            switch (command.action)
+            {
+            case Action::Start:
+            case Action::Stop:
+                if (row.state)
+                {
+                    const auto &state = *row.state;
+                    confirmed = (command.action == Action::Stop)
+                            ? ((state == u"stoppedDL") || (state == u"stoppedUP"))
+                            : ((state == u"downloading") || (state == u"uploading") || (state == u"metaDL")
+                                || (state == u"stalledDL") || (state == u"stalledUP") || (state == u"forcedMetaDL")
+                                || (state == u"forcedDL") || (state == u"forcedUP") || (state == u"queuedDL") || (state == u"queuedUP"));
+                }
+                break;
+            case Action::DownloadLimit:
+            case Action::UploadLimit:
+            {
+                const auto limit = (command.action == Action::DownloadLimit) ? row.downloadLimit : row.uploadLimit;
+                confirmed = limit && ((*limit == command.value) || (!command.value && (*limit == -1)));
+                break;
+            }
+            case Action::AddTag:
+            case Action::RemoveTag:
+                confirmed = row.tags && (row.tags->contains(command.text) == (command.action == Action::AddTag));
+                break;
+            case Action::QueueUp:
+            case Action::QueueTop:
+                confirmed = row.priority && (*row.priority > 0) && (*row.priority < position);
+                break;
+            case Action::QueueDown:
+            case Action::QueueBottom:
+                confirmed = (position > 0) && row.priority && (*row.priority > position);
+                break;
+            default:
+                break;
+            }
+        }
+        if (!confirmed)
+            remaining.append(target.id);
+    }
+    return remaining;
+}

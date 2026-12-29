@@ -27,11 +27,14 @@
 
 #pragma once
 
+#include <atomic>
+#include <memory>
 #include <optional>
 
 #include <QObject>
 #include <QVersionNumber>
 
+#include "commands.h"
 #include "details.h"
 #include "maindata.h"
 #include "profiles.h"
@@ -132,6 +135,10 @@ namespace Remote
         void acknowledge(const SyncToken &token, bool applied);
         // An empty ID cancels the visible selection and resets its peer cursor.
         void selectDetail(const QString &id = {}, Detail tab = Detail::General);
+        void setControlsEnabled(bool enabled);
+        bool controlsEnabled() const { return static_cast<bool>(m_permission); }
+        bool commandPending() const { return !m_commandId.isNull(); }
+        bool submit(const SyncToken &token, const Command &command);
         void shutdown();
 
     signals:
@@ -139,6 +146,7 @@ namespace Remote
         // Acknowledge only after the entire update has been applied on the receiver thread.
         void mainDataReceived(const Remote::SyncToken &token, const Remote::MainDataUpdate &update);
         void detailReceived(const Remote::DetailRows &data);
+        void commandChanged(const Remote::CommandResult &result);
         void drained();
 
     private:
@@ -148,6 +156,9 @@ namespace Remote
         ProfileStore &m_profiles;
         ConnectionWorker *m_worker;
         ConnectionStatus m_status;
+        std::shared_ptr<std::atomic_bool> m_permission;
+        QUuid m_commandId;
+        SyncToken m_committed;
         quint64 m_generation = 0;
         quint64 m_selection = 0;
     };

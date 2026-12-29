@@ -167,14 +167,22 @@ DetailRows DetailReader::parse(const Detail tab, const QByteArray &body)
         if (entry.isEmpty())
             return {};
         if (tab == Detail::Files)
+        {
+            const int index = entry.value(u"index").toInt(-1);
+            // Stock files returns an unfiltered, index-ordered array. Keep other shapes view-only.
+            if ((index == i) && (result.fileIds.size() == i) && (entry.value(u"priority").toInt(-1) >= 0))
+                result.fileIds.append(index);
             result.rows.append(QVariantList {cell(entry.value(u"name")), cell(entry.value(u"size")),
                     cell(entry.value(u"progress")), cell(entry.value(u"priority"))});
+        }
         else if (tab == Detail::Trackers)
             result.rows.append(QVariantList {source(entry), cell(entry.value(u"status")),
                     cell(entry.value(u"num_peers")), cell(entry.value(u"num_seeds")), cell(entry.value(u"num_leeches"))});
         else
             result.rows.append(QVariantList {source(entry)});
     }
+    if (result.fileIds.size() != result.rows.size())
+        result.fileIds.clear();
     result.available = true;
     return result;
 }

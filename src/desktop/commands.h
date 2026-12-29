@@ -1,0 +1,93 @@
+/*
+ * qBitRelay remote commands
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ *
+ * In addition, as a special exception, the copyright holders give permission to
+ * link this program with the OpenSSL project's "OpenSSL" library (or with
+ * modified versions of it that use the same license as the "OpenSSL" library),
+ * and distribute the linked executables. You must obey the GNU General Public
+ * License in all respects for all of the code used other than "OpenSSL".  If you
+ * modify file(s), you may extend this exception to your version of the file(s),
+ * but you are not obligated to do so. If you do not wish to do so, delete this
+ * exception statement from your version.
+ */
+
+#pragma once
+
+#include <QUuid>
+#include <QVersionNumber>
+
+#include "maindata.h"
+
+namespace Remote
+{
+    enum class Action
+    {
+        Start, Stop, QueueUp, QueueDown, QueueTop, QueueBottom, Recheck, Reannounce,
+        DownloadLimit, UploadLimit, AddTag, RemoveTag, FilePriority, AddMagnet, UploadTorrent,
+        PauseSession, ResumeSession
+    };
+
+    struct Target
+    {
+        QString id;
+        quint64 incarnation = 0;
+    };
+
+    struct Command
+    {
+        static constexpr int MAX_TARGETS = 100;
+
+        Action action;
+        QList<Target> targets {};
+        int value = 0;
+        QString text {}; // One tag, magnet, or explicitly selected local input file.
+        QList<int> files {};
+        QString serverPath {};
+        bool stopped = true;
+    };
+
+    enum class Outcome
+    {
+        Sending, Invalid, Duplicate, Rejected, Accepted, Pending, Confirmed, Partial, Unknown
+    };
+
+    struct CommandResult
+    {
+        QUuid id;
+        Action action;
+        Outcome outcome;
+        int total = 0;
+        QStringList unconfirmed {};
+    };
+
+    struct Submission
+    {
+        QString resource;
+        QByteArray contentType = "application/x-www-form-urlencoded";
+        QByteArray body;
+        QString addedId;
+        QHash<QString, qint64> positions;
+    };
+
+    bool supportsControls(const QVersionNumber &api);
+    bool supportsCommand(Action action, const QVersionNumber &api, const ServerState &state);
+    Outcome prepare(const Command &command, const MainDataSnapshot &snapshot, const QSet<int> &fileIds, Submission &request);
+    Outcome interpretReply(int status, const QByteArray &body, const QString &addedId, const QVersionNumber &api);
+    QStringList unconfirmedTargets(const Command &command, const Submission &request, const MainDataSnapshot &snapshot);
+}
+
+Q_DECLARE_METATYPE(Remote::CommandResult)

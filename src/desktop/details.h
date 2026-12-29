@@ -38,6 +38,7 @@ namespace Remote
     {
         QList<QVariantList> rows;
         bool available = false;
+        QList<int> fileIds {};
     };
 
     // Owned by the network worker for exactly one visible torrent and tab.

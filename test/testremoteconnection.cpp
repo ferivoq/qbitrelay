@@ -463,6 +463,293 @@ private slots:
         QCOMPARE(f.server.requests.size(), 5);
     }
 
+    void commands_data()
+    {
+        QTest::addColumn<Action>("action");
+        QTest::addColumn<QByteArray>("method");
+        const auto row = [](const Action action, const char *path)
+        {
+            QTest::newRow((action == Action::UploadTorrent) ? "upload" : path) << action << QByteArray(path);
+        };
+        row(Action::Start, "torrents/start");
+        row(Action::Stop, "torrents/stop");
+        row(Action::QueueUp, "torrents/increasePrio");
+        row(Action::QueueDown, "torrents/decreasePrio");
+        row(Action::QueueTop, "torrents/topPrio");
+        row(Action::QueueBottom, "torrents/bottomPrio");
+        row(Action::DownloadLimit, "torrents/setDownloadLimit");
+        row(Action::UploadLimit, "torrents/setUploadLimit");
+        row(Action::AddTag, "torrents/addTags");
+        row(Action::RemoveTag, "torrents/removeTags");
+        row(Action::FilePriority, "torrents/filePrio");
+        row(Action::Recheck, "torrents/recheck");
+        row(Action::Reannounce, "torrents/reannounce");
+        row(Action::AddMagnet, "torrents/add");
+        row(Action::UploadTorrent, "torrents/add");
+        row(Action::PauseSession, "transfer/pauseSession");
+        row(Action::ResumeSession, "transfer/resumeSession");
+    }
+
+    void commands()
+    {
+        QFETCH(Action, action);
+        QFETCH(QByteArray, method);
+        Fixture f;
+        QVERIFY(f.init());
+        const QString key(40, u'a');
+        const auto hash = key.toLatin1();
+        const auto paused = (action == Action::ResumeSession);
+        const auto full = "{\"rid\":8,\"full_update\":true,\"server_state\":{\"refresh_interval\":5000,\"queueing\":true,\"session_state\":"
+                + QByteArray(paused ? "true" : "false") + "},\"torrents\":{\"" + hash + "\":{\"name\":\"sample\",\"state\":\"stoppedDL\",\"priority\":2}}}";
+        f.server.responses = {LOGIN, API, APP, {200, full}};
+        Connection connection {f.profiles, nullptr, {300, 10, 0}};
+        SyncToken committed;
+        connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token)
+        {
+            committed = token;
+            connection.acknowledge(token, true);
+        });
+        connection.open(f.profile.id, f.password);
+        QTRY_COMPARE(connection.status().state, State::Negotiated);
+        connection.startSync();
+        QTRY_COMPARE(connection.status().state, State::Ready);
+
+        Command command {action, {{key, 1}}};
+        QByteArray expected = "hashes=" + hash;
+        QByteArray added;
+        QByteArray fileBytes;
+        const QString tag = u"A + B&é"_s;
+        QByteArray state = (action == Action::Stop) ? "stoppedDL" : "stalledDL";
+        QByteArray priority = ((action == Action::QueueDown) || (action == Action::QueueBottom)) ? "3" : "1";
+        QByteArray tags = (action == Action::AddTag) ? tag.toUtf8() : QByteArray();
+        if ((action == Action::AddTag) || (action == Action::RemoveTag))
+        {
+            command.text = tag;
+            expected += "&tags=A%20%2B%20B%26%C3%A9";
+        }
+        else if ((action == Action::DownloadLimit) || (action == Action::UploadLimit))
+        {
+            command.value = 1024;
+            expected += "&limit=1024";
+        }
+        else if (action == Action::FilePriority)
+        {
+            f.server.responses.append({200, R"([{"index":0,"priority":1},{"index":1,"priority":1}])"});
+            QSignalSpy details {&connection, &Connection::detailReceived};
+            connection.selectDetail(key, Detail::Files);
+            QTRY_COMPARE(details.size(), 1);
+            command.files = {1, 0};
+            command.value = 6;
+            expected = "hash=" + hash + "&id=1%7C0&priority=6";
+        }
+        else if ((action == Action::PauseSession) || (action == Action::ResumeSession))
+        {
+            command.targets.clear();
+            expected.clear();
+        }
+        else if ((action == Action::AddMagnet) || (action == Action::UploadTorrent))
+        {
+            command.targets.clear();
+            command.serverPath = u"Z:/a + b&c"_s;
+            if (action == Action::AddMagnet)
+            {
+                added = QByteArray(40, 'b');
+                command.text = u"magnet:?xt=urn:btih:"_s + QString::fromLatin1(added) + u"&dn=Test+1";
+                expected = "urls=magnet%3A%3Fxt%3Durn%3Abtih%3A" + added
+                        + "%26dn%3DTest%2B1&stopped=true&autoTMM=false&savepath=Z%3A%2Fa%20%2B%20b%26c";
+            }
+            else
+            {
+                const QByteArray info = "d6:lengthi10e4:name10:sample.bin12:piece lengthi16384e6:pieces20:"
+                        + QCryptographicHash::hash("local data", QCryptographicHash::Sha1) + "7:privatei1ee";
+                added = QCryptographicHash::hash(info, QCryptographicHash::Sha1).toHex();
+                fileBytes = "d4:info" + info + "e";
+                command.text = f.root.filePath(u"private-name.torrent"_s);
+                QFile file(command.text);
+                QVERIFY(file.open(QIODevice::WriteOnly));
+                QCOMPARE(file.write(fileBytes), fileBytes.size());
+            }
+        }
+
+        QVERIFY(!connection.submit(committed, command));
+        connection.setControlsEnabled(true);
+        auto stale = committed;
+        ++stale.generation;
+        QVERIFY(!connection.submit(stale, command));
+        stale = committed;
+        ++stale.attempt;
+        QVERIFY(!connection.submit(stale, command));
+        stale = committed;
+        stale.profileId = QUuid::createUuid();
+        QVERIFY(!connection.submit(stale, command));
+
+        QSignalSpy results {&connection, &Connection::commandChanged};
+        const auto send = [&](const Response &response, const Outcome outcome)
+        {
+            const auto first = f.server.requests.size();
+            results.clear();
+            f.server.responses.prepend(response);
+            QVERIFY(connection.submit(committed, command));
+            QVERIFY(!connection.submit(committed, command));
+            QTRY_COMPARE_WITH_TIMEOUT(results.size(), 2, 2000);
+            QVERIFY(!connection.commandPending());
+            const auto result = results.last().first().value<CommandResult>();
+            QCOMPARE(result.id, results.first().first().value<CommandResult>().id);
+            QCOMPARE(result.outcome, outcome);
+            QVERIFY(f.server.requests.size() > first);
+            const auto &request = f.server.requests.at(first);
+            QCOMPARE(request.line, "POST /proxy/qbt/api/v2/" + method + " HTTP/1.1");
+            QCOMPARE(request.headers.value("cookie"), f.server.requests.at(3).headers.value("cookie"));
+            if (action == Action::UploadTorrent)
+            {
+                QVERIFY(request.headers.value("content-type").startsWith("multipart/form-data; boundary="));
+                QVERIFY(request.body.contains(fileBytes));
+                QVERIFY(!request.body.contains("private-name"));
+                QVERIFY(request.body.contains("Z:/a + b&c"));
+                QVERIFY(request.body.contains("name=\"stopped\"\r\n\r\ntrue"));
+                QVERIFY(QFileInfo::exists(command.text));
+            }
+            else
+                QCOMPARE(request.body, expected);
+        };
+        send({409}, Outcome::Rejected);
+        send({200, {}, {}, 800}, Outcome::Unknown);
+        send({0}, Outcome::Unknown);
+        send({302, {}, "Location: /wrong\r\n"}, Outcome::Unknown);
+        const bool accepted = (action == Action::Recheck) || (action == Action::Reannounce);
+        if (!accepted)
+        {
+            const auto row = "\"" + hash + "\":{\"state\":\"" + state + "\",\"priority\":" + priority
+                    + ",\"tags\":\"" + tags + "\",\"dl_limit\":1024,\"up_limit\":1024}";
+            f.server.responses.append({200, "{\"rid\":9,\"torrents\":{" + row
+                    + (added.isEmpty() ? QByteArray() : ",\"" + added + "\":{\"name\":\"new\",\"state\":\"stoppedDL\"}")
+                    + "},\"server_state\":{\"session_state\":" + (paused ? "false" : "true") + "}}"});
+            if (action == Action::FilePriority)
+                f.server.responses.append({200, R"([{"index":0,"priority":6},{"index":1,"priority":6}])"});
+        }
+        if (!added.isEmpty())
+            send({200, "{\"success_count\":1,\"failure_count\":0,\"pending_count\":0,\"added_torrent_ids\":[\"" + added + "\"]}"}, Outcome::Confirmed);
+        else
+            send({204}, accepted ? Outcome::Accepted : Outcome::Confirmed);
+
+        int writes = 0;
+        for (const auto &request : std::as_const(f.server.requests))
+        {
+            if (request.line.startsWith("POST ") && !request.line.contains("/auth/"))
+                ++writes;
+        }
+        QCOMPARE(writes, 5);
+        if (!added.isEmpty())
+        {
+            results.clear();
+            QVERIFY(connection.submit(committed, command));
+            QTRY_COMPARE(results.size(), 2);
+            QCOMPARE(results.last().first().value<CommandResult>().outcome, Outcome::Duplicate);
+        }
+        connection.close();
+        QVERIFY(!connection.controlsEnabled());
+    }
+
+    void incompleteCommands()
+    {
+        Fixture f;
+        QVERIFY(f.init());
+        const QString first(40, u'a');
+        const QString second(40, u'b');
+        const Response full {200, R"({"rid":1,"full_update":true,"server_state":{"refresh_interval":5000},"torrents":{)"
+                R"("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{"name":"first","state":"stoppedDL"},)"
+                R"("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb":{"name":"second","state":"stoppedDL"}}})"};
+        f.server.responses = {LOGIN, API, APP, full};
+        Connection connection {f.profiles, nullptr, {350, 10, 0}};
+        SyncToken committed;
+        connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token)
+        {
+            committed = token;
+            connection.acknowledge(token, true);
+        });
+        connection.open(f.profile.id, f.password);
+        QTRY_COMPARE(connection.status().state, State::Negotiated);
+        connection.startSync();
+        QTRY_COMPARE(connection.status().state, State::Ready);
+        connection.setControlsEnabled(true);
+        const auto initial = committed;
+        QSignalSpy operations {&connection, &Connection::commandChanged};
+        const auto run = [&](const Command &command, const Outcome expected)
+        {
+            operations.clear();
+            QVERIFY(connection.submit(committed, command));
+            QTRY_COMPARE_WITH_TIMEOUT(operations.size(), 2, 2000);
+            QCOMPARE(operations.last().first().value<CommandResult>().outcome, expected);
+        };
+        run({Action::QueueUp, {{first, 1}}}, Outcome::Invalid);
+        run({Action::FilePriority, {{first, 1}}, 1, {}, {0}}, Outcome::Invalid);
+        run({Action::Start, {{first, 1}, {second, 2}}}, Outcome::Invalid);
+        run({Action::AddMagnet, {}, 0, u"magnet:?xt=invalid"_s}, Outcome::Invalid);
+        QCOMPARE(f.server.requests.size(), 4);
+
+        f.server.responses = {{204}, {200, R"({"rid":2,"torrents":{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{"state":"stalledDL"}}})"}};
+        run({Action::Start, {{first, 1}, {second, 1}}}, Outcome::Partial);
+        QCOMPARE(operations.last().first().value<CommandResult>().unconfirmed, QStringList {second});
+        QCOMPARE(f.server.requests.at(4).body, "hashes=" + first.toLatin1() + "%7C" + second.toLatin1());
+        QVERIFY(!connection.submit(initial, {Action::Stop, {{first, 1}}}));
+
+        f.server.responses = {{202, R"({"success_count":0,"pending_count":1,"failure_count":0,"added_torrent_ids":[]})"},
+                {200, R"({"rid":3})"}};
+        run({Action::AddMagnet, {}, 0, u"magnet:?xt=urn:btih:"_s + QString(40, u'c')}, Outcome::Pending);
+        QCOMPARE(f.server.requests.size(), 8);
+
+        // A 401 on a later read may start a fresh login. It cannot replay the lost write.
+        f.server.responses = {{0}, {401}, LOGIN, API, APP, full};
+        run({Action::Stop, {{first, 1}}}, Outcome::Unknown);
+        connection.refresh();
+        QTRY_VERIFY((committed.attempt != initial.attempt) && (connection.status().state == State::Ready));
+        QVERIFY(!connection.controlsEnabled());
+        QCOMPARE(f.server.requests.size(), 14);
+        int writes = 0;
+        for (const auto &request : std::as_const(f.server.requests))
+        {
+            if (request.line.startsWith("POST /proxy/qbt/api/v2/torrents/"))
+                ++writes;
+        }
+        QCOMPARE(writes, 3);
+    }
+
+    void commandValidation()
+    {
+        const QVersionNumber api(2, 16, 2);
+        QVERIFY(!supportsControls(QVersionNumber(2, 17)));
+        QVERIFY(!supportsCommand(Action::QueueUp, api, {}));
+        QVERIFY(!supportsCommand(Action::PauseSession, api, {}));
+        const QString key(40, u'a');
+        const QString other(40, u'b');
+        MainDataSnapshot snapshot;
+        snapshot.torrents[key].incarnation = 1;
+        snapshot.torrents[other].incarnation = 2;
+        const auto check = [&](const Command &command)
+        {
+            Submission request;
+            return prepare(command, snapshot, {0, 1}, request);
+        };
+        QCOMPARE(check({Action::Stop}), Outcome::Invalid);
+        QCOMPARE(check({Action::Stop, {{u"all"_s, 1}}}), Outcome::Invalid);
+        QCOMPARE(check({Action::Start, {{key, 2}}}), Outcome::Invalid);
+        QCOMPARE(check({Action::Stop, {{key, 1}, {key, 1}}}), Outcome::Invalid);
+        QCOMPARE(check({Action::Start, {{key, 1}, {other, 2}}}), Outcome::Sending);
+        QCOMPARE(check({Action::RemoveTag, {{key, 1}}, 0, u" "_s}), Outcome::Invalid);
+        QCOMPARE(check({Action::AddTag, {{key, 1}}, 0, u"a,b"_s}), Outcome::Invalid);
+        QCOMPARE(check({Action::FilePriority, {{key, 1}}, 6, {}, {2}}), Outcome::Invalid);
+        QCOMPARE(check({Action::FilePriority, {{key, 1}}, 2, {}, {0}}), Outcome::Invalid);
+        QCOMPARE(check({Action::AddMagnet, {}, 0, u"file:///tmp/test.torrent"_s}), Outcome::Invalid);
+        QCOMPARE(check({Action::AddMagnet, {}, 0, u"magnet:?xt=urn:btih:" + key + u"\nhttps://invalid"}), Outcome::Invalid);
+        QCOMPARE(interpretReply(200, "Fails.", key, api), Outcome::Rejected);
+        QCOMPARE(interpretReply(200, "Ok.", key, QVersionNumber(2, 11, 2)), Outcome::Pending);
+        QCOMPARE(interpretReply(200, "Ok.", key, api), Outcome::Unknown);
+        QCOMPARE(interpretReply(200, "oops", {}, api), Outcome::Unknown);
+        QCOMPARE(interpretReply(202, R"({"success_count":0,"pending_count":1,"failure_count":0,"added_torrent_ids":[]})", key, api),
+                Outcome::Pending);
+        QCOMPARE(interpretReply(500, {}, {}, api), Outcome::Unknown);
+    }
+
     void detailSelection()
     {
         Fixture f;
@@ -755,6 +1042,7 @@ private slots:
         settings.setValue(u"BitTorrent/Session/DHTEnabled"_s, false);
         settings.setValue(u"BitTorrent/Session/LSDEnabled"_s, false);
         settings.setValue(u"BitTorrent/Session/PeXEnabled"_s, false);
+        settings.setValue(u"BitTorrent/Session/QueueingSystemEnabled"_s, true);
         QString password;
         if (!desktop.isEmpty())
         {
@@ -817,11 +1105,15 @@ private slots:
         const ServerInfo server = connection.status().server;
         QCOMPARE(server.apiVersion, versions.value(server.applicationVersion));
         qInfo() << "Stock server" << server.applicationVersion << server.apiVersion;
+        SyncToken committed;
+        quint64 incarnation = 0;
         int frames = 0;
+        QHash<QString, QString> destinations;
         bool haveRow = false;
         bool haveCategory = false;
         connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token, const MainDataUpdate &change)
         {
+            committed = token;
             QCOMPARE(change.full, frames == 0);
             QVERIFY(change.serverState.downloadSpeed.has_value());
             if (change.torrents.contains(id))
@@ -830,8 +1122,11 @@ private slots:
                 QCOMPARE(row.name.value_or(QString()), u"sample.bin"_s);
                 QCOMPARE(row.category.value_or(QString()), u"sample"_s);
                 QCOMPARE(row.size.value_or(-1), 10);
+                incarnation = row.incarnation;
                 haveRow = true;
             }
+            for (auto it = change.torrents.cbegin(); it != change.torrents.cend(); ++it)
+                destinations.insert(it.key(), it->savePath.value_or(QString()));
             haveCategory |= change.categories.contains(u"sample"_s);
             ++frames;
             connection.acknowledge(token, true);
@@ -856,6 +1151,54 @@ private slots:
                 QCOMPARE(response.rows.size(), 1);
         }
         connection.selectDetail();
+        connection.setControlsEnabled(true);
+        QVERIFY(connection.controlsEnabled());
+        QSignalSpy operations {&connection, &Connection::commandChanged};
+        const auto run = [&](const Command &command, const Outcome expected = Outcome::Confirmed)
+        {
+            operations.clear();
+            QVERIFY(connection.submit(committed, command));
+            QTRY_COMPARE_WITH_TIMEOUT(operations.size(), 2, 12000);
+            const auto outcome = operations.last().first().value<CommandResult>().outcome;
+            if (outcome != expected)
+                qInfo() << "Action" << static_cast<int>(command.action);
+            QCOMPARE(outcome, expected);
+        };
+        const QList<Target> targets {{id, incarnation}};
+        run({Action::AddTag, targets, 0, u"client + test"_s});
+        run({Action::RemoveTag, targets, 0, u"client + test"_s});
+        run({Action::DownloadLimit, targets, 32768});
+        run({Action::UploadLimit, targets, 8192});
+        run({Action::Start, targets});
+        run({Action::Reannounce, targets}, Outcome::Accepted);
+        run({Action::Stop, targets});
+        if (server.hasSessionState)
+        {
+            run({Action::PauseSession});
+            run({Action::ResumeSession});
+        }
+        detail.clear();
+        connection.selectDetail(id, Detail::Files);
+        QTRY_VERIFY(!detail.isEmpty());
+        run({Action::FilePriority, targets, 6, {}, {0}});
+        connection.selectDetail();
+        run({Action::UploadTorrent, {}, 0, torrent.fileName()}, Outcome::Duplicate);
+        const QByteArray second = QByteArray(info).replace("sample.bin", "second.bin");
+        QFile upload {root.filePath(u"upload.torrent"_s)};
+        QVERIFY(upload.open(QIODevice::WriteOnly));
+        QVERIFY(upload.write("d4:info" + second + "e") > 0);
+        upload.close();
+        const auto path = root.filePath(u"server + files"_s);
+        run({Action::UploadTorrent, {}, 0, upload.fileName(), {}, path});
+        QVERIFY(upload.exists());
+        run({Action::AddMagnet, {}, 0, u"magnet:?xt=urn:btih:"_s + QString(40, u'd'), {}, path});
+        QCOMPARE(destinations.value(QString::fromLatin1(QCryptographicHash::hash(second, QCryptographicHash::Sha1).toHex())), path);
+        QCOMPARE(destinations.value(QString(40, u'd')), path);
+        run({Action::QueueDown, targets});
+        run({Action::QueueUp, targets});
+        run({Action::QueueBottom, targets});
+        run({Action::QueueTop, targets});
+        run({Action::Recheck, targets}, Outcome::Accepted);
         QSignalSpy drained {&connection, &Connection::drained};
         connection.shutdown();
         QTRY_COMPARE(drained.size(), 1);

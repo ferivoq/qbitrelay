@@ -1,4 +1,6 @@
 add_library(qbt_desktop STATIC
+    commands.h
+    commands.cpp
     connection.h
     connection.cpp
     details.h
@@ -10,6 +12,8 @@ add_library(qbt_desktop STATIC
 )
 
 target_link_libraries(qbt_desktop
+    PRIVATE
+        LibtorrentRasterbar::torrent-rasterbar
     PUBLIC
         qbt_common_cfg
         Qt::Core
