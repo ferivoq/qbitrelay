@@ -91,6 +91,74 @@ namespace
             + "7:privatei1eee";
     }
 
+#ifdef Q_OS_LINUX
+    // A loopback RSS publisher and a one-piece HTTP seed. No peers, DNS or public URLs.
+    class FixtureServer final : public QTcpServer
+    {
+    public:
+        FixtureServer()
+        {
+            connect(this, &QTcpServer::newConnection, this, [this]
+            {
+                QTcpSocket *socket = nextPendingConnection();
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                connect(socket, &QTcpSocket::readyRead, socket, [this, socket]
+                {
+                    if (!socket->peek(8192).contains("\r\n\r\n"))
+                        return;
+
+                    const auto request = socket->readAll();
+                    QByteArray body;
+                    QByteArray status = "200 OK";
+                    QByteArray headers;
+                    if (request.startsWith("GET /feed "))
+                    {
+                        headers = "Content-Type: application/rss+xml\r\n";
+                        body = "<rss version=\"2.0\"><channel><title>Offline</title>"
+                            "<item><title>Fixture</title><guid>fixture</guid><enclosure type=\"application/x-bittorrent\" url=\""
+                            + url("/rss.torrent") + "\"/></item></channel></rss>";
+                    }
+                    else if (request.startsWith("GET /rss.torrent "))
+                    {
+                        headers = "Content-Type: application/x-bittorrent\r\n";
+                        body = makeTorrent("rss.bin");
+                    }
+                    else if (request.startsWith("GET /watched.bin "))
+                    {
+                        body = PAYLOAD;
+                        if (request.toLower().contains("range: bytes=0-"))
+                        {
+                            status = "206 Partial Content";
+                            headers = "Content-Range: bytes 0-" + QByteArray::number(body.size() - 1)
+                                + "/" + QByteArray::number(body.size()) + "\r\n";
+                        }
+                    }
+                    else
+                    {
+                        status = "404 Not Found";
+                    }
+
+                    socket->write("HTTP/1.1 " + status + "\r\n" + headers + "Content-Length: "
+                            + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                    socket->disconnectFromHost();
+                });
+            });
+        }
+
+        QByteArray url(const QByteArray &path) const
+        {
+            return "http://127.0.0.1:" + QByteArray::number(serverPort()) + path;
+        }
+    };
+
+    bool writeFixture(const QString &path, const QByteArray &data)
+    {
+        QFile file {path};
+        return file.open(QIODevice::WriteOnly | QIODevice::NewOnly)
+                && (file.write(data) == data.size()) && file.flush();
+    }
+#endif
+
     // Configure the engine before it creates any sockets. Each restart reads
     // the same temporary profile from disk, including the storage setting.
     void configureProfile(const ResumeDataStorageType storage)
@@ -548,9 +616,36 @@ private slots:
         QVERIFY2(!app.isEmpty(), "Run through CTest to locate the application");
         const QTemporaryDir root;
         QVERIFY(root.isValid());
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        const auto watch = root.filePath(u"watch"_s);
+        QVERIFY(QDir().mkpath(watch));
+        const auto seed = server.url("/watched.bin");
+        const auto watched = makeTorrent("watched.bin").chopped(1)
+                + "8:url-list" + QByteArray::number(seed.size()) + ':' + seed + 'e';
+        QVERIFY(writeFixture(QDir(watch).filePath(u"watched.torrent"_s), watched));
+        const auto marker = root.filePath(u"completed"_s);
         QString logPath;
         {
             const LocalProfile profile {root, storage};
+            const QDir config {specialFolderLocation(SpecialFolder::Config).data()};
+            QVERIFY(config.mkpath(u"rss"_s));
+            const QJsonObject params {{u"save_path"_s, root.path()}, {u"stopped"_s, false}, {u"use_auto_tmm"_s, false}};
+            const QJsonObject folders {{watch, QJsonObject {{u"add_torrent_params"_s, params}}}};
+            QVERIFY(writeFixture(config.filePath(u"watched_folders.json"_s), QJsonDocument(folders).toJson()));
+
+            const QString url = QString::fromLatin1(server.url("/feed"));
+            const QJsonObject feeds {{u"Local"_s, QJsonObject {{u"url"_s, url}}}};
+            const QJsonObject rule {{u"enabled"_s, true}, {u"affectedFeeds"_s, QJsonArray {url}},
+                {u"mustContain"_s, u"Fixture"_s}, {u"savePath"_s, root.path()}, {u"addPaused"_s, true}};
+            const QJsonObject rules {{u"Test"_s, rule}};
+            QVERIFY(writeFixture(config.filePath(u"rss/feeds.json"_s), QJsonDocument(feeds).toJson()));
+            QVERIFY(writeFixture(config.filePath(u"rss/download_rules.json"_s), QJsonDocument(rules).toJson()));
+            auto *settings = SettingsStorage::instance();
+            settings->storeValue(u"RSS/Session/EnableProcessing"_s, true);
+            settings->storeValue(u"RSS/AutoDownloader/EnableProcessing"_s, true);
+            settings->storeValue(u"AutoRun/enabled"_s, true);
+            settings->storeValue(u"AutoRun/program"_s, u"/usr/bin/touch \"%1\""_s.arg(marker));
             logPath = QDir(specialFolderLocation(SpecialFolder::Data).data()).filePath(u"logs/qbittorrent.log"_s);
             QVERIFY(SettingsStorage::instance()->save());
         }
@@ -608,6 +703,16 @@ private slots:
             const QByteArray event = "Added new torrent. Torrent: \"" + name + '"';
             QTRY_VERIFY_WITH_TIMEOUT(readLog().contains(event) || (process.state() == QProcess::NotRunning), 15000);
             QVERIFY(readLog().contains(event));
+            if (!restart)
+            {
+                QTRY_VERIFY_WITH_TIMEOUT(readLog().contains("Added new torrent. Torrent: \"watched.bin\""), 15000);
+                QTRY_VERIFY_WITH_TIMEOUT(readLog().contains("Added new torrent. Torrent: \"rss.bin\""), 15000);
+                QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(marker), 15000);
+                QVERIFY(readLog().contains("Torrent download finished. Torrent: \"watched.bin\""));
+                QFile downloaded {root.filePath(u"watched.bin"_s)};
+                QVERIFY(downloaded.open(QIODevice::ReadOnly));
+                QCOMPARE(downloaded.readAll(), PAYLOAD);
+            }
             process.terminate();
             QVERIFY2(process.waitForFinished(15000), restart ? "Timed out on restart" : "Timed out on first launch");
             QCOMPARE(process.exitStatus(), QProcess::NormalExit);
