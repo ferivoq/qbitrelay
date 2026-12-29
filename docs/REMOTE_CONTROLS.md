@@ -1,5 +1,7 @@
 # M6 · Remote controls and adding torrents
 
+See [M10 file selection](FILE_SELECTION.md) for selective stopped uploads on supported servers. The direct add protocol below describes M6.
+
 ## Using the preview
 
 1. Start on **Local** and select a saved server as in the [M5 setup guide](REMOTE_DESKTOP.md). Check its name and connection status. Connections default to read-only. [M9](DAILY_USE.md) can remember your explicit choice per server.

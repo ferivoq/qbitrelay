@@ -1,6 +1,6 @@
 # Implementation plan
 
-**[M9](DAILY_USE.md) is the daily-use preview.** The [M8 record](RELEASE_QUALIFICATION.md) distinguishes the tested Linux preview from the remaining native release gates. The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [M7 record](REMOTE_MANAGEMENT.md) covers reviewed file operations and server preferences. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
+**[M10](FILE_SELECTION.md) is the file selection preview.** The [M8 record](RELEASE_QUALIFICATION.md) distinguishes the tested Linux preview from the remaining native release gates. The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [M7 record](REMOTE_MANAGEMENT.md) covers reviewed file operations and server preferences. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
 
 ## Decisions for review
 
@@ -112,9 +112,9 @@ The order reflects technical dependencies. M3 and M4 can be developed independen
 
 **Exit.** One explicit sign-in can activate controls on a supported endpoint. Remote submissions require a named destination and an explicit upload. No password reaches the profile files. See the [M9 verification record](DAILY_USE.md#verification).
 
-### Proposed M10 · File selection before starting
+### M10 · File selection before starting
 
-**Depends on** M9 and version-specific Web API metadata support. Verify which stock versions can accept metadata, return stable file indices and apply priorities before starting. Check private torrents, v1, v2, hybrid metadata, cache expiry, duplicate torrents, selection changes and disconnects between requests. Never start automatically following an uncertain response. Preserve the stopped-first route on older servers.
+**Depends on** M9 and version-specific Web API metadata support. The [M10 record](FILE_SELECTION.md) covers the implemented workflow, compatibility boundaries and test results. Verify which stock versions can accept metadata, return stable file indices and apply priorities before starting. Check private torrents, v1, v2, hybrid metadata, cache expiry, duplicate torrents, selection changes and disconnects between requests. Never start automatically following an uncertain response. Preserve the stopped-first route on older servers.
 
 **Exit.** A user can choose files before payload transfer on each claimed server version. Test that the server acknowledges the intended priorities for the intended torrent, and that failures leave the torrent stopped or absent. Track further parity work on per-torrent limits, tracker management and richer server preferences separately.
 
