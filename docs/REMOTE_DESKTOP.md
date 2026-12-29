@@ -8,8 +8,10 @@ The desktop starts on **Local**. Selecting a saved server changes the native tra
 
 1. From **Local**, choose **Servers… → Add server…**. Enter a unique display name, the server's Web UI base URL and its username. For example, use `https://example.org/qbt/` when the WebUI is mounted at that prefix. Leave the API suffix out.
 2. Save, then select the server in **Session**. Supply the password in the masked prompt. Enable the password-free option only for an endpoint that already accepts anonymous requests. HTTPS profiles can retain the password in memory until exit. A non-loopback HTTP profile requires explicit opt-in and cannot remember a password.
-3. Check the target, connection state and last update above the table. Use the sidebar or the name filter to narrow the list. Choose a row and one of the six detail tabs. The bottom line reports the server's rates, free space, DHT node count and network status.
+3. Check the target, connection state and last update above the table. Use the sidebar or the name filter to narrow the list. Choose a row and one of the six detail tabs. The bottom line reports rates, free space and DHT node count. Hover over it for the peer connection status.
 4. Use **Reconnect** to try a fresh connection. **Cancel** abandons an in-progress attempt. **Local** restores the existing local tabs, selection and actions. Return to Local to edit, remove or forget a saved connection. Close open dialogs before switching.
+
+In [M8](RELEASE_QUALIFICATION.md), the platform Find shortcut focuses the remote search field and selects its text. Esc clears it and returns focus to the list. The count shows matches out of all torrents when filtered. The title keeps the server, permission and connection state visible. The last update stays in the session bar. History can collapse without losing results. A new result opens it again.
 
 Use a separate test profile for development. The Linux M5 preview AppImage supplies its own profile root at `$XDG_DATA_HOME/qbitrelay-m5`, defaulting to `~/.local/share/qbitrelay-m5`. Quit the earlier preview before starting the new one. The new build picks up saved profiles under the same root. The preview does not install a system client or change file associations. Local transfers and automation remain real, including when a remote view is visible.
 

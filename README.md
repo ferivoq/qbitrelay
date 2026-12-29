@@ -8,10 +8,13 @@ qBitRelay is a native C++/Qt fork of [qBittorrent 5.3.2](https://github.com/qbit
 
 Right-click a remote selection to review moves, category changes, automatic management or removal. Removal keeps files by default. Deleting server files requires a separate confirmation. **Server preferences…** edits only the selected server's normal and alternative transfer limits.
 
-The Linux GUI executable is `qbitrelay`. The desktop uses its own default settings and data directories. Explicit profiles retain their original layout, including the M5, M6 and M7 preview AppImages. The headless executable remains `qbittorrent-nox`.
+Press **Ctrl+F** (**⌘F** on macOS) to search the remote list. **Esc** clears the search and returns to the table. **History** shows recent command results. Hover over the connection status to check the server and Web API versions.
+
+The Linux GUI executable is `qbitrelay`. The desktop uses its own default settings and data directories. Explicit profiles retain their original layout, including the M5–M8 Linux preview AppImages. Quit the old preview before opening the new one. The headless executable remains `qbittorrent-nox`.
 
 [Compare main with upstream master](https://github.com/ferivoq/qbitrelay/compare/qbittorrent:master...ferivoq:main). GitHub counts commits unique to the stable release branch alongside qBitRelay changes.
 
+- [M8 preview, support matrix, launch overrides and rollback](docs/RELEASE_QUALIFICATION.md)
 - [M7 file operations, server folders, limits and verification](docs/REMOTE_MANAGEMENT.md)
 - [M6 remote controls, supported servers and verification](docs/REMOTE_CONTROLS.md)
 - [M5 desktop preview, setup and verification](docs/REMOTE_DESKTOP.md)

@@ -67,4 +67,4 @@ On Ubuntu 26.04 x86-64 with Qt 6.10.2, each desktop configuration passed 27 of 2
 - A short sorted-list check with 10,000 rows and 15 ordinary updates measured 1.90 ms p95 GUI work, 265 ms for first delivery and application and 181 ms for a 5,000-row burst. These are single-run offscreen measurements.
 - The x86-64 AppImage connected to stock nox 5.3.2 under Xvfb, opened and cancelled the removal and preferences dialogs, browsed server directories, exercised existing controls and exited while the server continued running. Headless Weston covered Wayland startup and clean exit.
 
-The native Windows and macOS matrix, real WAN conditions, alternative libtorrent builds, long-duration performance tests, installers and release qualification remain open for [M8](IMPLEMENTATION_PLAN.md#m8--release-qualification-and-upstream-maintenance).
+See the [M8 qualification record](RELEASE_QUALIFICATION.md) for updated platform, installer and endurance results.
