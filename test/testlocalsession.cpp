@@ -50,6 +50,7 @@
 #include <QTimer>
 #include <QTreeView>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -377,6 +378,10 @@ namespace
         QVERIFY(!local->isEnabled());
         auto *first = panel.remoteList();
         QVERIFY(first && first->isVisible() && !first->isLocal());
+        const auto localHeader = Preferences::instance()->getTransHeaderState();
+        const int serverWidth = first->columnWidth(TransferListModel::TR_NAME) + 35;
+        first->setColumnWidth(TransferListModel::TR_NAME, serverWidth);
+        QCOMPARE(Preferences::instance()->getTransHeaderState(), localHeader);
         QCOMPARE(first->feed().rows().first().name, u"First"_s);
         QCOMPARE(first->model()->index(0, TransferListModel::TR_PRIVATE).data().toString(), u"Unavailable"_s);
         QCOMPARE(first->feed().counts().statuses[TorrentFilter::Stopped], 1);
@@ -425,6 +430,8 @@ namespace
         QTRY_COMPARE(switches.size(), 2);
         auto *second = panel.remoteList();
         QVERIFY(second);
+        QCOMPARE(second->columnWidth(TransferListModel::TR_NAME), serverWidth);
+        QCOMPARE(Preferences::instance()->getTransHeaderState(), localHeader);
         QCOMPARE(second->feed().rows().first().name, u"Second"_s);
         QVERIFY(!second->feed().contains(target));
         second->setCurrentIndex(second->model()->index(0, TransferListModel::TR_NAME));
@@ -1355,6 +1362,164 @@ private slots:
     }
 
 #ifndef DISABLE_GUI
+    void testRemoteBrowsing() const
+    {
+        QFETCH_GLOBAL(ResumeDataStorageType, storage);
+        const QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const LocalProfile profile {root, storage};
+        Preferences::initInstance();
+        UIThemeManager::initInstance();
+        const auto cleanup = qScopeGuard([]
+        {
+            UIThemeManager::freeInstance();
+            Preferences::freeInstance();
+        });
+
+        RemoteHttpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        const QByteArray snapshot = R"({"rid":1,"full_update":true,"server_state":{"refresh_interval":5000},"torrents":{)"
+                R"("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{"name":"Alpha","state":"stoppedDL","category":"Media/Film","tags":"preview, sample",)"
+                R"("save_path":"Z:/Archive","download_path":"Z:/Incoming",)" "\"tracker\":\"https://tracker.invalid/hidden\","
+                R"("infohash_v1":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",)"
+                R"("infohash_v2":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},)"
+                R"("dddddddddddddddddddddddddddddddddddddddd":{"name":"Delta","state":"stoppedDL"}}})";
+        server.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, snapshot}, {200, "{}"}};
+        Remote::MemorySecrets secrets;
+        Remote::ProfileStore profiles {specialFolderLocation(SpecialFolder::Config).data(), secrets};
+        Remote::ServerProfile account;
+        account.id = QUuid::createUuid();
+        account.label = u"Browse"_s;
+        account.endpoint = server.endpoint();
+        account.authentication = Remote::Authentication::Anonymous;
+        QVERIFY(profiles.load());
+        QVERIFY(profiles.save(account));
+        SessionPanel panel {nullptr, new QWidget, nullptr};
+        panel.resize(1000, 680);
+        panel.show();
+        auto *selector = panel.findChild<QComboBox *>(u"sessionSelector"_s);
+        QVERIFY(selector);
+        selector->activated(1);
+        QTRY_VERIFY(panel.remoteList());
+        auto *list = panel.remoteList();
+        auto *search = panel.findChild<QLineEdit *>(u"remoteFilter"_s);
+        auto *field = panel.findChild<QComboBox *>(u"remoteFilterColumn"_s);
+        auto *details = panel.findChild<RemoteDetails *>();
+        auto *splitter = qobject_cast<QSplitter *>(list->parentWidget());
+        QVERIFY(search && field && details && splitter);
+        using Model = TransferListModel;
+        QCOMPARE(field->currentData().value<Model::Column>(), Model::TR_NAME);
+        const auto filter = [list, search, field](const Model::Column type, const QString &text)
+        {
+            search->setText(text);
+            field->setCurrentIndex(field->findData(type));
+            QCOMPARE(field->currentData().value<Model::Column>(), type);
+            QCOMPARE(list->model()->rowCount(), 1);
+            QCOMPARE(list->model()->index(0, Model::TR_NAME).data().toString(), u"Alpha"_s);
+        };
+        filter(Model::TR_CATEGORY, u"film"_s);
+        filter(Model::TR_TAGS, u"PREVIEW"_s);
+        filter(Model::TR_SAVE_PATH, u"archive"_s);
+        filter(Model::TR_DOWNLOAD_PATH, u"incoming"_s);
+        filter(Model::TR_INFOHASH_V1, u"bbbb"_s);
+        filter(Model::TR_INFOHASH_V2, u"cccc"_s);
+        filter(Model::TR_TRACKER, u"tracker.invalid"_s);
+        search->setText(u"hidden"_s);
+        QTRY_COMPARE(list->model()->rowCount(), 0);
+        // Filtering can discard a current row that has already requested General.
+        server.responses = {{200, R"({"save_path":"Z:/Archive"})"},
+                {200, R"([{"index":0,"priority":1,"name":"sample.txt","size":10}])"}};
+        filter(Model::TR_NAME, u"alpha"_s);
+        search->setFocus();
+        QTest::keyClick(search, Qt::Key_Return);
+        auto *savePath = details->findChild<QLabel *>(u"remoteProperty_save_path"_s);
+        QVERIFY(savePath);
+        QTRY_COMPARE(savePath->text(), u"Z:/Archive"_s);
+        const auto requests = server.requests.size();
+        QCOMPARE(list->selectedTargets().size(), 1);
+        list->customContextMenuRequested({});
+        auto *copy = list->findChild<QMenu *>(u"remoteCopyMenu"_s);
+        auto *show = list->findChild<QAction *>(u"remoteShowFiles"_s);
+        QVERIFY(copy && show && show->isEnabled());
+        auto *name = copy->findChild<QAction *>(u"remoteCopyName"_s);
+        auto *path = copy->findChild<QAction *>(u"remoteCopySavePath"_s);
+        auto *v1 = copy->findChild<QAction *>(u"remoteCopyHashV1"_s);
+        auto *v2 = copy->findChild<QAction *>(u"remoteCopyHashV2"_s);
+        QVERIFY(name && path && v1 && v2);
+        QVERIFY(name->isEnabled() && path->isEnabled() && v1->isEnabled() && v2->isEnabled());
+        // Only exercise the clipboard with the isolated platform plugin.
+        if (QGuiApplication::platformName() == u"offscreen")
+        {
+            auto *clipboard = QGuiApplication::clipboard();
+            name->trigger();
+            QCOMPARE(clipboard->text(), u"Alpha"_s);
+            path->trigger();
+            QCOMPARE(clipboard->text(), u"Z:/Archive"_s);
+            v1->trigger();
+            QCOMPARE(clipboard->text(), QString(40, u'b'));
+            v2->trigger();
+            QCOMPARE(clipboard->text(), QString(64, u'c'));
+        }
+        QCOMPARE(server.requests.size(), requests);
+        splitter->setSizes({500, 0});
+        show->trigger();
+        copy->parentWidget()->close();
+        QVERIFY(splitter->sizes().last() > 0);
+        auto *files = details->findChild<QTreeView *>(u"remoteFiles"_s);
+        auto *fileFilter = details->findChild<QLineEdit *>(u"remoteFileFilter"_s);
+        QVERIFY(files && fileFilter);
+        QTRY_VERIFY(files->isVisible());
+        QCOMPARE(files->model()->rowCount(), 1);
+        QVERIFY(server.requests.last().line.startsWith("GET /api/v2/torrents/files?hash=aaaa"));
+        QTRY_VERIFY(!list->findChild<QMenu *>(u"remoteCopyMenu"_s));
+        splitter->setSizes({500, 0});
+        list->doubleClicked(list->currentIndex());
+        QVERIFY(splitter->sizes().last() > 0);
+        splitter->setSizes({500, 0});
+        // Offscreen popups need not return keyboard focus to the parent window.
+        const auto activate = [](QWidget *widget, const QKeySequence &key)
+        {
+            for (auto *shortcut : widget->findChildren<QShortcut *>(QString(), Qt::FindDirectChildrenOnly))
+            {
+                if (shortcut->key() == key)
+                {
+                    shortcut->activated();
+                    return true;
+                }
+            }
+            return false;
+        };
+        QVERIFY(activate(list, Qt::Key_Return));
+        QVERIFY(splitter->sizes().last() > 0);
+        QCOMPARE(server.requests.size(), requests + 1);
+
+        QVERIFY(activate(search, Qt::Key_Escape));
+        QCOMPARE(list->model()->rowCount(), 2);
+        list->selectAll();
+        list->customContextMenuRequested({});
+        copy = list->findChild<QMenu *>(u"remoteCopyMenu"_s);
+        QVERIFY(copy && !list->findChild<QAction *>(u"remoteShowFiles"_s));
+        name = copy->findChild<QAction *>(u"remoteCopyName"_s);
+        path = copy->findChild<QAction *>(u"remoteCopySavePath"_s);
+        v1 = copy->findChild<QAction *>(u"remoteCopyHashV1"_s);
+        QVERIFY(name && path && v1);
+        QVERIFY(name->isEnabled() && !path->isEnabled() && !v1->isEnabled());
+        if (QGuiApplication::platformName() == u"offscreen")
+        {
+            name->trigger();
+            auto names = QGuiApplication::clipboard()->text().split(u'\n');
+            names.sort();
+            QCOMPARE(names, QStringList({u"Alpha"_s, u"Delta"_s}));
+        }
+        list->clearSelection();
+        QVERIFY(!copy->parentWidget()->isVisible());
+        QSignalSpy drained {&panel, &SessionPanel::drained};
+        QVERIFY(!panel.shutdown());
+        QTRY_COMPARE(drained.size(), 1);
+        for (const auto &request : server.requests)
+            QVERIFY(request.line.startsWith("GET /api/v2/"));
+    }
+
     void testRemoteFileTree() const
     {
         RemoteFileTree tree {nullptr};

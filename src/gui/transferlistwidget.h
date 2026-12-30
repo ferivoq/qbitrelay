@@ -33,6 +33,7 @@
 #include <QTreeView>
 
 #include "base/bittorrent/infohash.h"
+#include "base/settingvalue.h"
 #include "guiapplicationcomponent.h"
 #include "transferlistmodel.h"
 
@@ -110,6 +111,7 @@ public slots:
 
 signals:
     void currentTorrentChanged(BitTorrent::Torrent *torrent);
+    void remoteFilesRequested();
 
 private slots:
     void torrentDoubleClicked();
@@ -130,7 +132,6 @@ private:
     void wheelEvent(QWheelEvent *event) override;
     void openPreviewSelectDialog(const BitTorrent::Torrent *torrent);
     QModelIndex mapToSource(const QModelIndex &index) const;
-    bool loadSettings();
     QList<BitTorrent::Torrent *> getSelectedTorrents() const;
     void askAddTagsForSelection();
     void editTorrentTrackers();
@@ -148,4 +149,5 @@ private:
     LocalTransferFeed *const m_localFeed;
     TransferListModel *m_listModel = nullptr;
     TransferListSortModel *m_sortFilterModel = nullptr;
+    SettingValue<QByteArray> m_storeRemoteHeaderState;
 };

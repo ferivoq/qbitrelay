@@ -57,6 +57,8 @@ class RemoteDetails final : public QWidget
 public:
     RemoteDetails(Remote::Connection &connection, TransferListWidget &list, QWidget *parent);
     void setOnline(bool online);
+    void showFiles();
+    bool focusFileFilter();
 
 private:
     void showEvent(QShowEvent *event) override;

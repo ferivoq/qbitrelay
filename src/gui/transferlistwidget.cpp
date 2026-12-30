@@ -106,9 +106,11 @@ TransferListWidget::TransferListWidget(IGUIApplication *app, QWidget *parent, Tr
     , m_localFeed {qobject_cast<LocalTransferFeed *>(&m_feed)}
     , m_listModel {new TransferListModel(m_feed, this)}
     , m_sortFilterModel {new TransferListSortModel(this)}
+    , m_storeRemoteHeaderState {u"GUI/Qt6/RemoteTransferList/HeaderState"_s}
 {
     // Load settings
-    const bool columnLoaded = loadSettings();
+    const bool remoteLayout = !isLocal() && header()->restoreState(m_storeRemoteHeaderState.get());
+    const bool columnLoaded = remoteLayout || header()->restoreState(Preferences::instance()->getTransHeaderState());
 
     // Create and apply delegate
     setItemDelegate(new TransferListDelegate(this));
@@ -182,6 +184,17 @@ TransferListWidget::TransferListWidget(IGUIApplication *app, QWidget *parent, Tr
     if (!atLeastOne)
         setColumnHidden(TransferListModel::TR_NAME, false);
 
+    // Borrow customized local widths only on first use. Leave more space for
+    // names than for queue positions when both still use Qt's default width.
+    if (!isLocal() && !remoteLayout)
+    {
+        const int unit = fontMetrics().averageCharWidth();
+        if (columnWidth(TransferListModel::TR_NAME) == header()->defaultSectionSize())
+            setColumnWidth(TransferListModel::TR_NAME, std::max(header()->defaultSectionSize(), 32 * unit));
+        if (columnWidth(TransferListModel::TR_QUEUE_POSITION) == header()->defaultSectionSize())
+            setColumnWidth(TransferListModel::TR_QUEUE_POSITION, 6 * unit);
+    }
+
     //When adding/removing columns between versions some may
     //end up being size 0 when the new version is launched with
     //a conf file from the previous version.
@@ -220,8 +233,9 @@ TransferListWidget::TransferListWidget(IGUIApplication *app, QWidget *parent, Tr
 
 TransferListWidget::~TransferListWidget()
 {
-    // Save settings
-    saveSettings();
+    // An outgoing server page can be deleted after its replacement is shown.
+    if (isLocal())
+        saveSettings();
 }
 
 TransferListModel *TransferListWidget::getSourceModel() const
@@ -248,7 +262,10 @@ QModelIndex TransferListWidget::mapToSource(const QModelIndex &index) const
 void TransferListWidget::torrentDoubleClicked()
 {
     if (!isLocal())
+    {
+        emit remoteFilesRequested();
         return;
+    }
 
     const QModelIndexList selectedIndexes = selectionModel()->selectedRows();
     if ((selectedIndexes.size() != 1) || !selectedIndexes.first().isValid())
@@ -1474,11 +1491,8 @@ void TransferListWidget::saveSettings()
 {
     if (isLocal())
         Preferences::instance()->setTransHeaderState(header()->saveState());
-}
-
-bool TransferListWidget::loadSettings()
-{
-    return header()->restoreState(Preferences::instance()->getTransHeaderState());
+    else
+        m_storeRemoteHeaderState = header()->saveState();
 }
 
 void TransferListWidget::dragEnterEvent(QDragEnterEvent *event)

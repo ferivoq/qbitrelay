@@ -56,7 +56,9 @@
 #include <QSplitter>
 #include <QStatusBar>
 #include <QString>
+#include <QStyle>
 #include <QTimer>
+#include <QToolBar>
 
 #ifdef Q_OS_WIN
 #include <QCryptographicHash>
@@ -127,6 +129,15 @@ namespace
 #define EXECUTIONLOG_SETTINGS_KEY(name) (SETTINGS_KEY(u"Log/"_s) name)
 
     const std::chrono::seconds PREVENT_SUSPEND_INTERVAL {60};
+
+    void followSystemToolButtonStyle(QToolBar *toolbar)
+    {
+        // Some themes return FollowStyle itself. In that case Qt reserves space
+        // for text alone but draws both the icon and the text.
+        const int hint = toolbar->style()->styleHint(QStyle::SH_ToolButtonStyle, nullptr, toolbar);
+        toolbar->setToolButtonStyle((hint == Qt::ToolButtonFollowStyle)
+                ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonFollowStyle);
+    }
 
 #if defined(Q_OS_WIN)
 #if defined(Q_PROCESSOR_X86_64)
@@ -310,6 +321,7 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     m_ui->centralWidgetLayout->addWidget(m_sessions);
     // Keep the application preferences action and its native macOS menu role local.
     m_serverPreferences = new QAction(m_ui->actionOptions->icon(), tr("Server &preferences…"), this);
+    m_serverPreferences->setIconText(tr("Server preferences"));
     m_serverPreferences->setObjectName(u"serverPreferences"_s);
     m_serverPreferences->setMenuRole(QAction::NoRole);
     m_serverPreferences->setVisible(false);
@@ -333,6 +345,17 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     bindAddAction(m_ui->actionOpen, tr("Add torrent &file to server…"), tr("Add file"), m_ui->actionOpen->icon());
     bindAddAction(m_ui->actionDownloadFromURL, tr("Add &magnet to server…"), tr("Add magnet"),
             UIThemeManager::instance()->getIcon(u"torrent-magnet"_s, u"kt-magnet"_s));
+    const auto queueLabel = [this](QAction *action, const QString &label)
+    {
+        connect(m_sessions, &SessionPanel::bindingChanged, action, [this, action, label, local = action->iconText()]
+        {
+            action->setIconText(m_sessions->remoteList() ? label : local);
+        });
+    };
+    queueLabel(m_ui->actionTopQueuePos, tr("Top", "Queue position"));
+    queueLabel(m_ui->actionIncreaseQueuePos, tr("Up", "Queue position"));
+    queueLabel(m_ui->actionDecreaseQueuePos, tr("Down", "Queue position"));
+    queueLabel(m_ui->actionBottomQueuePos, tr("Bottom", "Queue position"));
     connect(m_sessions, &SessionPanel::controlsChanged, this, &MainWindow::updateRemoteActions);
     connect(m_sessions, &SessionPanel::bindingChanged, this, &MainWindow::updateSessionActions);
     connect(m_sessions, &SessionPanel::drained, this, [] { QCoreApplication::exit(); });
@@ -693,6 +716,7 @@ void MainWindow::addToolbarContextMenu()
         break;
     default:
         followSystemStyle->setChecked(true);
+        followSystemToolButtonStyle(m_ui->toolBar);
     }
 }
 
@@ -734,7 +758,7 @@ void MainWindow::toolbarTextUnder()
 
 void MainWindow::toolbarFollowSystem()
 {
-    m_ui->toolBar->setToolButtonStyle(Qt::ToolButtonFollowStyle);
+    followSystemToolButtonStyle(m_ui->toolBar);
     Preferences::instance()->setToolbarTextPosition(Qt::ToolButtonFollowStyle);
 }
 
@@ -1370,6 +1394,13 @@ void MainWindow::createTorrentTriggered(const Path &path)
 
 bool MainWindow::event(QEvent *e)
 {
+    if (m_sessions && ((e->type() == QEvent::StyleChange) || (e->type() == QEvent::ThemeChange)))
+    {
+        const int position = Preferences::instance()->getToolbarTextPosition();
+        if ((position < 0) || (position == Qt::ToolButtonFollowStyle))
+            followSystemToolButtonStyle(m_ui->toolBar);
+    }
+
 #ifndef Q_OS_MACOS
     switch (e->type())
     {

@@ -56,6 +56,7 @@
 #include "base/profile.h"
 #include "base/utils/misc.h"
 #include "desktop/connection.h"
+#include "lineedit.h"
 #include "remotecontrols.h"
 #include "remotedetails.h"
 #include "remotetransferfeed.h"
@@ -173,14 +174,17 @@ private:
         auto *right = new QWidget;
         auto *column = new QVBoxLayout(right);
         column->setContentsMargins(0, 0, 0, 0);
-        auto *search = new QLineEdit(right);
+        auto *search = new LineEdit(right);
         search->setObjectName(u"remoteFilter"_s);
-        search->setAccessibleName(tr("Filter remote torrents by name"));
-        search->setPlaceholderText(tr("Filter torrents by name (%1)").arg(QKeySequence(QKeySequence::Find).toString(QKeySequence::NativeText)));
-        search->setClearButtonEnabled(true);
-        search->addAction(UIThemeManager::instance()->getIcon(u"edit-find"_s), QLineEdit::LeadingPosition);
+        search->setAccessibleName(tr("Filter server torrents"));
+        search->setPlaceholderText(tr("Filter torrents (%1)").arg(QKeySequence(QKeySequence::Find).toString(QKeySequence::NativeText)));
+        auto *field = new QComboBox(right);
+        field->setObjectName(u"remoteFilterColumn"_s);
+        field->setAccessibleName(tr("Filter by"));
         auto *filterBar = new QHBoxLayout;
         filterBar->addWidget(search, 1);
+        filterBar->addWidget(new QLabel(tr("Filter by"), right));
+        filterBar->addWidget(field);
         m_count = new QLabel(right);
         m_count->setObjectName(u"remoteResultCount"_s);
         m_count->setTextFormat(Qt::PlainText);
@@ -189,6 +193,27 @@ private:
         auto *vertical = new QSplitter(Qt::Vertical, right);
         column->addWidget(vertical, 1);
         m_list = new TransferListWidget(m_app, vertical, m_feed);
+        using Model = TransferListModel;
+        for (const auto type : {Model::TR_NAME, Model::TR_CATEGORY, Model::TR_TAGS, Model::TR_SAVE_PATH,
+                Model::TR_DOWNLOAD_PATH, Model::TR_TRACKER, Model::TR_INFOHASH_V1, Model::TR_INFOHASH_V2})
+        {
+            const auto title = m_list->model()->headerData(type, Qt::Horizontal, Qt::DisplayRole).toString();
+            field->addItem(title, type);
+        }
+        const auto applyFilter = [this, search, field]
+        {
+            m_list->applyFilter(search->text(), field->currentData().value<Model::Column>());
+        };
+        connect(field, &QComboBox::currentIndexChanged, this, applyFilter);
+        connect(search, &LineEdit::textUpdated, this, applyFilter);
+        connect(search, &QLineEdit::returnPressed, this, [this, applyFilter]
+        {
+            applyFilter();
+            if (m_list->model()->rowCount() == 0)
+                return;
+            m_list->setCurrentIndex(m_list->model()->index(0, Model::TR_NAME));
+            m_list->setFocus(Qt::ShortcutFocusReason);
+        });
         connect(m_list, &QWidget::customContextMenuRequested, this, [this]
         {
             RemoteControls::menu(*m_list, m_feed);
@@ -210,16 +235,19 @@ private:
                 RemoteControls::reviewInput(this, m_feed, *mime, true);
         });
         const auto *find = new QShortcut(QKeySequence::Find, this);
-        connect(find, &QShortcut::activated, search, [search]
+        connect(find, &QShortcut::activated, this, [this, search]
         {
+            if ((search->hasFocus() || m_details->isAncestorOf(QApplication::focusWidget())) && m_details->focusFileFilter())
+                return;
             search->setFocus(Qt::ShortcutFocusReason);
             search->selectAll();
         });
         auto *escape = new QShortcut(Qt::Key_Escape, search);
         escape->setContext(Qt::WidgetShortcut);
-        connect(escape, &QShortcut::activated, search, [this, search]
+        connect(escape, &QShortcut::activated, search, [this, search, applyFilter]
         {
             search->clear();
+            applyFilter();
             m_list->setFocus(Qt::ShortcutFocusReason);
         });
         auto *model = m_list->model();
@@ -229,14 +257,20 @@ private:
         m_details = new RemoteDetails(m_connection, *m_list, vertical);
         vertical->setSizes({390, 240});
         vertical->setCollapsible(0, false);
+        connect(m_list, &TransferListWidget::remoteFilesRequested, this, [this, vertical]
+        {
+            if (!m_online || !Remote::isEnabled(Feature::Details) || (m_list->selectedTargets().size() != 1)
+                    || !m_list->selectionModel()->isSelected(m_list->currentIndex()))
+                return;
+
+            if (vertical->sizes().last() == 0)
+                vertical->setSizes({390, 240});
+            m_details->showFiles();
+        });
         m_splitter.addWidget(new TransferListFiltersWidget(nullptr, m_list, false));
         m_splitter.addWidget(right);
         m_splitter.setSizes({200, 800});
         m_splitter.setStretchFactor(1, 1);
-        connect(search, &QLineEdit::textChanged, this, [this](const QString &text)
-        {
-            m_list->applyFilter(text, TransferListModel::TR_NAME);
-        });
         m_stats = plainLabel(this);
         layout->addWidget(m_stats);
     }

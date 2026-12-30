@@ -27,17 +27,46 @@
 
 #include "remotecontrols.h"
 
+#include <QClipboard>
 #include <QCursor>
+#include <QGuiApplication>
 #include <QInputDialog>
 #include <QMenu>
 #include <QMessageBox>
 
 #include "remotetransferfeed.h"
 #include "transferlistwidget.h"
+#include "uithememanager.h"
 
 using namespace Qt::Literals::StringLiterals;
 using Remote::Action;
 using Remote::Outcome;
+
+namespace
+{
+    QStringList copyValues(const QModelIndexList &rows, const TransferListModel::Column column)
+    {
+        QStringList values;
+        values.reserve(rows.size());
+        for (const auto &row : rows)
+        {
+            // Read the reported values, never localized placeholders or a fallback torrent ID.
+            const auto data = row.siblingAtColumn(column).data(TransferListModel::UnderlyingDataRole);
+            QString value;
+            if (column == TransferListModel::TR_INFOHASH_V1)
+                value = data.value<SHA1Hash>().toString();
+            else if (column == TransferListModel::TR_INFOHASH_V2)
+                value = data.value<SHA256Hash>().toString();
+            else
+                value = data.toString();
+            if (value.isEmpty() || value.contains(u'\0') || value.contains(u'\r') || value.contains(u'\n')
+                    || value.contains(QChar::LineSeparator) || value.contains(QChar::ParagraphSeparator))
+                return {};
+            values.append(value);
+        }
+        return values;
+    }
+}
 
 QString RemoteControls::actionName(const Action action)
 {
@@ -125,6 +154,49 @@ QString RemoteControls::describe(const Remote::CommandResult &result)
     case Outcome::Unknown: return tr("Outcome unknown. Check the server before trying again.");
     }
     Q_UNREACHABLE();
+}
+
+void RemoteControls::readActions(QMenu *menu, TransferListWidget &list, RemoteTransferFeed &feed,
+        const QList<TransferTarget> &targets)
+{
+    const auto current = [&list, &feed, targets]
+    {
+        return list.isEnabled() && feed.connection() && (list.selectedTargets() == targets);
+    };
+    if ((targets.size() == 1) && Remote::isEnabled(Remote::Feature::Details))
+    {
+        auto *files = menu->addAction(tr("Show files") + u'\t' + QKeySequence(Qt::Key_Enter).toString(QKeySequence::NativeText),
+                &feed, [&list, current]
+        {
+            if (current() && Remote::isEnabled(Remote::Feature::Details))
+                emit list.remoteFilesRequested();
+        });
+        files->setObjectName(u"remoteShowFiles"_s);
+    }
+
+    auto *copy = menu->addMenu(UIThemeManager::instance()->getIcon(u"edit-copy"_s), tr("&Copy"));
+    copy->setObjectName(u"remoteCopyMenu"_s);
+    copy->setToolTipsVisible(true);
+    const auto rows = list.selectionModel()->selectedRows();
+    const auto add = [&](const QString &title, const QString &name, const TransferListModel::Column column)
+    {
+        const auto values = copyValues(rows, column);
+        auto *item = copy->addAction(title, &feed, [&list, current, column, values]
+        {
+            if (!values.isEmpty() && current() && (copyValues(list.selectionModel()->selectedRows(), column) == values))
+                QGuiApplication::clipboard()->setText(values.join(u'\n'));
+        });
+        item->setObjectName(name);
+        if (values.isEmpty())
+        {
+            item->setEnabled(false);
+            item->setToolTip(tr("A single-line value is required for every selected torrent."));
+        }
+    };
+    add(tr("&Name"), u"remoteCopyName"_s, TransferListModel::TR_NAME);
+    add(tr("Info &hash v1"), u"remoteCopyHashV1"_s, TransferListModel::TR_INFOHASH_V1);
+    add(tr("Info h&ash v2"), u"remoteCopyHashV2"_s, TransferListModel::TR_INFOHASH_V2);
+    add(tr("Server save &path"), u"remoteCopySavePath"_s, TransferListModel::TR_SAVE_PATH);
 }
 
 void RemoteControls::transferOptions(QMenu *menu, TransferListWidget &list, RemoteTransferFeed &feed,
@@ -219,23 +291,25 @@ void RemoteControls::transferOptions(QMenu *menu, TransferListWidget &list, Remo
         if (feed.review(targets) != frozen)
             menu->close();
     });
-    QObject::connect(list.selectionModel(), &QItemSelectionModel::selectionChanged, menu, &QMenu::close);
-    QObject::connect(&feed, &RemoteTransferFeed::retired, menu, &QMenu::close);
     QObject::connect(feed.connection(), &Remote::Connection::controlsRevoked, menu, &QMenu::close);
 }
 
 void RemoteControls::menu(TransferListWidget &list, RemoteTransferFeed &feed)
 {
     const auto targets = list.selectedTargets();
-    if (targets.isEmpty())
+    if (targets.isEmpty() || !list.isEnabled() || !feed.connection() || (&list.feed() != &feed))
         return;
 
     auto *menu = new QMenu(&list);
     menu->setAttribute(Qt::WA_DeleteOnClose);
     menu->setToolTipsVisible(true);
+    QObject::connect(list.selectionModel(), &QItemSelectionModel::selectionChanged, menu, &QMenu::close);
+    QObject::connect(&feed, &RemoteTransferFeed::retired, menu, &QMenu::close);
     if (!feed.canSubmit(Action::Start) || (targets.size() > Remote::Command::MAX_TARGETS))
     {
-        menu->addAction((targets.size() > Remote::Command::MAX_TARGETS) ? tr("Select up to 100 torrents")
+        readActions(menu, list, feed, targets);
+        menu->addSeparator();
+        menu->addAction((targets.size() > Remote::Command::MAX_TARGETS) ? tr("Select up to 100 torrents to change them")
                 : tr("Enable controls on a connected server and wait for pending actions"))->setEnabled(false);
         menu->popup(QCursor::pos());
         return;
@@ -338,6 +412,8 @@ void RemoteControls::menu(TransferListWidget &list, RemoteTransferFeed &feed)
     transferOptions(menu, list, feed, targets);
     add(menu, Action::Recheck);
     add(menu, Action::Reannounce);
+    menu->addSeparator();
+    readActions(menu, list, feed, targets);
     menu->addSeparator();
     for (const auto action : {Action::Rename, Action::Move, Action::SetCategory, Action::SetAutomatic, Action::Remove})
         add(menu, action);

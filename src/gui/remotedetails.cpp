@@ -375,6 +375,8 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
     bar->addWidget(m_tabs, 1);
     bar->addWidget(m_trackers);
     bar->addWidget(m_fileFilter);
+    m_fileFilter->setObjectName(u"remoteFileFilter"_s);
+    m_fileFilter->setAccessibleName(tr("Filter server files"));
     m_fileFilter->setPlaceholderText(tr("Filter server files…"));
     m_fileFilter->setClearButtonEnabled(true);
     connect(m_fileFilter, &QLineEdit::textChanged, m_tree, &RemoteFileTree::setFilter);
@@ -413,6 +415,14 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
     m_tabs->addTab(tr("Peers"));
     m_tabs->addTab(tr("Web Seeds"));
     m_tabs->addTab(tr("Pieces"));
+    const auto *back = new QShortcut(Qt::Key_Escape, this, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
+    connect(back, &QShortcut::activated, this, [this]
+    {
+        if (m_fileFilter->hasFocus() && !m_fileFilter->text().isEmpty())
+            m_fileFilter->clear();
+        else
+            m_list.setFocus(Qt::ShortcutFocusReason);
+    });
     m_table->setModel(m_model);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     connect(m_table->selectionModel(), &QItemSelectionModel::selectionChanged, &connection, &Remote::Connection::invalidateDetailReview);
@@ -757,6 +767,25 @@ void RemoteDetails::setOnline(const bool online)
     m_online = online;
     m_tab = -1;
     select();
+}
+
+void RemoteDetails::showFiles()
+{
+    m_tabs->setCurrentIndex(static_cast<int>(Detail::Files));
+    if (m_files->isVisible())
+        m_files->setFocus(Qt::ShortcutFocusReason);
+    else
+        m_tabs->setFocus(Qt::ShortcutFocusReason);
+}
+
+bool RemoteDetails::focusFileFilter()
+{
+    if (!m_fileFilter->isVisible() || m_fileFilter->hasFocus() || (height() == 0))
+        return false;
+
+    m_fileFilter->setFocus(Qt::ShortcutFocusReason);
+    m_fileFilter->selectAll();
+    return true;
 }
 
 void RemoteDetails::showEvent(QShowEvent *)
