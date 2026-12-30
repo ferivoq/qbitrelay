@@ -164,7 +164,7 @@ void RemoteControls::review(TransferListWidget &list, RemoteTransferFeed &feed, 
 {
     if (!feed.canSubmit(action) || targets.isEmpty() || (targets != list.selectedTargets())
             || ((action == Action::Rename) && (targets.size() != 1))
-            || !Remote::needsReview(action) || (action == Action::DeleteFiles))
+            || !Remote::needsReview(action) || Remote::isTransferOption(action) || (action == Action::DeleteFiles))
         return;
 
     const auto frozen = feed.review(targets);

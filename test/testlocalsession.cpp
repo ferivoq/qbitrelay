@@ -315,6 +315,7 @@ namespace
         {
             return "{\"rid\":17,\"full_update\":true,\"server_state\":{\"refresh_interval\":5000},\"torrents\":{\"" + key
                     + "\":{\"name\":\"" + name + "\",\"state\":\"stoppedDL\",\"category\":\"Media/Film\",\"tags\":\"preview\","
+                    + "\"force_start\":false,\"seq_dl\":true,"
                     + "\"added_on\":42,\"dl_limit\":8192,\"up_limit\":-1,\"download_path\":\"\",\"content_path\":\"Z:/remote/file.bin\",\"auto_tmm\":false,"
                     + "\"save_path\":\"Z:/remote\",\"progress\":0.5}},\"trackers\":{\"https://tracker.invalid/path\":[\"" + key + "\"]}}";
         };
@@ -642,6 +643,14 @@ namespace
         list->customContextMenuRequested({});
         auto *rates = list->findChild<QMenu *>();
         QVERIFY(rates);
+        auto *transfer = rates->findChild<QMenu *>(u"remoteTransferOptions"_s);
+        QVERIFY(transfer && transfer->isEnabled());
+        auto *force = transfer->findChild<QAction *>(u"remoteForceStart"_s);
+        auto *sequential = transfer->findChild<QAction *>(u"remoteSequential"_s);
+        auto *firstLast = transfer->findChild<QAction *>(u"remoteFirstLast"_s);
+        QVERIFY(force && force->isEnabled() && force->isCheckable() && !force->isChecked());
+        QVERIFY(sequential && sequential->isEnabled() && sequential->isChecked());
+        QVERIFY(firstLast && !firstLast->isEnabled() && !firstLast->isCheckable());
         QAction *downloadAction = nullptr;
         for (auto *action : rates->actions())
         {

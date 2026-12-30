@@ -210,6 +210,7 @@ namespace
         switch (action)
         {
         case TransferAction::Start: return Remote::Action::Start;
+        case TransferAction::ForceStart: return Remote::Action::ForceStart;
         case TransferAction::Stop: return Remote::Action::Stop;
         case TransferAction::QueueUp: return Remote::Action::QueueUp;
         case TransferAction::QueueDown: return Remote::Action::QueueDown;
@@ -266,6 +267,18 @@ bool RemoteTransferFeed::canSubmit(const Remote::Action action) const
 
 bool RemoteTransferFeed::execute(const TransferAction action, const QList<TransferTarget> &targets, const QString &value)
 {
+    if (action == TransferAction::ForceStart)
+    {
+        // The list shortcut only enables force start. It never toggles a forced transfer off.
+        if (targets.size() != 1)
+            return false;
+        const auto frozen = review(targets);
+        if (frozen.isEmpty() || (frozen.first().review->forceStart != false))
+            return false;
+        Remote::Command command {Remote::Action::ForceStart, frozen, 1};
+        command.reviewed = true;
+        return submit(command, targets);
+    }
     const auto mapped = remoteAction(action);
     return mapped && submit({*mapped, {}, 0, value}, targets);
 }

@@ -150,7 +150,7 @@ std::optional<TorrentReview> TorrentReview::from(const TorrentData &row)
         return {};
 
     TorrentReview review {*row.name, {*row.savePath}, {*row.downloadPath}, {*row.contentPath},
-            *row.category, *row.addedOn, *row.automatic};
+            *row.category, *row.addedOn, *row.automatic, row.forceStart, row.sequential, row.firstLast};
     if (!review.save.valid() || (!review.download.text.isEmpty() && !review.download.valid())
             || (!review.content.text.isEmpty() && !review.content.valid()))
         return {};

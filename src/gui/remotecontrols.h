@@ -35,6 +35,7 @@
 class QDialog;
 class QFormLayout;
 class QLineEdit;
+class QMenu;
 
 class RemoteTransferFeed;
 class TransferListWidget;
@@ -62,6 +63,7 @@ public:
     static void changeSession(QWidget *parent, RemoteTransferFeed &feed, const QString &server, bool pause);
 
 private:
+    static void transferOptions(QMenu *menu, TransferListWidget &list, RemoteTransferFeed &feed, const QList<TransferTarget> &targets);
     static void editLabel(QWidget *parent, RemoteTransferFeed &feed, Remote::Action action, const QString &name);
     static QString rateSummary(const QMap<QString, int> &rates);
     static void rateLimit(TransferListWidget &list, RemoteTransferFeed &feed, const QList<TransferTarget> &targets, Remote::Action action);

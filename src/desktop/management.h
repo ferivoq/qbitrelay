@@ -53,6 +53,9 @@ namespace Remote
         QString category;
         qint64 addedOn = 0;
         bool automatic = false;
+        std::optional<bool> forceStart {};
+        std::optional<bool> sequential {};
+        std::optional<bool> firstLast {};
 
         static std::optional<TorrentReview> from(const TorrentData &row);
         friend bool operator==(const TorrentReview &, const TorrentReview &) = default;

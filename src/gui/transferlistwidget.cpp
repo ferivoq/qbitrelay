@@ -408,7 +408,8 @@ void TransferListWidget::startVisibleTorrents()
 
 void TransferListWidget::forceStartVisibleTorrents()
 {
-    m_feed.dispatch(TransferAction::ForceStart, visibleTargets());
+    if (isLocal())
+        m_feed.dispatch(TransferAction::ForceStart, visibleTargets());
 }
 
 void TransferListWidget::stopSelectedTorrents()

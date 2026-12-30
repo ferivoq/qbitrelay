@@ -52,7 +52,8 @@ namespace Remote
         Start, Stop, QueueUp, QueueDown, QueueTop, QueueBottom, Recheck, Reannounce,
         DownloadLimit, UploadLimit, AddTag, RemoveTag, FilePriority, AddMagnet, UploadTorrent,
         PauseSession, ResumeSession, Remove, DeleteFiles, Move, SetCategory, SetAutomatic, SetPreferences,
-        AddTracker, EditTracker, RemoveTracker, Rename, CreateCategory, EditCategory, DeleteCategory, CreateTag, DeleteTag
+        AddTracker, EditTracker, RemoveTracker, Rename, CreateCategory, EditCategory, DeleteCategory, CreateTag, DeleteTag,
+        ForceStart, Sequential, FirstLast
     };
 
     struct Target
@@ -134,6 +135,8 @@ namespace Remote
     bool matchesLabel(const Command &command, const QByteArray &body);
     bool labelConfirmed(const Command &command, const MainDataSnapshot &snapshot);
     bool needsReview(Action action);
+    bool isTransferOption(Action action);
+    std::optional<bool> transferOption(Action action, const TorrentReview &review);
     bool isTrackerAction(Action action);
     bool isRateAction(Action action);
     bool matchesReview(const Command &command, const QByteArray &body);

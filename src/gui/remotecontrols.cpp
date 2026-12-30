@@ -70,6 +70,9 @@ QString RemoteControls::actionName(const Action action)
     case Action::RemoveTracker: return tr("Remove tracker");
     case Action::Start: return tr("Start");
     case Action::Stop: return tr("Stop");
+    case Action::ForceStart: return tr("Force start");
+    case Action::Sequential: return tr("Download in sequential order");
+    case Action::FirstLast: return tr("Download first and last pieces first");
     case Action::QueueUp: return tr("Move up");
     case Action::QueueDown: return tr("Move down");
     case Action::QueueTop: return tr("Move to top");
@@ -130,6 +133,65 @@ QString RemoteControls::describe(const Remote::CommandResult &result)
     case Outcome::Unknown: return tr("Outcome unknown. Check the server before trying again.");
     }
     Q_UNREACHABLE();
+}
+
+void RemoteControls::transferOptions(QMenu *menu, TransferListWidget &list, RemoteTransferFeed &feed,
+        const QList<TransferTarget> &targets)
+{
+    auto *options = menu->addMenu(tr("Transfer options"));
+    options->setObjectName(u"remoteTransferOptions"_s);
+    options->setToolTipsVisible(true);
+    const auto frozen = (targets.size() == 1) ? feed.review(targets) : QList<Remote::Target> {};
+    if (frozen.isEmpty() || !Remote::isEnabled(Remote::Feature::Management))
+    {
+        options->setEnabled(false);
+        if (!Remote::isEnabled(Remote::Feature::Management))
+            options->menuAction()->setToolTip(tr("Torrent management is disabled for this launch."));
+        else if (targets.size() != 1)
+            options->menuAction()->setToolTip(tr("Select exactly one torrent to change transfer options."));
+        else
+            options->menuAction()->setToolTip(tr("Wait for complete server paths and any moves to finish."));
+        return;
+    }
+
+    const auto add = [options, &list, &feed, targets, frozen](const Action action, const QString &name, const QString &hint)
+    {
+        const auto current = Remote::transferOption(action, *frozen.first().review);
+        auto *item = options->addAction(actionName(action));
+        item->setObjectName(name);
+        if (!current)
+        {
+            item->setEnabled(false);
+            item->setToolTip(tr("The server did not report this option."));
+            return;
+        }
+        item->setCheckable(true);
+        item->setChecked(*current);
+        item->setEnabled(feed.canSubmit(action));
+        item->setToolTip(hint);
+        QObject::connect(item, &QAction::triggered, &feed, [&list, &feed, targets, frozen, action, desired = !*current]
+        {
+            if (list.selectedTargets() != targets)
+                return;
+            // Request the opposite of the displayed value. submit() rejects a changed review.
+            Remote::Command change {action, frozen, desired};
+            change.reviewed = true;
+            feed.submit(change, targets);
+        });
+    };
+    add(Action::ForceStart, u"remoteForceStart"_s,
+            tr("Start immediately and bypass the queue. Uncheck to return to normal queueing. Use Stop to pause."));
+    add(Action::Sequential, u"remoteSequential"_s, tr("Download pieces in order from the beginning of the torrent."));
+    add(Action::FirstLast, u"remoteFirstLast"_s, tr("Prioritize the beginning and end of each file."));
+
+    QObject::connect(&feed, &RemoteTransferFeed::applied, menu, [menu, &feed, targets, frozen]
+    {
+        if (feed.review(targets) != frozen)
+            menu->close();
+    });
+    QObject::connect(list.selectionModel(), &QItemSelectionModel::selectionChanged, menu, &QMenu::close);
+    QObject::connect(&feed, &RemoteTransferFeed::retired, menu, &QMenu::close);
+    QObject::connect(feed.connection(), &Remote::Connection::controlsRevoked, menu, &QMenu::close);
 }
 
 void RemoteControls::menu(TransferListWidget &list, RemoteTransferFeed &feed)
@@ -230,6 +292,7 @@ void RemoteControls::menu(TransferListWidget &list, RemoteTransferFeed &feed)
     for (const auto action : {Action::DownloadLimit, Action::UploadLimit, Action::AddTag, Action::RemoveTag})
         add(menu, action);
     menu->addSeparator();
+    transferOptions(menu, list, feed, targets);
     add(menu, Action::Recheck);
     add(menu, Action::Reannounce);
     menu->addSeparator();

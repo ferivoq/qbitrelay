@@ -1025,6 +1025,108 @@ private slots:
         QVERIFY(files.available && files.fileIds.isEmpty());
     }
 
+    void transferOptions_data()
+    {
+        QTest::addColumn<Action>("action");
+        QTest::addColumn<QString>("key");
+        QTest::addColumn<QByteArray>("method");
+        QTest::newRow("force") << Action::ForceStart << u"force_start"_s << QByteArray("setForceStart");
+        QTest::newRow("sequential") << Action::Sequential << u"seq_dl"_s << QByteArray("toggleSequentialDownload");
+        QTest::newRow("first-last") << Action::FirstLast << u"f_l_piece_prio"_s << QByteArray("toggleFirstLastPiecePrio");
+    }
+
+    void transferOptions()
+    {
+        QFETCH(Action, action);
+        QFETCH(QString, key);
+        QFETCH(QByteArray, method);
+        Fixture f;
+        QVERIFY(f.init());
+        const QString id(40, u'a');
+        const QString other(40, u'b');
+        const QJsonObject row {{u"hash"_s, id}, {u"name"_s, u"sample"_s}, {u"state"_s, u"stoppedDL"_s},
+            {u"save_path"_s, u"/server"_s}, {u"content_path"_s, u"/server/sample"_s}, {u"download_path"_s, u""_s},
+            {u"added_on"_s, 42}, {u"category"_s, u""_s}, {u"auto_tmm"_s, false}, {key, false}};
+        auto second = row;
+        second.insert(u"hash"_s, other);
+        const QJsonObject full {{u"rid"_s, 1}, {u"full_update"_s, true},
+            {u"server_state"_s, QJsonObject {{u"refresh_interval"_s, 5000}}},
+            {u"torrents"_s, QJsonObject {{id, row}, {other, second}}}};
+        f.server.responses = {LOGIN, API, APP, {200, QJsonDocument(full).toJson()}};
+        Connection connection {f.profiles};
+        SyncToken committed;
+        MainDataSnapshot snapshot;
+        connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token, const MainDataUpdate &change)
+        {
+            snapshot.torrents.insert(change.torrents);
+            committed = token;
+            connection.acknowledge(token, true);
+        });
+        connection.open(f.profile.id, f.password);
+        QTRY_COMPARE(connection.status().state, State::Negotiated);
+        connection.startSync();
+        QTRY_COMPARE(connection.status().state, State::Ready);
+        const auto target = [&](const QString &hash)
+        {
+            const auto torrent = snapshot.torrents.value(hash);
+            return Target {hash, torrent.incarnation, TorrentReview::from(torrent)};
+        };
+        Command change {action, {target(id)}, 1};
+        change.reviewed = true;
+        QVERIFY(!connection.submit(committed, change));
+        QVERIFY(!supportsCommand(action, QVersionNumber(2, 17), {}));
+        connection.setControlsEnabled(true);
+        QSignalSpy operations {&connection, &Connection::commandChanged};
+        const auto valid = QJsonDocument(QJsonArray {row}).toJson();
+        const QByteArray hashes = "hashes=" + id.toLatin1();
+        const auto run = [&](const Command &command, const QList<Response> &replies, const Outcome expected)
+        {
+            operations.clear();
+            const auto first = f.server.requests.size();
+            f.server.responses = replies;
+            QVERIFY(connection.submit(committed, command));
+            QTRY_COMPARE(operations.size(), 2);
+            QCOMPARE(operations.last().first().value<CommandResult>().outcome, expected);
+            QCOMPARE(f.server.requests.size(), first + replies.size());
+            if (!replies.isEmpty())
+                QCOMPARE(f.server.requests.at(first).line, "GET /proxy/qbt/api/v2/torrents/info?" + hashes + " HTTP/1.1");
+            if (replies.size() > 1)
+            {
+                const auto &write = f.server.requests.at(first + 1);
+                QCOMPARE(write.line, "POST /proxy/qbt/api/v2/torrents/" + method + " HTTP/1.1");
+                QCOMPARE(write.body, (action == Action::ForceStart) ? (hashes + "&value=true") : hashes);
+            }
+        };
+        auto invalid = change;
+        invalid.targets.append(target(other));
+        run(invalid, {}, Outcome::Invalid);
+        invalid = change;
+        invalid.value = 0;
+        run(invalid, {}, Outcome::Invalid);
+        invalid.value = 2;
+        run(invalid, {}, Outcome::Invalid);
+        invalid = change;
+        invalid.reviewed = false;
+        run(invalid, {}, Outcome::Invalid);
+        for (const auto &value : {QJsonValue(true), QJsonValue(0), QJsonValue(QJsonValue::Undefined)})
+        {
+            auto changed = row;
+            changed.insert(key, value);
+            run(change, {{200, QJsonDocument(QJsonArray {changed}).toJson()}}, Outcome::Conflict);
+        }
+        f.server.beforeReply = [&connection] { connection.invalidateReview(); };
+        run(change, {{200, valid}}, Outcome::Invalid);
+        f.server.beforeReply = {};
+        run(change, {{200, valid}, {409}}, Outcome::Rejected);
+        run(change, {{200, valid}, {0}}, Outcome::Unknown);
+        const QJsonObject update {{u"rid"_s, 2}, {u"torrents"_s, QJsonObject {{id, QJsonObject {{key, true}}}}}};
+        run(change, {{200, valid}, {204}, {200, QJsonDocument(update).toJson()}}, Outcome::Confirmed);
+        run(change, {}, Outcome::Invalid);
+        // A replacement with the same hash and flags cannot confirm this operation.
+        ++snapshot.torrents[id].incarnation;
+        QCOMPARE(unconfirmedTargets(change, {}, snapshot), QStringList {id});
+    }
+
     void management_data()
     {
         QTest::addColumn<Action>("action");
@@ -2103,6 +2205,20 @@ private slots:
         trackerChange(Action::EditTracker, u"http://127.0.0.1:1/changed?x=a%2Fb"_s, 4);
         trackerChange(Action::RemoveTracker, {}, 3);
         connection.selectDetail();
+        for (const auto action : {Action::Sequential, Action::FirstLast, Action::ForceStart})
+        {
+            for (const int desired : {1, 0})
+            {
+                const auto row = current.value(id);
+                Command option {action, {{id, row.incarnation, TorrentReview::from(row)}}, desired};
+                option.reviewed = true;
+                run(option);
+                const auto after = TorrentReview::from(current.value(id));
+                QVERIFY(after && (transferOption(action, *after) == static_cast<bool>(desired)));
+            }
+        }
+        // Disabling force start resumes ordinary queueing. Stop before testing Start.
+        run({Action::Stop, targets});
         run({Action::Start, targets});
         run({Action::Reannounce, targets}, Outcome::Accepted);
         run({Action::Stop, targets});

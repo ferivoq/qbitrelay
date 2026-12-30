@@ -90,6 +90,8 @@ namespace Remote
         std::optional<bool> hasMetadata;
         std::optional<bool> isPrivate;
         std::optional<bool> forceStart;
+        std::optional<bool> sequential;
+        std::optional<bool> firstLast;
         std::optional<bool> automatic;
         std::optional<bool> hasTrackerWarning;
         std::optional<bool> hasTrackerError;

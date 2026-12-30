@@ -66,6 +66,9 @@ namespace
         case Action::SetCategory: return u"torrents/setCategory"_s;
         case Action::SetAutomatic: return u"torrents/setAutoManagement"_s;
         case Action::SetPreferences: return u"app/setPreferences"_s;
+        case Action::ForceStart: return u"torrents/setForceStart"_s;
+        case Action::Sequential: return u"torrents/toggleSequentialDownload"_s;
+        case Action::FirstLast: return u"torrents/toggleFirstLastPiecePrio"_s;
         case Action::Start: return u"torrents/start"_s;
         case Action::Stop: return u"torrents/stop"_s;
         case Action::QueueUp: return u"torrents/increasePrio"_s;
@@ -85,6 +88,17 @@ namespace
         case Action::ResumeSession: return u"transfer/resumeSession"_s;
         }
         return {};
+    }
+
+    QStringView optionKey(const Action action)
+    {
+        switch (action)
+        {
+        case Action::ForceStart: return u"force_start";
+        case Action::Sequential: return u"seq_dl";
+        case Action::FirstLast: return u"f_l_piece_prio";
+        default: return {};
+        }
     }
 
     bool singleLine(const QString &text)
@@ -300,7 +314,23 @@ bool Remote::isRateAction(const Action action)
 bool Remote::needsReview(const Action action)
 {
     return (action == Action::Rename) || (action == Action::Remove) || (action == Action::DeleteFiles) || (action == Action::Move)
-            || (action == Action::SetCategory) || (action == Action::SetAutomatic);
+            || (action == Action::SetCategory) || (action == Action::SetAutomatic) || isTransferOption(action);
+}
+
+bool Remote::isTransferOption(const Action action)
+{
+    return !optionKey(action).isEmpty();
+}
+
+std::optional<bool> Remote::transferOption(const Action action, const TorrentReview &review)
+{
+    switch (action)
+    {
+    case Action::ForceStart: return review.forceStart;
+    case Action::Sequential: return review.sequential;
+    case Action::FirstLast: return review.firstLast;
+    default: return {};
+    }
 }
 
 bool Remote::matchesReview(const Command &command, const QByteArray &body)
@@ -343,6 +373,13 @@ bool Remote::matchesReview(const Command &command, const QByteArray &body)
         if (!expected.contains(id))
             return false;
         const auto review = expected.take(id);
+        if (isTransferOption(command.action))
+        {
+            const auto before = transferOption(command.action, review);
+            const auto actual = row.value(optionKey(command.action));
+            if (!before || !actual.isBool() || (actual.toBool() != *before))
+                return false;
+        }
         if ((row.value(u"name") != review.name) || (row.value(u"added_on").toInteger(-1) != review.addedOn)
                 || (row.value(u"save_path") != review.save.text) || (row.value(u"download_path") != review.download.text)
                 || (row.value(u"content_path") != review.content.text) || (row.value(u"category") != review.category)
@@ -439,6 +476,21 @@ Outcome Remote::prepare(const Command &command, const MainDataSnapshot &snapshot
         request.preflight = u"torrents/info?" + QString::fromLatin1(request.body);
     switch (action)
     {
+    case Action::ForceStart:
+    case Action::Sequential:
+    case Action::FirstLast:
+    {
+        // Stock only exposes toggles for download order. Never toggle an
+        // unknown or already matching value, or send an implicit batch.
+        if ((ids.size() != 1) || ((command.value != 0) && (command.value != 1)))
+            return Outcome::Invalid;
+        const auto before = transferOption(action, *command.targets.first().review);
+        if (!before || (*before == static_cast<bool>(command.value)))
+            return Outcome::Invalid;
+        if (action == Action::ForceStart)
+            request.body += command.value ? "&value=true" : "&value=false";
+        break;
+    }
     case Action::Rename:
         if ((ids.size() != 1) || !validName(command.text) || (command.text == command.targets.first().review->name))
             return Outcome::Invalid;
@@ -553,6 +605,12 @@ QStringList Remote::unconfirmedTargets(const Command &command, const Submission 
             const auto position = request.positions.value(target.id);
             switch (command.action)
             {
+            case Action::ForceStart:
+            case Action::Sequential:
+            case Action::FirstLast:
+                if (const auto current = TorrentReview::from(row); current && target.review && (current->addedOn == target.review->addedOn))
+                    confirmed = (transferOption(command.action, *current) == static_cast<bool>(command.value));
+                break;
             case Action::Rename:
                 confirmed = (row.name == command.text);
                 break;
