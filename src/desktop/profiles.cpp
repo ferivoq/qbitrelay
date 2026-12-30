@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <utility>
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -39,13 +40,35 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QSet>
+#include <QSettings>
 #include <QTimer>
+
+#include "management.h"
 
 using namespace Remote;
 using namespace Qt::Literals::StringLiterals;
 
 namespace
 {
+    constexpr int MAX_FOLDERS = 8;
+
+    QString folderKey(const ServerProfile &profile)
+    {
+        const QByteArray account = profile.endpoint.toEncoded() + '\0' + profile.username.toUtf8()
+                + (profile.authentication == Authentication::Anonymous ? "\1" : "\2")
+                + (profile.allowInsecureHttp ? "\1" : "\2");
+        return profile.id.toString(QUuid::Id128) + u'/'
+                + QString::fromLatin1(QCryptographicHash::hash(account, QCryptographicHash::Sha256).toHex());
+    }
+
+    void addFolder(QStringList &paths, const QString &path)
+    {
+        paths.removeAll(path);
+        paths.prepend(path);
+        if (paths.size() > MAX_FOLDERS)
+            paths.resize(MAX_FOLDERS);
+    }
+
     constexpr int MAX_PROFILES = 256;
     constexpr int MAX_BYTES = 1024 * 1024;
 
@@ -246,6 +269,7 @@ bool ProfileStore::remove(const QUuid &id)
 
 void ProfileStore::forget(const QUuid &id)
 {
+    clearFolders(id);
     m_secrets.forget(id);
     emit invalidated(id);
 }
@@ -253,6 +277,49 @@ void ProfileStore::forget(const QUuid &id)
 SecretProvider &ProfileStore::secrets() const
 {
     return m_secrets;
+}
+
+QStringList ProfileStore::recentFolders(const QUuid &id) const
+{
+    const auto profile = find(id);
+    if (!profile)
+        return {};
+    QStringList paths = m_recent.value(id);
+    const QSettings settings {QFileInfo(m_fileName).dir().filePath(u"folders.ini"_s), QSettings::IniFormat};
+    const auto saved = settings.value(folderKey(*profile)).toStringList();
+    for (const QString &path : saved)
+    {
+        if (paths.size() == MAX_FOLDERS)
+            break;
+        if (!paths.contains(path) && ServerPath {path}.valid())
+            paths.append(path);
+    }
+    return paths;
+}
+
+void ProfileStore::rememberFolder(const QUuid &id, const QString &path, const bool persist)
+{
+    const auto profile = find(id);
+    if (!profile || !ServerPath {path}.valid())
+        return;
+
+    addFolder(m_recent[id], path);
+    if (persist)
+    {
+        // Only persist paths the user explicitly chose to keep across launches.
+        QSettings settings {QFileInfo(m_fileName).dir().filePath(u"folders.ini"_s), QSettings::IniFormat};
+        const auto key = folderKey(*profile);
+        auto saved = settings.value(key).toStringList();
+        addFolder(saved, path);
+        settings.setValue(key, saved);
+    }
+}
+
+void ProfileStore::clearFolders(const QUuid &id)
+{
+    m_recent.remove(id);
+    QSettings settings {QFileInfo(m_fileName).dir().filePath(u"folders.ini"_s), QSettings::IniFormat};
+    settings.remove(id.toString(QUuid::Id128));
 }
 
 bool ProfileStore::write(const QList<ServerProfile> &profiles) const

@@ -1942,7 +1942,7 @@ void MainWindow::updateRemoteActions()
     };
     updateServer(m_ui->actionOpen, Action::UploadTorrent, tr("Choose a .torrent file to add to this server"));
     updateServer(m_ui->actionDownloadFromURL, Action::AddMagnet, tr("Add a magnet link to this server"));
-    updateServer(m_serverPreferences, Action::SetPreferences, tr("Edit the server's speed limits and queueing settings"));
+    updateServer(m_serverPreferences, Action::SetPreferences, tr("Edit downloads, connection limits, speed, BitTorrent and queueing settings on the server"));
     if (!Remote::isEnabled(Remote::Feature::Management))
         m_ui->actionDelete->setToolTip(tr("Torrent management is disabled for this launch."));
     m_ui->actionPauseSession->setEnabled(feed->canSubmit(Action::PauseSession));

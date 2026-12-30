@@ -43,8 +43,9 @@
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSpinBox>
-#include <QTabWidget>
+#include <QStackedWidget>
 #include <QVBoxLayout>
 
 #include "remotetransferfeed.h"
@@ -624,34 +625,85 @@ void RemoteControls::preferences(QWidget *parent, RemoteTransferFeed &feed)
     auto *connection = feed.connection();
     auto *dialog = managementDialog(parent, feed, actionName(Action::SetPreferences));
     dialog->setObjectName(u"remotePreferences"_s);
-    auto *form = new QFormLayout(dialog);
-    form->addRow(plainLabel(dialog, tr("Server — %1").arg(connection->serverLabel())));
-    auto *tabs = new QTabWidget(dialog);
-    tabs->setObjectName(u"serverLimitTabs"_s);
-    form->addRow(tabs);
-    const auto tab = [tabs](const QString &title, const QString &hint)
+    dialog->resize(720, 480);
+    auto *form = new QVBoxLayout(dialog);
+    form->addWidget(plainLabel(dialog, tr("Server — %1").arg(connection->serverLabel())));
+
+    // Follow the desktop options dialog's navigation without binding to local settings.
+    auto *body = new QHBoxLayout;
+    form->addLayout(body, 1);
+    auto *sections = new QListWidget(dialog);
+    sections->setObjectName(u"serverPreferenceSections"_s);
+    sections->setAccessibleName(tr("Server preferences"));
+    sections->setSpacing(4);
+    const int iconSize = dialog->fontMetrics().height() + 6;
+    sections->setIconSize({iconSize, iconSize});
+    body->addWidget(sections);
+    auto *pages = new QStackedWidget(dialog);
+    body->addWidget(pages, 1);
+    QObject::connect(sections, &QListWidget::currentRowChanged, pages, &QStackedWidget::setCurrentIndex);
+    const auto section = [sections, pages](const QString &title, const QString &icon, const QString &hint)
     {
-        auto *page = new QWidget(tabs);
-        tabs->addTab(page, title);
+        new QListWidgetItem(UIThemeManager::instance()->getIcon(icon), title, sections);
+        auto *scroll = new QScrollArea(pages);
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        pages->addWidget(scroll);
+        auto *page = new QWidget;
         auto *layout = new QFormLayout(page);
+        layout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        layout->setRowWrapPolicy(QFormLayout::WrapLongRows);
         layout->addRow(plainLabel(page, hint));
+        scroll->setWidget(page);
         return layout;
     };
-    auto *speed = tab(tr("Speed"), tr("These limits apply to the entire server. Use 0 for unlimited."));
-    auto *queue = tab(tr("Queueing"), tr("Changing the queue can start or stop transfers on this server."));
+    auto *downloads = section(tr("Downloads"), u"download"_s,
+            tr("Defaults for new torrents on this server. The add dialog can override them for one torrent."));
+    auto *network = section(tr("Connection"), u"network-connect"_s,
+            tr("Uncheck a limit for unlimited connections or slots. Changes also affect running transfers."));
+    auto *speed = section(tr("Speed"), u"speedometer"_s, tr("These limits apply to the entire server. Use 0 for unlimited."));
+    auto *torrent = section(tr("BitTorrent"), u"preferences-bittorrent"_s,
+            tr("Peer discovery can reveal the server’s address and torrent activity to other peers."));
+    auto *queue = section(tr("Queueing"), u"queued"_s,
+            tr("Changing the queue can start or stop transfers on this server."));
+    sections->setFixedWidth(sections->sizeHintForColumn(0) + (2 * iconSize));
+    sections->setCurrentRow(0);
+
+    auto *savePath = new QLineEdit(dialog);
+    savePath->setObjectName(u"save_path"_s);
+    savePath->setReadOnly(true);
+    savePath->setPlaceholderText(tr("Unavailable"));
+    downloads->addRow(tr("Default save path (read only)"), savePath);
+
     using Remote::LimitUnit;
-    QMap<QString, QWidget *> fields;
-    const auto add = [&](QFormLayout *layout, const QString &key, const QString &label)
+    struct Editor
+    {
+        QWidget *widget;
+        QCheckBox *limit;
+        int suggestion;
+    };
+    QMap<QString, Editor> fields;
+    const auto add = [&](QFormLayout *layout, const QString &key, const QString &label, const int suggestion = 0)
     {
         const auto field = std::ranges::find(Remote::limitFields(), key, &Remote::LimitField::key);
         Q_ASSERT(field != Remote::limitFields().cend());
         QWidget *widget = nullptr;
+        QCheckBox *limit = nullptr;
         if (field->unit == LimitUnit::Toggle)
         {
             auto *toggle = new QCheckBox(label, dialog);
             toggle->setCheckState(Qt::PartiallyChecked);
             layout->addRow(toggle);
             widget = toggle;
+        }
+        else if (field->unit == LimitUnit::ContentLayout)
+        {
+            auto *layoutChoice = new QComboBox(dialog);
+            layoutChoice->setPlaceholderText(tr("Unavailable"));
+            layoutChoice->addItems({tr("Original"), tr("Create subfolder"), tr("Do not create subfolder")});
+            layoutChoice->setCurrentIndex(-1);
+            layout->addRow(label, layoutChoice);
+            widget = layoutChoice;
         }
         else
         {
@@ -663,13 +715,32 @@ void RemoteControls::preferences(QWidget *parent, RemoteTransferFeed &feed)
                 spin->setSuffix(tr(" KiB/s"));
             else if (field->unit == LimitUnit::Seconds)
                 spin->setSuffix(tr(" s"));
-            layout->addRow(label, spin);
+            if (field->unit == LimitUnit::Connections)
+            {
+                limit = new QCheckBox(label, dialog);
+                limit->setObjectName(key + u"_enabled"_s);
+                limit->setEnabled(false);
+                limit->setCheckState(Qt::PartiallyChecked);
+                spin->setAccessibleName(label);
+                layout->addRow(limit, spin);
+            }
+            else
+                layout->addRow(label, spin);
             widget = spin;
         }
         widget->setObjectName(key);
         widget->setEnabled(false);
-        fields.insert(key, widget);
+        fields.insert(key, {widget, limit, suggestion});
     };
+    add(downloads, u"torrent_content_layout"_s, tr("Content layout"));
+    add(downloads, u"auto_tmm_enabled"_s, tr("Use automatic torrent management by default"));
+    add(downloads, u"add_stopped_enabled"_s, tr("Add torrents in the stopped state"));
+    add(downloads, u"add_to_top_of_queue"_s, tr("Add to top of queue"));
+    add(downloads, u"preallocate_all"_s, tr("Preallocate disk space for all files"));
+    add(network, u"max_connec"_s, tr("Global maximum number of connections"), 500);
+    add(network, u"max_connec_per_torrent"_s, tr("Maximum connections per torrent"), 100);
+    add(network, u"max_uploads"_s, tr("Global maximum number of upload slots"), 8);
+    add(network, u"max_uploads_per_torrent"_s, tr("Maximum upload slots per torrent"), 4);
     add(speed, u"dl_limit"_s, tr("Download"));
     add(speed, u"up_limit"_s, tr("Upload"));
     add(speed, u"alt_dl_limit"_s, tr("Alternative download"));
@@ -677,6 +748,10 @@ void RemoteControls::preferences(QWidget *parent, RemoteTransferFeed &feed)
     add(speed, u"limit_utp_rate"_s, tr("Apply limits to µTP connections"));
     add(speed, u"limit_tcp_overhead"_s, tr("Include transport overhead in limits"));
     add(speed, u"limit_lan_peers"_s, tr("Apply limits to peers on the server’s LAN"));
+    add(torrent, u"dht"_s, tr("Enable DHT to find more peers"));
+    add(torrent, u"pex"_s, tr("Enable Peer Exchange (PeX) to find more peers"));
+    add(torrent, u"lsd"_s, tr("Enable Local Peer Discovery on the server’s network"));
+    add(torrent, u"max_active_checking_torrents"_s, tr("Maximum active checking torrents"));
     add(queue, u"queueing_enabled"_s, tr("Enable torrent queueing"));
     add(queue, u"max_active_downloads"_s, tr("Maximum active downloads"));
     add(queue, u"max_active_uploads"_s, tr("Maximum active uploads"));
@@ -686,9 +761,9 @@ void RemoteControls::preferences(QWidget *parent, RemoteTransferFeed &feed)
     add(queue, u"slow_torrent_ul_rate_threshold"_s, tr("Slow upload threshold"));
     add(queue, u"slow_torrent_inactive_timer"_s, tr("Inactivity timer"));
     auto *status = plainLabel(dialog, tr("Reading server settings…"));
-    form->addRow(status);
+    form->addWidget(status);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, dialog);
-    form->addRow(buttons);
+    form->addWidget(buttons);
     auto *save = buttons->button(QDialogButtonBox::Save);
     save->setEnabled(false);
     save->setText(tr("Save on server"));
@@ -704,7 +779,9 @@ void RemoteControls::preferences(QWidget *parent, RemoteTransferFeed &feed)
     {
         if (request != id)
             return;
-        if (!result.available)
+        savePath->setText(result.savePath);
+        savePath->setCursorPosition(0);
+        if (result.limits.isEmpty())
         {
             status->setText(tr("Could not read editable settings. Reopen to try again."));
             return;
@@ -717,9 +794,21 @@ void RemoteControls::preferences(QWidget *parent, RemoteTransferFeed &feed)
                 const auto key = field.key.toString();
                 if (!baseline.contains(key))
                     continue;
-                auto *widget = fields.value(key);
-                const int value = (field.unit == LimitUnit::Toggle) ? static_cast<QCheckBox *>(widget)->isChecked()
-                        : static_cast<QSpinBox *>(widget)->value() * ((field.unit == LimitUnit::Bytes) ? 1024 : 1);
+                const auto editor = fields.value(key);
+                auto *widget = editor.widget;
+                int value = 0;
+                if (field.unit == LimitUnit::Toggle)
+                    value = static_cast<QCheckBox *>(widget)->isChecked();
+                else if (field.unit == LimitUnit::ContentLayout)
+                    value = static_cast<QComboBox *>(widget)->currentIndex();
+                else
+                {
+                    value = static_cast<QSpinBox *>(widget)->value();
+                    if (field.unit == LimitUnit::Bytes)
+                        value *= 1024;
+                    else if (editor.limit && !editor.limit->isChecked())
+                        value = -1;
+                }
                 if (value != baseline.value(key))
                     patch.changes.insert(key, value);
             }
@@ -738,7 +827,8 @@ void RemoteControls::preferences(QWidget *parent, RemoteTransferFeed &feed)
             const auto it = result.limits.constFind(key);
             if (it == result.limits.cend())
                 continue;
-            auto *widget = fields.value(key);
+            const auto editor = fields.value(key);
+            auto *widget = editor.widget;
             if (field.unit == LimitUnit::Toggle)
             {
                 auto *toggle = static_cast<QCheckBox *>(widget);
@@ -746,23 +836,45 @@ void RemoteControls::preferences(QWidget *parent, RemoteTransferFeed &feed)
                 toggle->setTristate(false);
                 QObject::connect(toggle, &QCheckBox::toggled, save, update);
             }
+            else if (field.unit == LimitUnit::ContentLayout)
+            {
+                auto *layoutChoice = static_cast<QComboBox *>(widget);
+                layoutChoice->setCurrentIndex(it.value());
+                QObject::connect(layoutChoice, &QComboBox::currentIndexChanged, save, update);
+            }
             else
             {
                 auto *spin = static_cast<QSpinBox *>(widget);
                 spin->setSpecialValueText((field.unit == LimitUnit::Count) ? tr("Unlimited") : QString());
                 spin->setMinimum(field.minimum);
-                spin->setValue(it.value() / ((field.unit == LimitUnit::Bytes) ? 1024 : 1));
+                if (field.unit == LimitUnit::Connections)
+                {
+                    auto *enabled = editor.limit;
+                    enabled->setTristate(false);
+                    enabled->setChecked(it.value() != -1);
+                    enabled->setEnabled(true);
+                    spin->setValue(enabled->isChecked() ? it.value() : editor.suggestion);
+                    QObject::connect(enabled, &QCheckBox::toggled, spin, &QSpinBox::setEnabled);
+                    QObject::connect(enabled, &QCheckBox::toggled, save, update);
+                }
+                else
+                    spin->setValue(it.value() / ((field.unit == LimitUnit::Bytes) ? 1024 : 1));
                 QObject::connect(spin, &QSpinBox::valueChanged, save, update);
             }
-            widget->setEnabled(true);
+            widget->setEnabled((field.unit != LimitUnit::Connections) || (it.value() != -1));
         }
         update();
-        QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [changes, &feed, dialog]
+        QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [changes, &feed, dialog, status, save]
         {
             Remote::Command command {Action::SetPreferences};
             command.limits = changes();
             if (feed.submit(command))
                 dialog->accept();
+            else
+            {
+                save->setEnabled(false);
+                status->setText(tr("Settings were not sent. Check the connection and reopen this window."));
+            }
         });
     });
     dialog->open();

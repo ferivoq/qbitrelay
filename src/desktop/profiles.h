@@ -32,6 +32,7 @@
 
 #include <QHash>
 #include <QObject>
+#include <QStringList>
 #include <QUrl>
 #include <QUuid>
 
@@ -108,6 +109,9 @@ namespace Remote
         bool remove(const QUuid &id);
         void forget(const QUuid &id);
         SecretProvider &secrets() const;
+        QStringList recentFolders(const QUuid &id) const;
+        void rememberFolder(const QUuid &id, const QString &path, bool persist);
+        void clearFolders(const QUuid &id);
 
     signals:
         void invalidated(const QUuid &id);
@@ -119,6 +123,7 @@ namespace Remote
         const QString m_fileName;
         SecretProvider &m_secrets;
         QList<ServerProfile> m_profiles;
+        QHash<QUuid, QStringList> m_recent;
         bool m_loaded = false;
     };
 }

@@ -40,6 +40,12 @@ using namespace Qt::Literals::StringLiterals;
 
 namespace
 {
+    const QStringList &contentLayouts()
+    {
+        static const QStringList layouts {u"Original"_s, u"Subfolder"_s, u"NoSubfolder"_s};
+        return layouts;
+    }
+
     bool drive(const QString &path)
     {
         return (path.size() >= 3) && (path[0].toUpper() >= u'A') && (path[0].toUpper() <= u'Z')
@@ -66,6 +72,15 @@ const QList<LimitField> &Remote::limitFields()
 {
     constexpr int maxRate = std::numeric_limits<int>::max() / 1024;
     static const QList<LimitField> fields {
+        {u"torrent_content_layout", LimitUnit::ContentLayout, 0, 2},
+        {u"auto_tmm_enabled", LimitUnit::Toggle, 0, 1},
+        {u"add_stopped_enabled", LimitUnit::Toggle, 0, 1},
+        {u"add_to_top_of_queue", LimitUnit::Toggle, 0, 1},
+        {u"preallocate_all", LimitUnit::Toggle, 0, 1},
+        {u"max_connec", LimitUnit::Connections, 2, 99999},
+        {u"max_connec_per_torrent", LimitUnit::Connections, 2, 99999},
+        {u"max_uploads", LimitUnit::Connections, 1, 99999},
+        {u"max_uploads_per_torrent", LimitUnit::Connections, 1, 99999},
         {u"dl_limit", LimitUnit::Bytes, 0, maxRate * 1024},
         {u"up_limit", LimitUnit::Bytes, 0, maxRate * 1024},
         {u"alt_dl_limit", LimitUnit::Bytes, 0, maxRate * 1024},
@@ -73,6 +88,10 @@ const QList<LimitField> &Remote::limitFields()
         {u"limit_utp_rate", LimitUnit::Toggle, 0, 1},
         {u"limit_tcp_overhead", LimitUnit::Toggle, 0, 1},
         {u"limit_lan_peers", LimitUnit::Toggle, 0, 1},
+        {u"dht", LimitUnit::Toggle, 0, 1},
+        {u"pex", LimitUnit::Toggle, 0, 1},
+        {u"lsd", LimitUnit::Toggle, 0, 1},
+        {u"max_active_checking_torrents", LimitUnit::Count, -1, 99999},
         {u"queueing_enabled", LimitUnit::Toggle, 0, 1},
         {u"max_active_downloads", LimitUnit::Count, -1, 99999},
         {u"max_active_uploads", LimitUnit::Count, -1, 99999},
@@ -87,6 +106,10 @@ const QList<LimitField> &Remote::limitFields()
 
 bool LimitField::accepts(const int value) const
 {
+    // A non-positive connection count is normalized to -1 by the server.
+    // Accept only its explicit unlimited sentinel and the desktop's positive range.
+    if ((unit == LimitUnit::Connections) && (value == -1))
+        return true;
     return (value >= minimum) && (value <= maximum) && ((unit != LimitUnit::Bytes) || ((value % 1024) == 0));
 }
 
@@ -170,7 +193,12 @@ QByteArray LimitChanges::form() const
         if ((field == limitFields().cend()) || (before == baseline.cend())
                 || !field->accepts(*before) || !field->accepts(it.value()) || (it.value() == *before))
             return {};
-        patch.insert(it.key(), (field->unit == LimitUnit::Toggle) ? QJsonValue(it.value() != 0) : QJsonValue(it.value()));
+        if (field->unit == LimitUnit::ContentLayout)
+            patch.insert(it.key(), contentLayouts().at(it.value()));
+        else if (field->unit == LimitUnit::Toggle)
+            patch.insert(it.key(), it.value() != 0);
+        else
+            patch.insert(it.key(), it.value());
     }
     return "json=" + QUrl::toPercentEncoding(QString::fromUtf8(QJsonDocument(patch).toJson(QJsonDocument::Compact)));
 }
@@ -193,10 +221,22 @@ Inspection Remote::inspectResponse(const Query query, const QByteArray &body, co
     {
         // app/preferences also includes private configuration. Only the allowlisted fields leave the worker.
         const auto object = document.object();
+        const ServerPath save {object.value(u"save_path").toString()};
+        if (save.valid())
+            result.savePath = save.text;
         for (const auto &field : limitFields())
         {
             const auto value = object.value(field.key);
-            if (field.unit == LimitUnit::Toggle)
+            if (field.unit == LimitUnit::ContentLayout)
+            {
+                const auto index = contentLayouts().indexOf(value.toString());
+                if (index >= 0)
+                {
+                    result.contentLayout = contentLayouts().at(index);
+                    result.limits.insert(field.key.toString(), static_cast<int>(index));
+                }
+            }
+            else if (field.unit == LimitUnit::Toggle)
             {
                 if (value.isBool())
                     result.limits.insert(field.key.toString(), value.toBool());
@@ -204,7 +244,7 @@ Inspection Remote::inspectResponse(const Query query, const QByteArray &body, co
             else if (field.accepts(value.toInt(-2)))
                 result.limits.insert(field.key.toString(), value.toInt());
         }
-        result.available = !result.limits.isEmpty();
+        result.available = !result.limits.isEmpty() || !result.savePath.isEmpty();
     }
     else if (parent.valid() && document.isArray())
     {

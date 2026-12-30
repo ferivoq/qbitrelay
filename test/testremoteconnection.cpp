@@ -257,6 +257,34 @@ private slots:
         QCOMPARE(ipv6.endpoint.path(), u"/"_s);
     }
 
+    void recentServerFolders()
+    {
+        Fixture f;
+        QVERIFY(f.init());
+        const auto id = f.profile.id;
+        f.profiles.rememberFolder(id, u"../outside"_s, true);
+        QVERIFY(f.profiles.recentFolders(id).isEmpty());
+        f.profiles.rememberFolder(id, u"/library"_s, true);
+        f.profiles.rememberFolder(id, u"/sample"_s, false);
+        f.profiles.rememberFolder(id, u"/sample"_s, false);
+        QCOMPARE(f.profiles.recentFolders(id), QStringList({u"/sample"_s, u"/library"_s}));
+        ProfileStore reopened {f.root.path(), f.secrets};
+        QVERIFY(reopened.load());
+        QCOMPARE(reopened.recentFolders(id), QStringList {u"/library"_s});
+        auto second = makeProfile(QUrl(u"https://example.invalid/another"_s));
+        QVERIFY(f.profiles.save(second));
+        QVERIFY(f.profiles.recentFolders(second.id).isEmpty());
+        for (int i = 0; i < 10; ++i)
+            f.profiles.rememberFolder(second.id, u"/temp/%1"_s.arg(i), true);
+        QCOMPARE(f.profiles.recentFolders(second.id).size(), 8);
+        f.profiles.clearFolders(second.id);
+        QVERIFY(f.profiles.recentFolders(second.id).isEmpty());
+        f.profile.endpoint.setPath(u"/new/"_s);
+        QVERIFY(f.profiles.save(f.profile));
+        QVERIFY(f.profiles.recentFolders(id).isEmpty());
+        QVERIFY(reopened.recentFolders(id).isEmpty());
+    }
+
     void profileStorage()
     {
         Fixture f;
@@ -1352,6 +1380,43 @@ private slots:
 
     void serverLimits()
     {
+        const auto defaults = inspectResponse(Query::Limits, R"({"save_path":"D:/Data/","torrent_content_layout":"Subfolder",)"
+                R"("auto_tmm_enabled":true,"add_stopped_enabled":false,"add_to_top_of_queue":true,"preallocate_all":true,)"
+                R"("max_connec":-1,"max_uploads":1,"dht":false,"pex":false,"lsd":false,"max_active_checking_torrents":1,)"
+                R"("listen_port":1234,"proxy_port":1234,"delete_torrent_content_files":true,"autorun_enabled":true})");
+        QVERIFY(defaults.available);
+        QCOMPARE(defaults.savePath, u"D:/Data/"_s);
+        QCOMPARE(defaults.contentLayout, u"Subfolder"_s);
+        QCOMPARE(defaults.limits.size(), 11);
+        const auto invalid = inspectResponse(Query::Limits, R"({"save_path":"/unsafe/../data","torrent_content_layout":"Invalid",)"
+                R"("max_connec":0,"max_connec_per_torrent":1,"max_uploads":0,"max_uploads_per_torrent":1.5,)"
+                R"("add_stopped_enabled":1,"auto_tmm_enabled":null,"max_active_checking_torrents":100000,"dht":"false"})");
+        QVERIFY(!invalid.available);
+        QVERIFY(invalid.savePath.isEmpty());
+        QVERIFY(invalid.contentLayout.isEmpty());
+        QVERIFY(invalid.limits.isEmpty());
+
+        LimitChanges settings {defaults.limits, {{u"torrent_content_layout"_s, 2}, {u"max_connec"_s, 300},
+                {u"max_uploads"_s, -1}, {u"preallocate_all"_s, 0}}};
+        const auto patch = QJsonDocument::fromJson(QByteArray::fromPercentEncoding(settings.form().sliced(5))).object();
+        QCOMPARE(patch.size(), 4);
+        QCOMPARE(patch.value(u"torrent_content_layout").toString(), u"NoSubfolder"_s);
+        QCOMPARE(patch.value(u"max_connec").toInt(), 300);
+        QCOMPARE(patch.value(u"max_uploads").toInt(), -1);
+        QCOMPARE(patch.value(u"preallocate_all"), QJsonValue(false));
+        auto current = defaults.limits;
+        current[u"dht"_s] = 1;
+        QVERIFY(settings.matches(current));
+        current[u"torrent_content_layout"_s] = 0;
+        QVERIFY(!settings.matches(current));
+        settings.changes[u"torrent_content_layout"_s] = 3;
+        QVERIFY(settings.form().isEmpty());
+        settings.changes = {{u"max_connec"_s, 0}};
+        QVERIFY(settings.form().isEmpty());
+        settings.baseline.insert(u"save_path"_s, 0);
+        settings.changes = {{u"save_path"_s, 1}};
+        QVERIFY(settings.form().isEmpty());
+
         const auto values = inspectResponse(Query::Limits, R"({"queueing_enabled":false,"max_active_downloads":-1,)"
                 R"("dont_count_slow_torrents":0,"max_active_uploads":true,"max_active_torrents":-2,)"
                 R"("slow_torrent_dl_rate_threshold":12,"slow_torrent_inactive_timer":86401,"web_ui_port":1024})");
@@ -2265,7 +2330,10 @@ private slots:
         QSignalSpy reads {&connection, &Connection::inspected};
         QVERIFY(!connection.inspect(Query::Limits).isNull());
         QTRY_COMPARE(reads.size(), 1);
-        auto limits = reads.takeFirst().at(1).value<Inspection>().limits;
+        const auto preferences = reads.takeFirst().at(1).value<Inspection>();
+        QVERIFY(ServerPath {preferences.savePath}.valid());
+        QVERIFY(!preferences.contentLayout.isEmpty());
+        auto limits = preferences.limits;
         QCOMPARE(limits.size(), limitFields().size());
         Command settingsChange {Action::SetPreferences};
         settingsChange.limits.baseline = limits;
@@ -2273,7 +2341,10 @@ private slots:
             {u"up_limit"_s, 123 * 1024}, {u"max_active_downloads"_s, -1},
             {u"slow_torrent_dl_rate_threshold"_s, 12}, {u"slow_torrent_inactive_timer"_s, 90},
             {u"dont_count_slow_torrents"_s, !limits.value(u"dont_count_slow_torrents"_s)},
-            {u"limit_lan_peers"_s, !limits.value(u"limit_lan_peers"_s)}
+            {u"limit_lan_peers"_s, !limits.value(u"limit_lan_peers"_s)},
+            {u"add_to_top_of_queue"_s, !limits.value(u"add_to_top_of_queue"_s)},
+            {u"max_connec"_s, 313},
+            {u"max_active_checking_torrents"_s, 2}
         };
         limits.insert(settingsChange.limits.changes);
         run(settingsChange);

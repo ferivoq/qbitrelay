@@ -67,7 +67,6 @@
 #include <QSplitter>
 #include <QTabBar>
 #include <QTableView>
-#include <QTabWidget>
 #include <QToolButton>
 #include <QItemSelectionModel>
 #include <QScopeGuard>
@@ -623,14 +622,15 @@ namespace
         QTRY_VERIFY(upload->isEnabled());
         QVERIFY(!save->isEnabled());
         QVERIFY(!editor->findChild<QSpinBox *>(u"alt_up_limit"_s)->isEnabled());
-        auto *limitTabs = editor->findChild<QTabWidget *>(u"serverLimitTabs"_s);
-        QVERIFY(limitTabs && (limitTabs->count() == 2));
+        auto *sections = editor->findChild<QListWidget *>(u"serverPreferenceSections"_s);
+        QVERIFY(sections && (sections->count() == 5));
+        QVERIFY(!editor->findChild<QCheckBox *>(u"preallocate_all"_s)->isEnabled());
         auto *queue = editor->findChild<QCheckBox *>(u"queueing_enabled"_s);
         auto *activeDownloads = editor->findChild<QSpinBox *>(u"max_active_downloads"_s);
         QVERIFY(queue && activeDownloads && queue->isEnabled() && !queue->isChecked());
         QCOMPARE(activeDownloads->value(), -1);
         upload->setValue(1);
-        limitTabs->setCurrentIndex(1);
+        sections->setCurrentRow(4);
         queue->click();
         activeDownloads->setValue(5);
         QVERIFY(save->isEnabled());

@@ -61,8 +61,17 @@ namespace Remote
         friend bool operator==(const TorrentReview &, const TorrentReview &) = default;
     };
 
-    // Values retain the API units. Boolean fields use 0/1 internally only.
-    enum class LimitUnit { Bytes, Toggle, Count, KiB, Seconds };
+    // Keep API units. Booleans and layout names use integer codes only inside the client.
+    enum class LimitUnit
+    {
+        Bytes,
+        Toggle,
+        Count,
+        KiB,
+        Seconds,
+        Connections,
+        ContentLayout
+    };
 
     struct LimitField
     {
@@ -92,6 +101,8 @@ namespace Remote
         bool available = false;
         Limits limits;
         QStringList directories;
+        QString savePath;
+        QString contentLayout;
     };
 
     Inspection inspectResponse(Query query, const QByteArray &body, const ServerPath &parent = {});
