@@ -945,7 +945,8 @@ private slots:
         {
             operations.clear();
             QVERIFY(connection.submit(committed, command));
-            QTRY_COMPARE_WITH_TIMEOUT(operations.size(), 2, 2000);
+            QVERIFY(operations.wait(2000));
+            QCOMPARE(operations.size(), 2);
             QCOMPARE(operations.last().first().value<CommandResult>().outcome, expected);
         };
         run({Action::QueueUp, {{first, 1}}}, Outcome::Invalid);
@@ -954,16 +955,24 @@ private slots:
         run({Action::AddMagnet, {}, 0, u"magnet:?xt=invalid"_s}, Outcome::Invalid);
         QCOMPARE(f.server.requests.size(), 4);
 
-        f.server.responses = {{204}, {200, R"({"rid":2,"torrents":{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{"state":"stalledDL"}}})"}};
+        // The confirmation poll schedules another read before the command times out.
+        // Drain it before installing the next script, even on a busy event loop.
+        f.server.responses = {{204}, {200, R"({"rid":2,"torrents":{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{"state":"stalledDL"}}})"},
+                {200, R"({"rid":3})"}};
         run({Action::Start, {{first, 1}, {second, 1}}}, Outcome::Partial);
+        QTRY_COMPARE(committed.sequence, 3);
+        QCOMPARE(f.server.requests.size(), 7);
+        QCOMPARE(f.server.requests.last().line, "GET /proxy/qbt/api/v2/sync/maindata?rid=2 HTTP/1.1");
         QCOMPARE(operations.last().first().value<CommandResult>().unconfirmed, QStringList {second});
         QCOMPARE(f.server.requests.at(4).body, "hashes=" + first.toLatin1() + "%7C" + second.toLatin1());
         QVERIFY(!connection.submit(initial, {Action::Stop, {{first, 1}}}));
 
         f.server.responses = {{202, R"({"success_count":0,"pending_count":1,"failure_count":0,"added_torrent_ids":[]})"},
-                {200, R"({"rid":3})"}};
+                {200, R"({"rid":4})"}, {200, R"({"rid":5})"}};
         run({Action::AddMagnet, {}, 0, u"magnet:?xt=urn:btih:"_s + QString(40, u'c')}, Outcome::Pending);
-        QCOMPARE(f.server.requests.size(), 8);
+        QTRY_COMPARE(committed.sequence, 5);
+        QCOMPARE(f.server.requests.size(), 10);
+        QCOMPARE(f.server.requests.last().line, "GET /proxy/qbt/api/v2/sync/maindata?rid=4 HTTP/1.1");
 
         // A 401 on a later read may start a fresh login. It cannot replay the lost write.
         f.server.responses = {{0}, {401}, LOGIN, API, APP, full};
@@ -971,7 +980,9 @@ private slots:
         connection.refresh();
         QTRY_VERIFY((committed.attempt != initial.attempt) && (connection.status().state == State::Ready));
         QVERIFY(!connection.controlsEnabled());
-        QCOMPARE(f.server.requests.size(), 14);
+        QCOMPARE(f.server.requests.size(), 16);
+        QCOMPARE(f.server.requests.at(10).line, "POST /proxy/qbt/api/v2/torrents/stop HTTP/1.1");
+        QCOMPARE(f.server.requests.at(11).line, "GET /proxy/qbt/api/v2/sync/maindata?rid=5 HTTP/1.1");
         int writes = 0;
         for (const auto &request : std::as_const(f.server.requests))
         {
@@ -1170,16 +1181,28 @@ private slots:
         QVERIFY(!supportsCommand(rename.action, QVersionNumber(2, 17), {}));
         connection.setControlsEnabled(true);
         QSignalSpy operations {&connection, &Connection::commandChanged};
+        QSignalSpy detail {&connection, &Connection::detailReceived};
         const auto run = [&](const Command &command, const QList<Response> &replies, const Outcome expected)
         {
             operations.clear();
             const auto first = f.server.requests.size();
+            const auto priorDetails = detail.size();
             if (!replies.isEmpty())
                 f.server.responses = replies;
             QVERIFY(connection.submit(committed, command));
-            QTRY_COMPARE(operations.size(), 2);
+            QVERIFY(operations.wait());
+            QCOMPARE(operations.size(), 2);
             QCOMPARE(operations.last().first().value<CommandResult>().outcome, expected);
+            // The first Files read confirms the rename. Its preceding sync already
+            // scheduled a follow-up poll, which also refreshes the selected files.
+            if (expected == Outcome::Confirmed)
+                QTRY_COMPARE(detail.size(), priorDetails + 2);
             QCOMPARE(f.server.requests.size(), first + replies.size());
+            if (expected == Outcome::Confirmed)
+            {
+                QVERIFY(f.server.requests.at(first + 5).line.startsWith("GET /proxy/qbt/api/v2/sync/maindata?rid="));
+                QCOMPARE(f.server.requests.at(first + 6).line, f.server.requests.at(first + 1).line);
+            }
             if (!replies.isEmpty())
                 QCOMPARE(f.server.requests.at(first).line, "GET /proxy/qbt/api/v2/torrents/info?hashes=" + id.toLatin1() + " HTTP/1.1");
             if (replies.size() > 1)
@@ -1195,7 +1218,6 @@ private slots:
             }
         };
         run(rename, {}, Outcome::Invalid);
-        QSignalSpy detail {&connection, &Connection::detailReceived};
         connection.selectDetail(id, Detail::Files);
         QTRY_COMPARE(detail.size(), 1);
         const auto firstFile = detail.first().first().value<DetailRows>().rows.first();
@@ -1228,7 +1250,8 @@ private slots:
         f.server.beforeReply = {};
         run(rename, {info, {200, files}, {0}}, Outcome::Unknown);
         const auto changed = QByteArray(files).replace("root/a", "root/new + name");
-        run(rename, {info, {200, files}, {204}, {200, R"({"rid":2})"}, {200, changed}}, Outcome::Confirmed);
+        run(rename, {info, {200, files}, {204}, {200, R"({"rid":2})"}, {200, changed},
+                {200, R"({"rid":3})"}, {200, changed}}, Outcome::Confirmed);
         run(rename, {}, Outcome::Invalid);
         rename.action = Action::RenameFolder;
         rename.serverPath = u"root"_s;
@@ -1237,7 +1260,8 @@ private slots:
         run(rename, {}, Outcome::Invalid);
         rename.text = u"renamed"_s;
         const auto moved = QByteArray(changed).replace("root/", "renamed/");
-        run(rename, {info, {200, changed}, {200}, {200, R"({"rid":3})"}, {200, moved}}, Outcome::Confirmed);
+        run(rename, {info, {200, changed}, {200}, {200, R"({"rid":4})"}, {200, moved},
+                {200, R"({"rid":5})"}, {200, moved}}, Outcome::Confirmed);
 
         QSignalSpy drained {&connection, &Connection::drained};
         connection.shutdown();
