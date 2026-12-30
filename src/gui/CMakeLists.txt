@@ -69,6 +69,7 @@ add_library(qbt_gui STATIC
     localtransferfeed.h
     remotetransferfeed.h
     remoteupload.h
+    remotebatch.h
     remotecontrols.h
     remotedetails.h
     remotefiletree.h
@@ -184,6 +185,7 @@ add_library(qbt_gui STATIC
     remotetransferfeed.cpp
     remoteupload.cpp
     remoteadd.cpp
+    remotebatch.cpp
     remotecontrols.cpp
     remotemanagement.cpp
     remotedetails.cpp

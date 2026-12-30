@@ -131,14 +131,12 @@ void RemoteControls::transferOptions(QMenu *menu, TransferListWidget &list, Remo
     auto *options = menu->addMenu(tr("Transfer options"));
     options->setObjectName(u"remoteTransferOptions"_s);
     options->setToolTipsVisible(true);
-    const auto frozen = (targets.size() == 1) ? feed.review(targets) : QList<Remote::Target> {};
+    const auto frozen = feed.review(targets);
     if (frozen.isEmpty() || !Remote::isEnabled(Remote::Feature::Management))
     {
         options->setEnabled(false);
         if (!Remote::isEnabled(Remote::Feature::Management))
             options->menuAction()->setToolTip(tr("Torrent management is disabled for this launch."));
-        else if (targets.size() != 1)
-            options->menuAction()->setToolTip(tr("Select exactly one torrent to change transfer options."));
         else
             options->menuAction()->setToolTip(tr("Wait for complete server paths and any moves to finish."));
         return;
@@ -146,6 +144,46 @@ void RemoteControls::transferOptions(QMenu *menu, TransferListWidget &list, Remo
 
     const auto add = [options, &list, &feed, targets, frozen](const Action action, const QString &name, const QString &hint)
     {
+        if (targets.size() > 1)
+        {
+            auto *group = options->addMenu(actionName(action));
+            group->setToolTipsVisible(true);
+            group->setObjectName(name);
+            group->menuAction()->setToolTip(hint);
+            for (const bool desired : {true, false})
+            {
+                QList<TransferTarget> affected;
+                QList<Remote::Target> changes;
+                for (qsizetype i = 0; i < frozen.size(); ++i)
+                {
+                    const auto value = Remote::transferOption(action, *frozen.at(i).review);
+                    if (!value)
+                    {
+                        group->setEnabled(false);
+                        group->menuAction()->setToolTip(tr("This option is missing for at least one selected torrent."));
+                        return;
+                    }
+                    if (*value != desired)
+                    {
+                        affected.append(targets.at(i));
+                        changes.append(frozen.at(i));
+                    }
+                }
+                const auto label = desired ? tr("Enable for %1") : tr("Disable for %1");
+                auto *item = group->addAction(label.arg(affected.size()));
+                item->setEnabled(!affected.isEmpty() && feed.canSubmit(action));
+                item->setToolTip(hint);
+                QObject::connect(item, &QAction::triggered, &feed, [&list, &feed, targets, frozen, action, desired, affected, changes]
+                {
+                    if ((list.selectedTargets() != targets) || (feed.review(targets) != frozen))
+                        return;
+                    Remote::Command change {action, changes, desired};
+                    change.reviewed = true;
+                    feed.submit(change, affected);
+                });
+            }
+            return;
+        }
         const auto current = Remote::transferOption(action, *frozen.first().review);
         auto *item = options->addAction(actionName(action));
         item->setObjectName(name);
@@ -206,7 +244,7 @@ void RemoteControls::menu(TransferListWidget &list, RemoteTransferFeed &feed)
         const auto title = actionName(action);
         auto *item = parent->addAction(title, &feed, [&list, &feed, targets, action, title]
         {
-            if (!feed.canSubmit(action))
+            if (!feed.canSubmit(action) || (list.selectedTargets() != targets))
                 return;
             if (Remote::needsReview(action))
                 review(list, feed, targets, action);
@@ -248,6 +286,19 @@ void RemoteControls::menu(TransferListWidget &list, RemoteTransferFeed &feed)
                 feed.submit({action}, targets);
         });
         item->setEnabled(feed.canSubmit(action));
+        // These shortcuts already belong to the list. Only show their labels here.
+        const auto showKey = [item, title](const QKeySequence &key)
+        {
+            item->setText(title + u'\t' + key.toString(QKeySequence::NativeText));
+        };
+        switch (action)
+        {
+        case Action::Start: showKey(Qt::CTRL | Qt::Key_S); break;
+        case Action::Stop: showKey(Qt::CTRL | Qt::Key_P); break;
+        case Action::Recheck: showKey(Qt::CTRL | Qt::Key_R); break;
+        case Action::Rename: showKey(Qt::Key_F2); break;
+        default: break;
+        }
         if (Remote::isRateAction(action))
         {
             const auto rates = feed.rates(action, targets);

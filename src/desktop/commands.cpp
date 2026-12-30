@@ -201,7 +201,7 @@ namespace
         if (options.firstLast)
             fields.append({"firstLastPiecePrio", u"true"_s});
         if (options.top)
-            fields.append({"addToTopOfQueue", u"true"_s});
+            fields.append({"addToTopOfQueue", *options.top ? u"true"_s : u"false"_s});
 
         if (selective)
         {
@@ -480,13 +480,16 @@ Outcome Remote::prepare(const Command &command, const MainDataSnapshot &snapshot
     case Action::Sequential:
     case Action::FirstLast:
     {
-        // Stock only exposes toggles for download order. Never toggle an
-        // unknown or already matching value, or send an implicit batch.
-        if ((ids.size() != 1) || ((command.value != 0) && (command.value != 1)))
+        // Stock exposes toggles for download order. Every included target
+        // must have a known, opposite value, both here and at preflight.
+        if ((command.value != 0) && (command.value != 1))
             return Outcome::Invalid;
-        const auto before = transferOption(action, *command.targets.first().review);
-        if (!before || (*before == static_cast<bool>(command.value)))
-            return Outcome::Invalid;
+        for (const auto &target : command.targets)
+        {
+            const auto before = transferOption(action, *target.review);
+            if (!before || (*before == static_cast<bool>(command.value)))
+                return Outcome::Invalid;
+        }
         if (action == Action::ForceStart)
             request.body += command.value ? "&value=true" : "&value=false";
         break;

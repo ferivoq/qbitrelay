@@ -230,10 +230,33 @@ void RemoteTransferFeed::bind(Remote::Connection *connection, const Remote::Sync
     if (m_connection && (m_connection != connection))
     {
         m_connection->invalidateReview();
+        m_defaultAge.invalidate();
         emit retired();
     }
     m_connection = connection;
     m_token = token;
+}
+
+void RemoteTransferFeed::requestAddDefaults()
+{
+    if (!m_connection || !m_connection->controlsEnabled())
+        return;
+    if (m_defaultAge.isValid() && !m_defaultAge.hasExpired(60000))
+    {
+        emit addDefaultsReady(m_addDefaults);
+        return;
+    }
+    const auto id = m_connection->inspect(Remote::Query::Limits);
+    if (id.isNull())
+        return;
+    connect(m_connection, &Remote::Connection::inspected, this, [this, id](const QUuid &request, const Remote::Inspection &defaults)
+    {
+        if ((id != request) || !defaults.available)
+            return;
+        m_addDefaults = defaults;
+        m_defaultAge.start();
+        emit addDefaultsReady(m_addDefaults);
+    }, Qt::SingleShotConnection);
 }
 
 bool RemoteTransferFeed::supports(const TransferAction action) const
@@ -304,6 +327,8 @@ bool RemoteTransferFeed::submit(Remote::Command command, const QList<TransferTar
 {
     if (!canSubmit(command.action) || m_pending.rid)
         return false;
+    if (command.action == Remote::Action::SetPreferences)
+        m_defaultAge.invalidate();
     if (Remote::needsReview(command.action))
         return !command.targets.isEmpty() && (command.targets == review(targets)) && m_connection->submit(m_token, command);
     if (!command.targets.isEmpty())

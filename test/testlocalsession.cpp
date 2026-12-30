@@ -544,6 +544,7 @@ namespace
         QVERIFY(!history->isVisible());
         QTRY_COMPARE(a.requests.size(), controlsIndex + 5);
         QVERIFY(a.requests.last().line.startsWith("GET /prefix/api/v2/torrents/properties?"));
+        a.responses.prepend({200, R"({"save_path":"/downloads","auto_tmm_enabled":true,"torrent_content_layout":"Subfolder","add_stopped_enabled":false})"});
         panel.addRemote(false);
         auto *input = panel.findChild<QLineEdit *>(u"remoteSource"_s);
         QVERIFY(input);
@@ -556,6 +557,11 @@ namespace
         auto *mode = add->findChild<QComboBox *>(u"remoteManagementMode"_s);
         auto *submit = add->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
         QVERIFY(path && browse && mode && (mode->currentIndex() == 0));
+        QTRY_COMPARE(path->placeholderText(), u"/downloads"_s);
+        QVERIFY(path->text().isEmpty() && mode->currentText().contains(u"Automatic"));
+        auto *contentLayout = add->findChild<QComboBox *>(u"remoteLayout"_s);
+        QVERIFY(contentLayout && contentLayout->currentText().contains(u"subfolder"));
+        QVERIFY(!add->findChild<QCheckBox *>(u"remoteStartTorrent"_s)->isChecked());
         input->setText(QString(40, u'c'));
         QVERIFY(submit->isEnabled());
         mode->setCurrentIndex(1);
@@ -575,7 +581,7 @@ namespace
         QVERIFY(a.requests.last().line.startsWith("GET /prefix/api/v2/app/getDirectoryContent?mode=dirs&dirPath="));
         a.responses.prepend({200, "[]"});
         directories->itemActivated(directories->item(0));
-        QTRY_COMPARE(a.requests.size(), controlsIndex + 7);
+        QTRY_COMPARE(a.requests.size(), controlsIndex + 8);
         auto *select = folderPicker->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
         QTRY_VERIFY(select->isEnabled());
         QVERIFY(path->text().isEmpty());
@@ -585,7 +591,7 @@ namespace
         QTRY_VERIFY(!directories);
         a.responses.prepend({200, "[]"});
         browse->click();
-        QTRY_COMPARE(a.requests.size(), controlsIndex + 8);
+        QTRY_COMPARE(a.requests.size(), controlsIndex + 9);
         folderPicker = add->findChild<QDialog *>(u"serverFolderPicker"_s);
         QVERIFY(folderPicker);
         folderPicker->findChild<QLineEdit *>(u"serverFolderPath"_s)->setText(u"/other"_s);
@@ -826,7 +832,8 @@ namespace
         file.close();
         const auto descriptor = TorrentDescriptor::load(metadata);
         QVERIFY(descriptor);
-        a.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("Upload")}, {409}};
+        a.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("Upload")},
+                {200, "{}"}, {200, R"({"save_path":"/preview"})"}, {409}};
         const auto previousRequests = a.requests.size();
         AddNewTorrentDialog picker(descriptor.value(), {}, nullptr);
         picker.setDestinations(&panel, file.fileName());
@@ -841,12 +848,22 @@ namespace
         QVERIFY(picker.isVisible() && localAdds.isEmpty());
         QTRY_VERIFY(panel.uploadFeed(destination->currentData().toUuid()));
         QVERIFY(!controls->isChecked());
-        QVERIFY(a.requests.size() >= previousRequests + 3);
+        // Resolve the initial selection read before the fixture serves the add dialog settings.
+        panel.remoteList()->selectAll();
+        QTRY_COMPARE(a.requests.size(), previousRequests + 4);
+        QVERIFY(a.requests.last().line.startsWith("GET /prefix/api/v2/torrents/properties?hash="));
         QVERIFY(!picker.findChild<QLineEdit *>(u"remoteSource"_s));
         controls->click();
         auto *source = picker.findChild<QLineEdit *>(u"remoteSource"_s);
         QVERIFY(source && source->isReadOnly() && source->isVisible());
         QCOMPARE(source->text(), file.fileName());
+        auto *manualFolder = picker.findChild<QLineEdit *>(u"serverPath"_s);
+        QVERIFY(manualFolder);
+        manualFolder->setText(u"/chosen"_s);
+        QTRY_COMPARE(manualFolder->property("defaultFolder").toString(), u"/preview"_s);
+        QCOMPARE(a.requests.size(), previousRequests + 5);
+        QCOMPARE(a.requests.last().line, "GET /prefix/api/v2/app/preferences HTTP/1.1");
+        QCOMPARE(manualFolder->text(), u"/chosen"_s);
         auto *preview = picker.findChild<QTreeView *>(u"uploadFiles"_s);
         QVERIFY(preview);
         QTRY_COMPARE(preview->model()->rowCount(), 1);
@@ -890,6 +907,10 @@ namespace
         QVERIFY(picker.isVisible() && !picker.findChild<QLineEdit *>(u"remoteSource"_s));
         destination->setCurrentIndex(1);
         QCOMPARE(remoteChoice.size(), 2);
+        manualFolder = picker.findChild<QLineEdit *>(u"serverPath"_s);
+        QVERIFY(manualFolder && manualFolder->text().isEmpty());
+        QCOMPARE(manualFolder->placeholderText(), u"/preview"_s);
+        manualFolder->setText(u"/chosen"_s);
         auto *rename = picker.findChild<QLineEdit *>(u"remoteName"_s);
         QVERIFY(rename);
         rename->setText(u"Custom name"_s);
@@ -910,6 +931,7 @@ namespace
         };
         QTRY_VERIFY(!uploadRequest().isEmpty());
         QVERIFY(uploadRequest().contains("Custom name"));
+        QVERIFY(uploadRequest().contains("/chosen"));
         QVERIFY(uploadRequest().contains(metadata));
         QVERIFY(!uploadRequest().contains("external.torrent"));
         QVERIFY(!picker.isVisible() && localAdds.isEmpty() && file.exists());
@@ -939,6 +961,9 @@ namespace
         QVERIFY(!link.findChild<RemoteUpload *>());
         auto *linkForm = link.findChild<QDialog *>(u"remoteAddTorrent"_s);
         QVERIFY(linkForm && !linkForm->findChild<QCheckBox *>(u"remoteStartTorrent"_s)->isChecked());
+        auto *recentFolders = linkForm->findChild<QMenu *>(u"recentServerFolders"_s);
+        QVERIFY(recentFolders && (recentFolders->actions().first()->text() == u"/chosen"));
+        QVERIFY(linkForm->findChild<QLineEdit *>(u"serverPath"_s)->text().isEmpty());
         const auto beforeLink = a.requests.size();
         a.responses.prepend({409});
         linkForm->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
@@ -950,7 +975,7 @@ namespace
         QVERIFY(!link.isVisible() && localLinks.isEmpty());
         QVERIFY(!Session::instance()->isKnownTorrent(parsed.value().infoHash()));
 
-        // Pasting one bare hash opens a review. URLs, lists and cancellation send nothing.
+        // Pasting one bare hash opens a review. HTTP URLs, repeated sources and cancellation send nothing.
         auto *uploadFeed = panel.uploadFeed(linkTarget->currentData().toUuid());
         QVERIFY(uploadFeed);
         QWidget pasteParent;
@@ -992,6 +1017,110 @@ namespace
         dropReview->reject();
         QVERIFY(file.exists());
         QCOMPARE(a.requests.size(), beforeLink + 1);
+
+        QVERIFY(!RemoteControls::chooseBatch(&panel, {file.fileName(), u"https://example.invalid/files.torrent"_s}));
+        const QPointer<QDialog> externalBatch = RemoteControls::chooseBatch(&panel, {file.fileName(), magnet});
+        QVERIFY(externalBatch);
+        QSignalSpy localBatch(externalBatch, &QDialog::accepted);
+        externalBatch->open();
+        auto *batchTarget = externalBatch->findChild<QComboBox *>(u"addDestination"_s);
+        QVERIFY(batchTarget && (batchTarget->currentIndex() == 0));
+        batchTarget->setCurrentIndex(1);
+        QVERIFY(externalBatch->findChild<QTreeView *>(u"batchTorrents"_s));
+        batchTarget->setCurrentIndex(0);
+        QVERIFY(!externalBatch->findChild<QTreeView *>(u"batchTorrents"_s));
+        externalBatch->reject();
+        QTRY_VERIFY(!externalBatch);
+        QVERIFY(localBatch.isEmpty() && file.exists());
+        QCOMPARE(a.requests.size(), beforeLink + 1);
+
+        // A mixed batch reviews each source, keeps a duplicate out, and stops on an uncertain POST.
+        QWidget batchParent;
+        const auto alsoFile = external.filePath(u"duplicate.torrent"_s);
+        QVERIFY(QFile::copy(file.fileName(), alsoFile));
+        const auto another = u"magnet:?xt=urn:btih:"_s + QString(40, u'd');
+        drop.setUrls({url, QUrl(u"https://example.invalid/file.torrent"_s)});
+        QVERIFY(!RemoteControls::reviewInput(&batchParent, *uploadFeed, drop, true));
+        QStringList oversized;
+        for (int i = 0; i <= Remote::Command::MAX_TARGETS; ++i)
+            oversized << QString::number(1 + i).rightJustified(40, u'0');
+        paste.setText(oversized.join(u'\n'));
+        QVERIFY(!RemoteControls::reviewInput(&batchParent, *uploadFeed, paste, true));
+        drop.setUrls({url, QUrl::fromLocalFile(alsoFile), QUrl(magnet), QUrl(another)});
+        QVERIFY(RemoteControls::reviewInput(&batchParent, *uploadFeed, drop, false));
+        QVERIFY(!batchParent.findChild<QDialog *>());
+        QVERIFY(RemoteControls::reviewInput(&batchParent, *uploadFeed, drop, true));
+        const QPointer<QDialog> batchDialog = batchParent.findChild<QDialog *>(u"remoteAddTorrent"_s);
+        QVERIFY(batchDialog && batchDialog->isVisible());
+        auto *batch = batchDialog->findChild<QTreeView *>(u"batchTorrents"_s);
+        auto *summary = batchDialog->findChild<QLabel *>(u"batchSummary"_s);
+        auto *batchSend = batchDialog->findChild<QDialogButtonBox *>(u"remoteAddButtons"_s)->button(QDialogButtonBox::Ok);
+        QVERIFY(batch && summary && !batchDialog->findChild<QLineEdit *>(u"remoteName"_s)->isVisible());
+        QTRY_VERIFY(batchSend->isEnabled());
+        QCOMPARE(batch->model()->rowCount(), 4);
+        QCOMPARE(batch->model()->index(1, 2).data().toString(), u"Duplicate"_s);
+        QCOMPARE(batch->model()->index(2, 0).data().toString(), u"Sample"_s);
+        QVERIFY(!batch->model()->index(2, 0).data(Qt::ToolTipRole).toString().contains(u"tracker.invalid"));
+        QVERIFY(summary->text().contains(u"3 of 4"));
+        QVERIFY(batch->model()->setData(batch->model()->index(3, 0), Qt::Unchecked, Qt::CheckStateRole));
+        QVERIFY(summary->text().contains(u"2 of 4"));
+        QVERIFY(batch->model()->setData(batch->model()->index(3, 0), Qt::Checked, Qt::CheckStateRole));
+        batchDialog->findChild<QLineEdit *>(u"remoteTags"_s)->setText(u"batch"_s);
+        const auto batchStart = a.requests.size();
+        QCOMPARE(batchStart, beforeLink + 1);
+        const auto success = [](const QByteArray &id)
+        {
+            return "{\"success_count\":1,\"failure_count\":0,\"pending_count\":0,\"added_torrent_ids\":[\"" + id + "\"]}";
+        };
+        const auto delivered = [](const QByteArray &id, const int rid)
+        {
+            return "{\"rid\":" + QByteArray::number(rid) + ",\"torrents\":{\"" + id + "\":{\"name\":\"new\",\"state\":\"stoppedDL\"}}}";
+        };
+        const auto addedId = descriptor.value().infoHash().toTorrentID().toString().toLatin1();
+        a.responses = {{200, success(addedId)}, {200, delivered(addedId, 18)}, {500}};
+        batchSend->click();
+        QVERIFY(!batchSend->isEnabled());
+        QTRY_VERIFY(summary->text().contains(u"unknown"));
+        QCOMPARE(batch->model()->index(0, 2).data().toString(), u"Added"_s);
+        QCOMPARE(batch->model()->index(3, 2).data().toString(), u"Not sent"_s);
+        QCOMPARE(a.requests.size(), batchStart + 3);
+        QVERIFY(a.requests.at(batchStart).body.contains(metadata));
+        QVERIFY(a.requests.at(batchStart).body.contains("name=\"tags\"\r\n\r\nbatch"));
+        QVERIFY(a.requests.at(batchStart).body.contains("name=\"stopped\"\r\n\r\ntrue"));
+        QVERIFY(a.requests.at(batchStart + 1).line.startsWith("GET /prefix/api/v2/sync/maindata"));
+        QVERIFY(a.requests.last().body.contains(magnetId.toLatin1()));
+        QVERIFY(a.requests.last().body.contains("&stopped=true"));
+        QVERIFY(a.requests.last().body.contains("&tags=batch"));
+        batchDialog->reject();
+        QTRY_VERIFY(!batchDialog);
+
+        // Closing a running batch leaves an already sent request alone and cancels all remaining entries.
+        paste.setText(magnet + u"\r\n" + another);
+        QVERIFY(RemoteControls::reviewInput(&batchParent, *uploadFeed, paste, true));
+        const QPointer<QDialog> cancelBatch = batchParent.findChild<QDialog *>(u"remoteAddTorrent"_s);
+        QVERIFY(cancelBatch && cancelBatch->isVisible());
+        a.responses = {{200, success(magnetId.toLatin1()), {}, 75}, {200, delivered(magnetId.toLatin1(), 19)}};
+        auto *batchButtons = cancelBatch->findChild<QDialogButtonBox *>(u"remoteAddButtons"_s);
+        batchButtons->button(QDialogButtonBox::Ok)->click();
+        batchButtons->button(QDialogButtonBox::Cancel)->click();
+        QTRY_VERIFY(history->actions().first()->text().contains(u"Confirmed"));
+        QCOMPARE(a.requests.size(), batchStart + 5);
+        QTRY_VERIFY(!cancelBatch);
+
+        // A fresh user request skips an existing ID locally, then submits the remaining ID exactly once.
+        QVERIFY(RemoteControls::reviewInput(&batchParent, *uploadFeed, paste, true));
+        auto *doneBatch = batchParent.findChild<QDialog *>(u"remoteAddTorrent"_s);
+        QVERIFY(doneBatch && doneBatch->isVisible());
+        const QByteArray lastId(40, 'd');
+        a.responses = {{200, success(lastId)}, {200, delivered(lastId, 20)}};
+        auto *doneButtons = doneBatch->findChild<QDialogButtonBox *>(u"remoteAddButtons"_s);
+        doneButtons->button(QDialogButtonBox::Ok)->click();
+        QTRY_VERIFY(doneBatch->findChild<QLabel *>(u"batchSummary"_s)->text().contains(u"1 added, 1 already"));
+        QCOMPARE(a.requests.size(), batchStart + 7);
+        QVERIFY(a.requests.at(batchStart + 5).body.contains(lastId));
+        doneButtons->button(QDialogButtonBox::Cancel)->click();
+        QVERIFY(file.exists() && QFile::exists(alsoFile));
+        QVERIFY(!Session::instance()->isKnownTorrent(parsed.value().infoHash()));
         selector->activated(0);
         QTRY_VERIFY(panel.findChildren<Remote::Connection *>().isEmpty());
         QVERIFY(local->isVisible() && torrent->isRunning());

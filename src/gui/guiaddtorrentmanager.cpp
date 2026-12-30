@@ -42,6 +42,7 @@
 #include "interfaces/iguiapplication.h"
 #include "mainwindow.h"
 #include "raisedmessagebox.h"
+#include "remotecontrols.h"
 #include "sessionpanel.h"
 #include "desktop/commands.h"
 
@@ -95,6 +96,28 @@ GUIAddTorrentManager::~GUIAddTorrentManager()
         // already deleted core components when deleting later
         delete dialog;
     }
+}
+
+void GUIAddTorrentManager::addTorrents(const QStringList &sources, const BitTorrent::AddTorrentParams &params, const AddTorrentOption option)
+{
+    const auto individually = [this, sources, params, option]
+    {
+        for (const auto &source : sources)
+            addTorrent(source, params, option);
+    };
+    const bool interactive = (option == AddTorrentOption::ShowDialog)
+            || ((option == AddTorrentOption::Default) && Preferences::instance()->isAddNewTorrentDialogEnabled());
+    if (interactive && (sources.size() > 1) && app()->mainWindow())
+    {
+        if (auto *dialog = RemoteControls::chooseBatch(app()->mainWindow()->sessionPanel(), sources))
+        {
+            // Only the explicit Local choice reaches the original per-torrent flow.
+            connect(dialog, &QDialog::accepted, this, individually);
+            dialog->open();
+            return;
+        }
+    }
+    individually();
 }
 
 bool GUIAddTorrentManager::addTorrent(const QString &source, const BitTorrent::AddTorrentParams &params, const AddTorrentOption option)

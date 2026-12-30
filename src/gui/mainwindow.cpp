@@ -1437,8 +1437,7 @@ void MainWindow::on_actionOpen_triggered()
     if (pathsList.isEmpty())
         return;
 
-    for (const QString &file : pathsList)
-        app()->addTorrentManager()->addTorrent(file);
+    app()->addTorrentManager()->addTorrents(pathsList);
 
     // Save last dir to remember it
     const Path topDir {pathsList.at(0)};

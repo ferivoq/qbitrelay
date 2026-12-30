@@ -137,6 +137,9 @@ namespace Remote
         // An empty ID cancels the visible selection and resets its peer cursor.
         void selectDetail(const QString &id = {}, Detail tab = Detail::General);
         QString serverLabel() const;
+        QStringList recentFolders() const { return m_profiles.recentFolders(m_status.profileId); }
+        void rememberFolder(const QString &path, bool persist) { m_profiles.rememberFolder(m_status.profileId, path, persist); }
+        void clearFolders() { m_profiles.clearFolders(m_status.profileId); }
         void setControlsEnabled(bool enabled);
         bool controlsEnabled() const { return static_cast<bool>(m_permission); }
         bool commandPending() const { return !m_commandId.isNull(); }

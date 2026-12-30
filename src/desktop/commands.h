@@ -73,7 +73,7 @@ namespace Remote
         bool automatic = false;
         bool sequential = false;
         bool firstLast = false;
-        bool top = false;
+        std::optional<bool> top {};
         QString previewId {};
         QByteArray fingerprint {};
         QList<int> priorities {};

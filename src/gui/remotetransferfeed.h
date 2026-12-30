@@ -27,6 +27,8 @@
 
 #pragma once
 
+#include <QElapsedTimer>
+
 #include "desktop/connection.h"
 #include "transferfeed.h"
 
@@ -51,9 +53,12 @@ public:
     bool canSubmit(Remote::Action action) const;
     bool submit(Remote::Command command, const QList<TransferTarget> &targets = {});
     void apply(const Remote::MainDataUpdate &update);
+    void requestAddDefaults();
+
     const Remote::ServerState &statistics() const { return m_statistics; }
 
 signals:
+    void addDefaultsReady(const Remote::Inspection &defaults);
     void applied();
     void retired();
 
@@ -67,6 +72,8 @@ private:
 
     Remote::Connection *m_connection = nullptr;
     Remote::SyncToken m_token;
+    Remote::Inspection m_addDefaults;
+    QElapsedTimer m_defaultAge;
     QHash<QString, quint64> m_incarnations;
     QHash<QString, Remote::TorrentReview> m_reviews;
     Remote::MainDataUpdate m_pending;

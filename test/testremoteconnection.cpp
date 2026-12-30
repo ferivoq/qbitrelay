@@ -1106,9 +1106,11 @@ private slots:
         connection.setControlsEnabled(true);
         QSignalSpy operations {&connection, &Connection::commandChanged};
         const auto valid = QJsonDocument(QJsonArray {row}).toJson();
-        const QByteArray hashes = "hashes=" + id.toLatin1();
         const auto run = [&](const Command &command, const QList<Response> &replies, const Outcome expected)
         {
+            QByteArray hashes = "hashes=" + id.toLatin1();
+            if (command.targets.size() == 2)
+                hashes += "%7C" + other.toLatin1();
             operations.clear();
             const auto first = f.server.requests.size();
             f.server.responses = replies;
@@ -1126,8 +1128,14 @@ private slots:
             }
         };
         auto invalid = change;
-        invalid.targets.append(target(other));
+        invalid.targets.append(target(id));
         run(invalid, {}, Outcome::Invalid);
+        auto batch = change;
+        batch.targets.append(target(other));
+        auto conflicting = second;
+        conflicting.insert(key, true);
+        run(batch, {{200, QJsonDocument(QJsonArray {row, conflicting}).toJson()}}, Outcome::Conflict);
+        run(batch, {{200, QJsonDocument(QJsonArray {row, second}).toJson()}, {409}}, Outcome::Rejected);
         invalid = change;
         invalid.value = 0;
         run(invalid, {}, Outcome::Invalid);
@@ -1150,6 +1158,10 @@ private slots:
         const QJsonObject update {{u"rid"_s, 2}, {u"torrents"_s, QJsonObject {{id, QJsonObject {{key, true}}}}}};
         run(change, {{200, valid}, {204}, {200, QJsonDocument(update).toJson()}}, Outcome::Confirmed);
         run(change, {}, Outcome::Invalid);
+        batch.targets = {target(id), target(other)};
+        run(batch, {}, Outcome::Invalid);
+        batch.value = 0;
+        run(batch, {}, Outcome::Invalid);
         // A replacement with the same hash and flags cannot confirm this operation.
         ++snapshot.torrents[id].incarnation;
         QCOMPARE(unconfirmedTargets(change, {}, snapshot), QStringList {id});
