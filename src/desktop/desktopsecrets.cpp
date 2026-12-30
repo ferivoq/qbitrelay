@@ -84,7 +84,15 @@ bool DesktopSecrets::supportsKeychain()
 
 bool DesktopSecrets::saved(const ServerProfile &profile) const
 {
-    return m_options.value(slotName(profile.id) + u"/credential").toString().startsWith(account(profile) + u'-');
+    return profile.canRememberPassword()
+            && m_options.value(slotName(profile.id) + u"/credential").toString().startsWith(account(profile) + u'-');
+}
+
+DesktopSecrets::Storage DesktopSecrets::storage(const ServerProfile &profile) const
+{
+    if (saved(profile))
+        return Storage::Keychain;
+    return m_memory.contains(profile) ? Storage::Session : Storage::Once;
 }
 
 bool DesktopSecrets::controlsOnConnect(const ServerProfile &profile) const
@@ -179,8 +187,7 @@ void DesktopSecrets::remember(const ServerProfile &profile, const QString &passw
 
 void DesktopSecrets::lookup(const ServerProfile &profile, QObject *context, Callback callback)
 {
-    if ((profile.endpoint.scheme() != u"https") || (profile.authentication != Authentication::Password)
-            || !saved(profile))
+    if (!saved(profile))
         return m_memory.lookup(profile, context, std::move(callback));
 
 #ifdef QBITRELAY_KEYCHAIN

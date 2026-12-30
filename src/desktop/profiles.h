@@ -54,6 +54,7 @@ namespace Remote
         bool allowInsecureHttp = false;
 
         bool sameAccount(const ServerProfile &other) const;
+        bool canRememberPassword() const;
         bool normalize();
     };
 
@@ -80,6 +81,7 @@ namespace Remote
     {
     public:
         using SecretProvider::SecretProvider;
+        bool contains(const ServerProfile &profile) const;
         bool remember(ServerProfile profile, const QString &password);
         void lookup(const ServerProfile &profile, QObject *context, Callback callback) override;
         void forget(const QUuid &id) override;

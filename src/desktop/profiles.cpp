@@ -110,6 +110,13 @@ bool ServerProfile::sameAccount(const ServerProfile &other) const
             && (authentication == other.authentication) && (allowInsecureHttp == other.allowInsecureHttp);
 }
 
+bool ServerProfile::canRememberPassword() const
+{
+    // Even loopback HTTP needs explicit consent before a password can be reused.
+    return (authentication == Authentication::Password)
+            && (allowInsecureHttp ? (endpoint.scheme() == u"http") : (endpoint.scheme() == u"https"));
+}
+
 bool ServerProfile::normalize()
 {
     label = label.trimmed();
@@ -149,10 +156,15 @@ bool ServerProfile::normalize()
     return endpoint.isValid() && (endpoint.toEncoded().size() <= 2048);
 }
 
+bool MemorySecrets::contains(const ServerProfile &profile) const
+{
+    const auto it = m_entries.constFind(profile.id);
+    return (it != m_entries.cend()) && it->profile.sameAccount(profile);
+}
+
 bool MemorySecrets::remember(ServerProfile profile, const QString &password)
 {
-    if (!profile.normalize() || (profile.authentication != Authentication::Password)
-            || (profile.endpoint.scheme() != u"https") || password.isEmpty())
+    if (!profile.normalize() || !profile.canRememberPassword() || password.isEmpty())
         return false;
 
     m_entries.insert(profile.id, Entry {profile, password});

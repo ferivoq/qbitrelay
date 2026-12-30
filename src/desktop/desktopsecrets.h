@@ -45,6 +45,7 @@ namespace Remote
 
         static bool supportsKeychain();
         bool saved(const ServerProfile &profile) const;
+        Storage storage(const ServerProfile &profile) const;
         bool controlsOnConnect(const ServerProfile &profile) const;
         void setControlsOnConnect(const ServerProfile &profile, bool enabled);
         void clearControls(const QUuid &id);

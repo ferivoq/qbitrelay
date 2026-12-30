@@ -76,6 +76,19 @@ namespace
         return label;
     }
 
+    void setFormMessage(QLabel *label, const QString &text)
+    {
+        // QFormLayout can otherwise give a wrapped label only one line after a text change.
+        label->setMinimumSize(400, 0);
+        label->setText(text);
+        label->setMinimumHeight(label->heightForWidth(label->minimumWidth()));
+    }
+
+    QString httpWarning()
+    {
+        return SessionPanel::tr("HTTP sends passwords and transfer data without encryption. Use HTTPS when possible.");
+    }
+
     QComboBox *storageChoices(QWidget *parent)
     {
         auto *choice = new QComboBox(parent);
@@ -466,6 +479,9 @@ void SessionPanel::editProfile(ServerProfile profile)
     auto *form = new QFormLayout(&dialog);
     auto *name = new QLineEdit(profile.label, &dialog);
     auto *url = new QLineEdit(profile.endpoint.toString(QUrl::FullyEncoded), &dialog);
+    auto *http = new QCheckBox(tr("Allow unencrypted HTTP to this host"), &dialog);
+    http->setObjectName(u"allowInsecureHttp"_s);
+    http->setChecked(profile.allowInsecureHttp);
     auto *user = new QLineEdit(profile.username, &dialog);
     auto *password = new QLineEdit(&dialog);
     password->setEchoMode(QLineEdit::Password);
@@ -474,15 +490,15 @@ void SessionPanel::editProfile(ServerProfile profile)
     user->setObjectName(u"serverUser"_s);
     password->setObjectName(u"serverPassword"_s);
     auto *storage = storageChoices(&dialog);
-    const bool saved = m_secrets.saved(profile);
-    if (saved)
-        password->setPlaceholderText(tr("Leave empty to use the saved password"));
+    const auto previous = m_secrets.storage(profile);
+    if (static_cast<int>(previous) < storage->count())
+        storage->setCurrentIndex(static_cast<int>(previous));
+    auto *anonymous = new QCheckBox(tr("Connect without a password"), &dialog);
+    anonymous->setChecked(profile.authentication == Authentication::Anonymous);
     auto *controls = new QCheckBox(tr("Enable controls when I connect to this server"), &dialog);
     controls->setObjectName(u"controlsOnConnect"_s);
     controls->setChecked(m_secrets.controlsOnConnect(profile));
     controls->setEnabled(Remote::isEnabled(Feature::Controls));
-    auto *anonymous = new QCheckBox(tr("Connect without a password"), &dialog);
-    auto *http = new QCheckBox(tr("Allow unencrypted HTTP to this host"), &dialog);
     name->setPlaceholderText(tr("e.g. Home server"));
     url->setPlaceholderText(u"https://example.org/qbittorrent/"_s);
     name->setMaxLength(128);
@@ -490,93 +506,143 @@ void SessionPanel::editProfile(ServerProfile profile)
     user->setMaxLength(256);
     form->addRow(tr("Name"), name);
     form->addRow(tr("Web UI URL"), url);
+    form->addRow(http);
     form->addRow(tr("Username"), user);
     form->addRow(tr("Password"), password);
     form->addRow(tr("Remember"), storage);
     form->addRow(anonymous);
     form->addRow(controls);
-    form->addRow(http);
     auto *warning = plainLabel(&dialog);
-    dialog.setMinimumWidth(420);
-    const auto updateTransport = [url, warning, http, storage, anonymous, password, saved]
-    {
-        const bool unencrypted = url->text().trimmed().startsWith(u"http://", Qt::CaseInsensitive);
-        const bool secure = url->text().trimmed().startsWith(u"https://", Qt::CaseInsensitive);
-        password->setEnabled(!anonymous->isChecked());
-        storage->setEnabled(secure && !anonymous->isChecked() && (!saved || !password->text().isEmpty()));
-        if (!secure || anonymous->isChecked())
-            storage->setCurrentIndex(0);
-        else if (saved && password->text().isEmpty() && DesktopSecrets::supportsKeychain())
-            storage->setCurrentIndex(static_cast<int>(DesktopSecrets::Storage::Keychain));
-        http->setVisible(unencrypted);
-        warning->setText(unencrypted
-                ? tr("HTTP exposes credentials and transfer data. Use HTTPS to remember a password.")
-                : tr("Enter the base address of the server Web UI, including any proxy prefix."));
-    };
-    connect(url, &QLineEdit::textChanged, &dialog, updateTransport);
-    connect(password, &QLineEdit::textChanged, &dialog, updateTransport);
-    connect(anonymous, &QCheckBox::toggled, &dialog, updateTransport);
-    const auto resetConsent = [controls, password]
-    {
-        controls->setChecked(false);
-        password->clear();
-        password->setPlaceholderText({});
-    };
-    connect(url, &QLineEdit::textEdited, &dialog, resetConsent);
-    connect(user, &QLineEdit::textEdited, &dialog, resetConsent);
-    connect(anonymous, &QCheckBox::clicked, &dialog, resetConsent);
-    updateTransport();
+    warning->setObjectName(u"serverTransportHint"_s);
     form->addRow(warning);
-    connect(anonymous, &QCheckBox::toggled, user, &QWidget::setDisabled);
-    anonymous->setChecked(profile.authentication == Authentication::Anonymous);
-    http->setChecked(profile.allowInsecureHttp);
+    auto *error = plainLabel(&dialog);
+    error->hide();
+    form->addRow(error);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Save)->setText(tr("Save && connect"));
     QPushButton *saveOnly = nullptr;
     if (!profile.id.isNull())
     {
         saveOnly = buttons->addButton(tr("Save only"), QDialogButtonBox::ActionRole);
-        connect(password, &QLineEdit::textChanged, saveOnly, [saveOnly](const QString &value)
-        {
-            saveOnly->setEnabled(value.isEmpty());
-        });
+        saveOnly->setObjectName(u"saveServerOnly"_s);
+        saveOnly->setToolTip(tr("To save a new password, use Save & connect."));
     }
     form->addRow(buttons);
+
+    const auto resetConsent = [controls, password, storage]
+    {
+        controls->setChecked(false);
+        password->clear();
+        storage->setCurrentIndex(0);
+    };
+    connect(url, &QLineEdit::textEdited, &dialog, [http, resetConsent]
+    {
+        http->setChecked(false);
+        resetConsent();
+    });
+    connect(user, &QLineEdit::textEdited, &dialog, resetConsent);
+    connect(anonymous, &QCheckBox::clicked, &dialog, resetConsent);
+    const auto readProfile = [profile, name, url, anonymous, user, http]() -> ServerProfile
+    {
+        ServerProfile edited = profile;
+        edited.label = name->text().trimmed();
+        edited.endpoint = QUrl(url->text().trimmed(), QUrl::StrictMode);
+        edited.username = anonymous->isChecked() ? QString() : user->text();
+        edited.authentication = anonymous->isChecked() ? Authentication::Anonymous : Authentication::Password;
+        edited.allowInsecureHttp = http->isChecked() && (edited.endpoint.scheme() == u"http");
+        return edited;
+    };
+    const auto updateStorage = [storage, readProfile, profile, previous, password, saveOnly, error]
+    {
+        const auto selected = static_cast<DesktopSecrets::Storage>(storage->currentIndex());
+        const auto current = readProfile().sameAccount(profile) ? previous : DesktopSecrets::Storage::Once;
+        const bool unchanged = (selected == current) && (current != DesktopSecrets::Storage::Once);
+        QString hint;
+        if (unchanged)
+            hint = tr("Leave empty to use the saved password");
+        else if (selected != DesktopSecrets::Storage::Once)
+            hint = tr("Enter a password to remember it");
+        else if (current != DesktopSecrets::Storage::Once)
+            hint = tr("Use Save only to forget the password");
+        password->setPlaceholderText(hint);
+        if (saveOnly)
+            saveOnly->setEnabled(password->text().isEmpty() && (unchanged || (selected == DesktopSecrets::Storage::Once)));
+        error->hide();
+    };
+    const auto updateTransport = [readProfile, user, password, anonymous, storage, http, warning, updateStorage]
+    {
+        const auto edited = readProfile();
+        const bool unencrypted = (edited.endpoint.scheme() == u"http");
+        user->setEnabled(!anonymous->isChecked());
+        password->setEnabled(!anonymous->isChecked());
+        storage->setEnabled(edited.canRememberPassword());
+        if (!storage->isEnabled())
+            storage->setCurrentIndex(0);
+        http->setVisible(unencrypted);
+        if (!unencrypted)
+            setFormMessage(warning, tr("Enter the base address of the server Web UI, including any proxy prefix."));
+        else if (!http->isChecked() && !anonymous->isChecked())
+            setFormMessage(warning, tr("HTTP sends passwords and transfer data without encryption. To remember your password, use HTTPS or allow HTTP above."));
+        else
+            setFormMessage(warning, httpWarning());
+        updateStorage();
+    };
+    connect(url, &QLineEdit::textChanged, &dialog, updateTransport);
+    connect(anonymous, &QCheckBox::toggled, &dialog, updateTransport);
+    connect(http, &QCheckBox::toggled, &dialog, updateTransport);
+    connect(storage, &QComboBox::currentIndexChanged, &dialog, updateStorage);
+    connect(password, &QLineEdit::textChanged, &dialog, updateStorage);
+    connect(user, &QLineEdit::textChanged, &dialog, updateStorage);
+    connect(name, &QLineEdit::textChanged, error, &QWidget::hide);
+    updateTransport();
+
+    // Resetting the selector during a URL edit must never erase a saved credential.
+    bool forgetPassword = false;
+    connect(storage, &QComboBox::activated, &dialog, [&forgetPassword](const int index)
+    {
+        forgetPassword = (index == static_cast<int>(DesktopSecrets::Storage::Once));
+    });
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    const auto showError = [error](const QString &message)
+    {
+        setFormMessage(error, message);
+        error->show();
+    };
     bool openNow = false;
     const auto save = [&](const bool login)
     {
+        profile = readProfile();
         if (profile.id.isNull())
             profile.id = QUuid::createUuid();
-        profile.label = name->text().trimmed();
-        profile.endpoint = QUrl(url->text().trimmed(), QUrl::StrictMode);
-        profile.username = anonymous->isChecked() ? QString() : user->text();
-        profile.authentication = anonymous->isChecked() ? Authentication::Anonymous : Authentication::Password;
-        profile.allowInsecureHttp = http->isChecked() && (profile.endpoint.scheme() == u"http");
         if (!profile.normalize() || (profile.label.compare(tr("Local"), Qt::CaseInsensitive) == 0))
         {
-            warning->setText(tr("Check the name, URL, username and HTTP permission. Use a URL without credentials or a query."));
+            showError(tr("Check the name, URL, username and HTTP permission. Use a URL without credentials or a query."));
             return;
         }
         for (const auto &other : m_profiles.profiles())
         {
             if ((other.id != profile.id) && (other.label.compare(profile.label, Qt::CaseInsensitive) == 0))
             {
-                warning->setText(tr("Choose a unique server name."));
+                showError(tr("Choose a unique server name."));
                 return;
             }
         }
-        if (login && !anonymous->isChecked() && password->text().isEmpty() && !m_secrets.saved(profile))
+        const auto selected = static_cast<DesktopSecrets::Storage>(storage->currentIndex());
+        const auto current = m_secrets.storage(profile);
+        if (login && !anonymous->isChecked() && password->text().isEmpty()
+                && ((current == DesktopSecrets::Storage::Once) || (current != selected)))
         {
-            warning->setText(tr("Enter the password to connect."));
+            showError(tr("Enter the password to connect."));
             password->setFocus();
             return;
         }
         if (!m_profiles.save(profile))
         {
-            warning->setText(tr("Could not save server profiles."));
+            showError(tr("Could not save server profiles."));
             return;
         }
+        if (!login && forgetPassword && (current != DesktopSecrets::Storage::Once))
+            m_secrets.forget(profile.id);
         if (controls->isEnabled())
             m_secrets.setControlsOnConnect(profile, controls->isChecked());
         openNow = login;
@@ -602,21 +668,28 @@ void SessionPanel::promptPassword(Connection *connection, const ServerProfile &p
     dialog->setWindowTitle(tr("Connect to server"));
     auto *form = new QFormLayout(dialog);
     auto *account = plainLabel(dialog);
-    account->setText(tr("%1 on %2").arg(profile.username, profile.endpoint.toString()));
+    setFormMessage(account, tr("%1 on %2").arg(profile.username, profile.endpoint.toString()));
     form->addRow(account);
     auto *password = new QLineEdit(dialog);
     password->setEchoMode(QLineEdit::Password);
     form->addRow(tr("Password"), password);
     auto *remember = storageChoices(dialog);
-    if (profile.endpoint.scheme() == u"https")
+    if (profile.canRememberPassword())
         form->addRow(tr("Remember"), remember);
     else
-    {
         remember->hide();
-        form->addRow(new QLabel(tr("Use HTTPS to remember a password."), dialog));
+    if (profile.endpoint.scheme() == u"http")
+    {
+        auto *warning = plainLabel(dialog);
+        setFormMessage(warning, httpWarning());
+        form->addRow(warning);
     }
     if (connection->status().failure == Failure::VaultDenied)
-        form->addRow(new QLabel(tr("The system keychain is unavailable. Enter the password to continue."), dialog));
+    {
+        auto *notice = plainLabel(dialog);
+        setFormMessage(notice, tr("The system keychain is unavailable. Enter the password to continue."));
+        form->addRow(notice);
+    }
     auto *controls = new QCheckBox(tr("Enable controls when I connect to this server"), dialog);
     controls->setObjectName(u"controlsOnConnect"_s);
     controls->setChecked(m_secrets.controlsOnConnect(profile));

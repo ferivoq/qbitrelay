@@ -1196,7 +1196,7 @@ void Connection::open(const QUuid &id, std::optional<QString> password)
         start(*profile, *password);
         return;
     }
-    if (profile->endpoint.scheme() == u"http")
+    if (!profile->canRememberPassword())
     {
         publish({id, generation, State::PasswordRequired, Failure::MissingPassword});
         return;

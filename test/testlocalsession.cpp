@@ -1211,8 +1211,9 @@ namespace
         // Save and connect submits the password once, from the profile form.
         RemoteHttpServer login;
         QVERIFY(login.listen(QHostAddress::LocalHost));
-        login.responses = {{204, {}, "Set-Cookie: SID=fixture; Path=/; HttpOnly\r\n"},
+        const QList<RemoteHttpServer::Response> signIn {{204, {}, "Set-Cookie: SID=fixture; Path=/; HttpOnly\r\n"},
                 {200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("Connected")}};
+        login.responses = signIn;
         auto *manage = panel.findChild<QPushButton *>(u"manageServers"_s);
         QVERIFY(manage && manage->menu());
         bool submitted = false;
@@ -1220,21 +1221,40 @@ namespace
         {
             auto *editor = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             QVERIFY(editor);
-            QTimer::singleShot(1000, editor, &QDialog::reject);
+            QTimer::singleShot(3000, editor, &QDialog::reject);
             auto *password = editor->findChild<QLineEdit *>(u"serverPassword"_s);
             auto *storage = editor->findChild<QComboBox *>(u"passwordStorage"_s);
             auto *consent = editor->findChild<QCheckBox *>(u"controlsOnConnect"_s);
-            QVERIFY(password && storage && consent);
+            auto *http = editor->findChild<QCheckBox *>(u"allowInsecureHttp"_s);
+            auto *hint = editor->findChild<QLabel *>(u"serverTransportHint"_s);
+            QVERIFY(password && storage && consent && http && hint);
             QCOMPARE(password->echoMode(), QLineEdit::Password);
             QVERIFY(!consent->isChecked());
             editor->findChild<QLineEdit *>(u"serverName"_s)->setText(u"New server"_s);
             auto *url = editor->findChild<QLineEdit *>(u"serverUrl"_s);
             url->setText(u"https://example.invalid"_s);
             QVERIFY(storage->isEnabled());
+            storage->setCurrentIndex(1);
             url->setText(login.endpoint(u"prefix/"_s).toString());
+            QCOMPARE(storage->currentIndex(), 0);
+            QVERIFY(!storage->isEnabled() && http->isVisible());
+            QTRY_VERIFY(hint->height() >= hint->heightForWidth(hint->width()));
+            http->click();
+            QVERIFY(storage->isEnabled());
+            storage->setCurrentIndex(1);
+            url->setFocus();
+            QTest::keyClick(url, Qt::Key_End);
+            QTest::keyClick(url, Qt::Key_A);
+            QVERIFY(!http->isChecked());
             QVERIFY(!storage->isEnabled());
+            QCOMPARE(storage->currentIndex(), 0);
+            url->setText(login.endpoint(u"prefix/"_s).toString());
+            http->click();
+            QVERIFY(storage->isEnabled());
+            QTRY_VERIFY(hint->height() >= hint->heightForWidth(hint->width()));
             editor->findChild<QLineEdit *>(u"serverUser"_s)->setText(u"fixture"_s);
             password->setText(QUuid::createUuid().toString());
+            storage->setCurrentIndex(1);
             consent->click();
             editor->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
             submitted = true;
@@ -1249,6 +1269,50 @@ namespace
         controls->click();
         QVERIFY(!access.controlsOnConnect(panel.profiles().last()));
         selector->activated(0);
+        QTRY_VERIFY(panel.findChildren<Remote::Connection *>().isEmpty());
+
+        // An explicitly remembered HTTP password is reused only for this account.
+        const int accountIndex = selector->count() - 1;
+        const auto firstLogin = login.requests.first().body;
+        login.requests.clear();
+        login.responses = signIn;
+        selector->activated(accountIndex);
+        QTRY_COMPARE(selector->currentText(), u"New server"_s);
+        QTRY_VERIFY(panel.remoteList());
+        QVERIFY(!login.requests.isEmpty() && (login.requests.first().body == firstLogin));
+        selector->activated(0);
+        QTRY_VERIFY(panel.findChildren<Remote::Connection *>().isEmpty());
+
+        // Return to prompting from Edit without retyping the saved password or connecting.
+        bool cleared = false;
+        QTimer::singleShot(0, &panel, [&]
+        {
+            auto *editor = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(editor);
+            QTimer::singleShot(3000, editor, &QDialog::reject);
+            auto *storage = editor->findChild<QComboBox *>(u"passwordStorage"_s);
+            QVERIFY(storage && storage->isEnabled());
+            QCOMPARE(storage->currentIndex(), 1);
+            QVERIFY(editor->findChild<QLineEdit *>(u"serverPassword"_s)->text().isEmpty());
+            QTest::keyClick(storage, Qt::Key_Home);
+            QCOMPARE(storage->currentIndex(), 0);
+            auto *saveOnly = editor->findChild<QPushButton *>(u"saveServerOnly"_s);
+            QVERIFY(saveOnly && saveOnly->isEnabled());
+            saveOnly->click();
+            cleared = true;
+        });
+        manage->menu()->actions().last()->menu()->actions().first()->trigger();
+        QVERIFY(cleared);
+        const auto requestCount = login.requests.size();
+        selector->activated(accountIndex);
+        QTRY_VERIFY(panel.findChild<QComboBox *>(u"passwordStorage"_s));
+        auto *choice = panel.findChild<QComboBox *>(u"passwordStorage"_s);
+        QVERIFY(choice->isVisible() && choice->isEnabled());
+        QCOMPARE(choice->currentIndex(), 0);
+        QCOMPARE(login.requests.size(), requestCount);
+        auto *prompt = qobject_cast<QDialog *>(choice->window());
+        QVERIFY(prompt);
+        prompt->reject();
         QTRY_VERIFY(panel.findChildren<Remote::Connection *>().isEmpty());
 
         const auto beforeClose = switches.size();

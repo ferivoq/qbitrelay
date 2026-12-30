@@ -170,9 +170,25 @@ private slots:
         QVERIFY(!separate.controlsOnConnect(profile));
         reopened.setControlsOnConnect(profile, false);
         QVERIFY(!secrets.controlsOnConnect(profile));
+        changed = profile;
         changed.endpoint.setScheme(u"http"_s);
         changed.allowInsecureHttp = true;
-        secrets.remember(changed, QUuid::createUuid().toString(), DesktopSecrets::Storage::Keychain);
+        QVERIFY(changed.normalize());
+        const QString value = QUuid::createUuid().toString();
+        QCOMPARE(secrets.storage(changed), DesktopSecrets::Storage::Once);
+        secrets.remember(changed, value, DesktopSecrets::Storage::Session);
+        QCOMPARE(secrets.storage(changed), DesktopSecrets::Storage::Session);
+        QCOMPARE(secrets.storage(profile), DesktopSecrets::Storage::Once);
+        QCOMPARE(reopened.storage(changed), DesktopSecrets::Storage::Once);
+        QVERIFY(!secrets.saved(changed));
+        bool matched = false;
+        secrets.lookup(changed, &secrets, [&](const SecretStatus status, const QString &result)
+        {
+            matched = (status == SecretStatus::Available) && (value == result);
+        });
+        QTRY_VERIFY(matched);
+        secrets.remember(changed, value, DesktopSecrets::Storage::Once);
+        QCOMPARE(secrets.storage(changed), DesktopSecrets::Storage::Once);
         bool missing = false;
         secrets.lookup(changed, &secrets, [&](const SecretStatus status, const QString &)
         {
@@ -182,15 +198,24 @@ private slots:
         QVERIFY(!secrets.saved(changed));
     }
 
+    void desktopKeychain_data()
+    {
+        QTest::addColumn<bool>("http");
+        QTest::newRow("https") << false;
+        QTest::newRow("http-with-consent") << true;
+    }
+
     void desktopKeychain()
     {
+        QFETCH(bool, http);
         const int mode = qEnvironmentVariableIntValue("QBITRELAY_TEST_ISOLATED_KEYCHAIN");
         if ((mode != 1) && (mode != 2))
             QSKIP("Requires a disposable OS keychain.");
         QVERIFY(DesktopSecrets::supportsKeychain());
         QTemporaryDir root;
         QVERIFY(root.isValid());
-        auto profile = makeProfile(QUrl(u"https://example.invalid/"_s));
+        auto profile = makeProfile(QUrl(http ? u"http://example.invalid/"_s : u"https://example.invalid/"_s));
+        profile.allowInsecureHttp = http;
         QVERIFY(profile.normalize());
         const QString value = QUuid::createUuid().toString();
         {
@@ -201,6 +226,7 @@ private slots:
             if (mode == 2)
             {
                 QVERIFY(!secrets.saved(profile));
+                QCOMPARE(secrets.storage(profile), DesktopSecrets::Storage::Session);
                 QCOMPARE(failures.size(), 1);
                 bool inMemory = false;
                 secrets.lookup(profile, &secrets, [&](const SecretStatus status, const QString &result)
@@ -218,6 +244,12 @@ private slots:
             QVERIFY(!data.contains("example.invalid"));
         }
         DesktopSecrets reopened(root.path());
+        QCOMPARE(reopened.storage(profile), DesktopSecrets::Storage::Keychain);
+        auto changed = profile;
+        changed.endpoint.setScheme(http ? u"https"_s : u"http"_s);
+        changed.allowInsecureHttp = !http;
+        QVERIFY(changed.normalize());
+        QCOMPARE(reopened.storage(changed), DesktopSecrets::Storage::Once);
         QSignalSpy failures(&reopened, &DesktopSecrets::storageError);
         bool matched = false;
         reopened.lookup(profile, &reopened, [&](const SecretStatus status, const QString &result)
@@ -227,6 +259,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(matched, 10000);
         reopened.forget(profile.id);
         QVERIFY(!reopened.saved(profile));
+        QCOMPARE(reopened.storage(profile), DesktopSecrets::Storage::Once);
         QTRY_VERIFY_WITH_TIMEOUT(reopened.children().isEmpty(), 10000);
         QVERIFY(failures.isEmpty());
     }
@@ -245,14 +278,21 @@ private slots:
         }
 
         auto insecure = makeProfile(QUrl(u"http://example.invalid/x"_s));
+        MemorySecrets secrets;
+        const QString value = QUuid::createUuid().toString();
+        QVERIFY(!secrets.remember(insecure, value));
         insecure.allowInsecureHttp = true;
         QVERIFY(insecure.normalize());
         QCOMPARE(insecure.endpoint.path(), u"/x/"_s);
-        MemorySecrets secrets;
-        QVERIFY(!secrets.remember(insecure, QUuid::createUuid().toString()));
+        QVERIFY(secrets.remember(insecure, value));
+        insecure.authentication = Authentication::Anonymous;
+        insecure.username.clear();
+        QVERIFY(insecure.normalize());
+        QVERIFY(!secrets.remember(insecure, value));
         auto ipv6 = makeProfile(QUrl(u"http://[::1]:8080"_s));
         QVERIFY(ipv6.normalize());
         QCOMPARE(ipv6.endpoint.path(), u"/"_s);
+        QVERIFY(!secrets.remember(ipv6, value));
     }
 
     void recentServerFolders()
@@ -401,6 +441,49 @@ private slots:
         QCOMPARE(connection.status().state, State::Idle);
         connection.open(QUuid::createUuid());
         QCOMPARE(connection.status().failure, Failure::UnknownProfile);
+    }
+
+    void rememberedHttp()
+    {
+        Fixture f;
+        QVERIFY(f.init());
+        Connection connection {f.profiles};
+        connection.open(f.profile.id);
+        QCOMPARE(connection.status().state, State::PasswordRequired);
+        QVERIFY(!f.secrets.remember(f.profile, f.password));
+
+        f.profile.allowInsecureHttp = true;
+        QVERIFY(f.profiles.save(f.profile));
+        connection.open(f.profile.id);
+        QTRY_COMPARE(connection.status().state, State::PasswordRequired);
+        QVERIFY(f.server.requests.isEmpty());
+
+        QVERIFY(f.secrets.remember(f.profile, f.password));
+        f.server.responses = {LOGIN, API, APP, {200}};
+        connection.open(f.profile.id);
+        QTRY_COMPARE(connection.status().state, State::Negotiated);
+        QCOMPARE(f.server.requests.size(), 3);
+        QCOMPARE(f.server.requests.first().line, "POST /proxy/qbt/api/v2/auth/login HTTP/1.1");
+        QVERIFY(f.server.requests.first().body == ("username=client&password=" + f.password.toLatin1()));
+        connection.close();
+        QTRY_COMPARE(f.server.requests.size(), 4);
+
+        // Revocation must cancel a pending lookup and discard the password even after re-enabling HTTP.
+        connection.open(f.profile.id);
+        QCOMPARE(connection.status().state, State::LookingUpPassword);
+        f.profile.allowInsecureHttp = false;
+        QVERIFY(f.profiles.save(f.profile));
+        QCOMPARE(connection.status().state, State::Idle);
+        connection.open(f.profile.id);
+        QCOMPARE(connection.status().state, State::PasswordRequired);
+        f.profile.allowInsecureHttp = true;
+        QVERIFY(f.profiles.save(f.profile));
+        connection.open(f.profile.id);
+        QTRY_COMPARE(connection.status().state, State::PasswordRequired);
+        QSignalSpy drained {&connection, &Connection::drained};
+        connection.shutdown();
+        QTRY_COMPARE(drained.size(), 1);
+        QCOMPARE(f.server.requests.size(), 4);
     }
 
     void negotiation_data()
