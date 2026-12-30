@@ -114,14 +114,14 @@ namespace
             return false;
 
         // Only a new leaf is editable. Never use desktop path semantics for a server path.
-        const auto destination = source.left(source.lastIndexOf(u'/') + 1) + command.text;
+        const QString destination = source.left(source.lastIndexOf(u'/') + 1) + command.text;
         const bool folder = command.action == Action::RenameFolder;
         const auto folded = [](const QString &path) { return path.normalized(QString::NormalizationForm_C).toCaseFolded(); };
         const auto oldKey = folded(source);
         const auto newKey = folded(destination);
-        const auto oldPrefix = oldKey + u'/';
-        const auto newPrefix = newKey + u'/';
-        const auto prefix = source + u'/';
+        const QString oldPrefix = oldKey + u'/';
+        const QString newPrefix = newKey + u'/';
+        const QString prefix = source + u'/';
         bool matched = false;
         QSet<QString> seen;
         for (const auto &file : before)
@@ -144,7 +144,7 @@ namespace
             }
 
             matched = true;
-            const auto changed = destination + file.path.sliced(source.size());
+            const QString changed = destination + file.path.sliced(source.size());
             if (changed.size() > 4096)
                 return false;
             request.expectedFiles.append({changed, file.size});

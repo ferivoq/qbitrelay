@@ -317,7 +317,7 @@ namespace Remote
                 if (isContentRename(command.action))
                 {
                     // A matching transfer record alone cannot detect another client's content rename.
-                    const auto resource = u"torrents/files?hash="_s + command.targets.first().id;
+                    const QString resource = u"torrents/files?hash="_s + command.targets.first().id;
                     m_operation->reply = readJson(resource, [this, allowed](const QByteArray &files)
                     {
                         m_operation->reply = nullptr;

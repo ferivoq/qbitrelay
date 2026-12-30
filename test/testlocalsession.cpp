@@ -973,7 +973,7 @@ namespace
 
         // An external magnet stays private until the user chooses local discovery or submits to a server.
         const QString magnetId(40, u'c');
-        const auto magnet = u"magnet:?xt=urn:btih:"_s + magnetId + u"&dn=Sample&tr=https%3A%2F%2Ftracker.invalid%2Fannounce";
+        const QString magnet = u"magnet:?xt=urn:btih:"_s + magnetId + u"&dn=Sample&tr=https%3A%2F%2Ftracker.invalid%2Fannounce";
         const auto parsed = TorrentDescriptor::parse(magnet);
         QVERIFY(parsed);
         AddNewTorrentDialog link(parsed.value(), {}, nullptr);
@@ -1072,7 +1072,7 @@ namespace
         QWidget batchParent;
         const auto alsoFile = external.filePath(u"duplicate.torrent"_s);
         QVERIFY(QFile::copy(file.fileName(), alsoFile));
-        const auto another = u"magnet:?xt=urn:btih:"_s + QString(40, u'd');
+        const QString another = u"magnet:?xt=urn:btih:"_s + QString(40, u'd');
         drop.setUrls({url, QUrl(u"https://example.invalid/file.torrent"_s)});
         QVERIFY(!RemoteControls::reviewInput(&batchParent, *uploadFeed, drop, true));
         QStringList oversized;
@@ -1102,11 +1102,11 @@ namespace
         batchDialog->findChild<QLineEdit *>(u"remoteTags"_s)->setText(u"batch"_s);
         const auto batchStart = a.requests.size();
         QCOMPARE(batchStart, beforeLink + 1);
-        const auto success = [](const QByteArray &id)
+        const auto success = [](const QByteArray &id) -> QByteArray
         {
             return "{\"success_count\":1,\"failure_count\":0,\"pending_count\":0,\"added_torrent_ids\":[\"" + id + "\"]}";
         };
-        const auto delivered = [](const QByteArray &id, const int rid)
+        const auto delivered = [](const QByteArray &id, const int rid) -> QByteArray
         {
             return "{\"rid\":" + QByteArray::number(rid) + ",\"torrents\":{\"" + id + "\":{\"name\":\"new\",\"state\":\"stoppedDL\"}}}";
         };
