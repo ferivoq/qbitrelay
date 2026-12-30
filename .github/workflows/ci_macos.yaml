@@ -156,15 +156,10 @@ jobs:
             appName="qbittorrent-nox"
           fi
           pushd build
-          # packaging
-          macdeployqt "$appName.app" -no-strip
+          # Add resources before macdeployqt signs the bundle.
           cp ../AUTHORS ../COPYING ../COPYING.GPLv2 ../COPYING.GPLv3 "$appName.app/Contents/Resources/"
-          # code signing
           xattr -cr "$appName.app"
-          codesign --force --sign - \
-            "$appName.app" \
-            "$appName.app/Contents/Frameworks"/* \
-            "$appName.app/Contents/MacOS/$appName"
+          macdeployqt "$appName.app" -no-strip -codesign=-
           codesign --verify --deep --strict -v "$appName.app"
           # create .dmg
           stage=$(mktemp -d)
@@ -210,6 +205,27 @@ jobs:
               ../build/test/testremoteconnection localServer
           fi
           shasum -a 256 "$appName.dmg" > SHA256SUMS
+
+      - name: Verify the native client with stock servers
+        if: github.event_name != 'pull_request' && matrix.qbt_gui == 'GUI=ON' && matrix.libtorrent.version == '2.1.3'
+        run: |
+          stock=$(mktemp -d)
+          # Official SourceForge assets verified against the upstream PGP signatures.
+          for version in 5.0.5 5.3.2; do (
+            case "$version" in
+              5.0.5) digest=7285e98b5ef4b9a227247dcd933f1a556bfc1ff10901fc7aedb0c4b7ad082814 ;;
+              5.3.2) digest=67d6b55c8da4ded29212f490c17f172c311d4d263974bcaea23ddacf06a8ced6 ;;
+            esac
+            disk="$stock/qbittorrent-$version.dmg"
+            curl --fail --location --silent --show-error --retry 2 --output "$disk" \
+              "https://downloads.sourceforge.net/project/qbittorrent/qbittorrent-mac/qbittorrent-$version/qbittorrent-$version.dmg"
+            printf '%s  %s\n' "$digest" "$disk" | shasum -a 256 --check
+            volume=$(mktemp -d "$stock/mounted.XXXXXX")
+            hdiutil attach -nobrowse -readonly -mountpoint "$volume" "$disk"
+            trap 'hdiutil detach "$volume"' EXIT
+            QBITRELAY_TEST_DESKTOP="$volume/qbittorrent.app/Contents/MacOS/qbittorrent" \
+              build/test/testremoteconnection localServer
+          ); done
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7

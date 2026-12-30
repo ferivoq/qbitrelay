@@ -249,7 +249,9 @@ The [M1 idle comparison](REMOTE_SYNC.md#local-idle-comparison) was repeated with
 
 ## Native package checks
 
-All three [Windows x64 jobs for the M19.1 archive revision](https://github.com/ferivoq/qbitrelay/actions/runs/52654566110) passed with libtorrent 1.2.20, 2.0.16 and 2.1.3. Each built the installer, compared installed files to staging, exercised the installed desktop over loopback, preserved the unrelated file on uninstall and uploaded checksums. These results cover the archive revision. The macOS build of that revision stopped on the drag test above. Verify the corrected tests and package on the current revision before claiming macOS support.
+All three [M24 Windows x64 jobs](https://github.com/ferivoq/qbitrelay/actions/runs/52749002443) passed with libtorrent 1.2.20, 2.0.16 and 2.1.3. Each built the installer, checked reinstall and uninstall, compared installed files to staging and verified a stopped upload over loopback. The [M24 Ubuntu matrix](https://github.com/ferivoq/qbitrelay/actions/runs/52749002519) also passed. The [macOS jobs](https://github.com/ferivoq/qbitrelay/actions/runs/52749002490) were canceled without executing. M25 retries the GUI job and adds separate probes against the official stock binaries. Native GUI interaction, the stock server matrix and macOS package execution still need to be recorded.
+
+The M25 probes use four SHA-256-pinned files from the qBittorrent release archive. The downloads matched upstream's PGP signatures during fixture verification. Windows extracts the stock executable from each installer. macOS mounts each stock disk image read-only. The test binary starts its own stock server profile and verifies a stopped upload. This checks native Web API interoperability. Credential persistence, visual behavior and physical sleep and wake still require installed client tests.
 
 ## Before wider distribution
 
