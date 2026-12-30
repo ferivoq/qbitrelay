@@ -39,6 +39,7 @@ namespace Remote
     {
         QString path;
         qint64 size;
+        friend bool operator==(const UploadFile &, const UploadFile &) = default;
     };
 
     struct UploadMetadata

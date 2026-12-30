@@ -27,6 +27,7 @@
 
 #include "commands.h"
 
+#include <algorithm>
 #include <utility>
 
 #include <libtorrent/add_torrent_params.hpp>
@@ -52,6 +53,8 @@ namespace
         switch (action)
         {
         case Action::Rename: return u"torrents/rename"_s;
+        case Action::RenameFile: return u"torrents/renameFile"_s;
+        case Action::RenameFolder: return u"torrents/renameFolder"_s;
         case Action::CreateCategory: return u"torrents/createCategory"_s;
         case Action::EditCategory: return u"torrents/editCategory"_s;
         case Action::DeleteCategory: return u"torrents/removeCategories"_s;
@@ -88,6 +91,70 @@ namespace
         case Action::ResumeSession: return u"transfer/resumeSession"_s;
         }
         return {};
+    }
+
+    bool validRelativePath(const QString &path)
+    {
+        if (path.isEmpty() || (path.size() > 4096) || (path.count(u'/') > 64))
+            return false;
+        for (const auto &part : path.split(u'/'))
+        {
+            if (!validContentName(part))
+                return false;
+        }
+        return true;
+    }
+
+    bool prepareContentRename(const Command &command, Submission &request)
+    {
+        const auto &before = command.fileLayout;
+        const auto &source = command.serverPath;
+        if ((command.targets.size() != 1) || before.isEmpty() || (before.size() > UploadMetadata::MAX_SELECTION)
+                || !validRelativePath(source) || !validContentName(command.text))
+            return false;
+
+        // Only a new leaf is editable. Never use desktop path semantics for a server path.
+        const auto destination = source.left(source.lastIndexOf(u'/') + 1) + command.text;
+        const bool folder = command.action == Action::RenameFolder;
+        const auto folded = [](const QString &path) { return path.normalized(QString::NormalizationForm_C).toCaseFolded(); };
+        const auto oldKey = folded(source);
+        const auto newKey = folded(destination);
+        const auto oldPrefix = oldKey + u'/';
+        const auto newPrefix = newKey + u'/';
+        const auto prefix = source + u'/';
+        bool matched = false;
+        QSet<QString> seen;
+        for (const auto &file : before)
+        {
+            if (!validRelativePath(file.path) || (file.size < 0))
+                return false;
+            const auto key = folded(file.path);
+            if (seen.contains(key) || (key == newKey) || key.startsWith(newPrefix))
+                return false;
+            seen.insert(key);
+
+            const bool affected = folder ? file.path.startsWith(prefix) : (file.path == source);
+            if (!affected)
+            {
+                // Refuse ambiguous case variants or a file and directory sharing a name.
+                if ((key == oldKey) || key.startsWith(oldPrefix))
+                    return false;
+                request.expectedFiles.append(file);
+                continue;
+            }
+
+            matched = true;
+            const auto changed = destination + file.path.sliced(source.size());
+            if (changed.size() > 4096)
+                return false;
+            request.expectedFiles.append({changed, file.size});
+        }
+        if (!matched)
+            return false;
+
+        request.body = "hash=" + command.targets.first().id.toLatin1() + "&oldPath=" + QUrl::toPercentEncoding(source)
+                + "&newPath=" + QUrl::toPercentEncoding(destination);
+        return true;
     }
 
     QStringView optionKey(const Action action)
@@ -301,6 +368,23 @@ bool Remote::isEnabled(const Feature feature)
     return enabled.testFlag(feature);
 }
 
+bool Remote::isContentRename(const Action action)
+{
+    return (action == Action::RenameFile) || (action == Action::RenameFolder);
+}
+
+bool Remote::validContentName(const QString &name)
+{
+    // Use a portable subset even when the desktop and server use different filesystems.
+    if (!validName(name) || !name.isValidUtf16() || (name.toUtf8().size() > 255) || name.endsWith(u'.')
+            || std::ranges::any_of(name, [](const QChar ch) { return QStringView(u"\\/:*?\"<>|").contains(ch); }))
+        return false;
+    const auto stem = name.section(u'.', 0, 0).trimmed().toUpper();
+    if ((stem == u"CON") || (stem == u"PRN") || (stem == u"AUX") || (stem == u"NUL"))
+        return false;
+    return !((stem.size() == 4) && (stem.startsWith(u"COM") || stem.startsWith(u"LPT")) && stem.back().isDigit());
+}
+
 bool Remote::isTrackerAction(const Action action)
 {
     return (action == Action::AddTracker) || (action == Action::EditTracker) || (action == Action::RemoveTracker);
@@ -314,7 +398,8 @@ bool Remote::isRateAction(const Action action)
 bool Remote::needsReview(const Action action)
 {
     return (action == Action::Rename) || (action == Action::Remove) || (action == Action::DeleteFiles) || (action == Action::Move)
-            || (action == Action::SetCategory) || (action == Action::SetAutomatic) || isTransferOption(action);
+            || (action == Action::SetCategory) || (action == Action::SetAutomatic) || isTransferOption(action)
+            || isContentRename(action);
 }
 
 bool Remote::isTransferOption(const Action action)
@@ -399,10 +484,10 @@ bool Remote::supportsCommand(const Action action, const QVersionNumber &api, con
 {
     if (!supportsControls(api))
         return false;
+    if (isTrackerAction(action) || isContentRename(action))
+        return isEnabled(Feature::Details) && isEnabled(Feature::Management);
     if (needsReview(action) || isLabelAction(action))
         return isEnabled(Feature::Management);
-    if (isTrackerAction(action))
-        return isEnabled(Feature::Details) && isEnabled(Feature::Management);
 
     switch (action)
     {
@@ -494,6 +579,9 @@ Outcome Remote::prepare(const Command &command, const MainDataSnapshot &snapshot
             request.body += command.value ? "&value=true" : "&value=false";
         break;
     }
+    case Action::RenameFile:
+    case Action::RenameFolder:
+        return prepareContentRename(command, request) ? Outcome::Sending : Outcome::Invalid;
     case Action::Rename:
         if ((ids.size() != 1) || !validName(command.text) || (command.text == command.targets.first().review->name))
             return Outcome::Invalid;

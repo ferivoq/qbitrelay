@@ -1053,6 +1053,112 @@ private slots:
         QVERIFY(files.available && files.fileIds.isEmpty());
     }
 
+    void contentRename()
+    {
+        Fixture f;
+        QVERIFY(f.init());
+        const QString id(40, u'a');
+        const QJsonObject row {{u"hash"_s, id}, {u"name"_s, u"sample"_s}, {u"state"_s, u"stoppedDL"_s},
+            {u"save_path"_s, u"/server"_s}, {u"content_path"_s, u"/server/sample"_s}, {u"download_path"_s, u""_s},
+            {u"added_on"_s, 42}, {u"category"_s, u""_s}, {u"auto_tmm"_s, false}};
+        const QJsonObject full {{u"rid"_s, 1}, {u"full_update"_s, true},
+            {u"server_state"_s, QJsonObject {{u"refresh_interval"_s, 5000}}}, {u"torrents"_s, QJsonObject {{id, row}}}};
+        const Response info {200, QJsonDocument(QJsonArray {row}).toJson()};
+        const QByteArray files = R"([{"index":0,"size":4,"priority":1,"name":"root/a","availability":0.5,"piece_range":[1,3]},)"
+                R"({"index":1,"size":6,"priority":1,"name":"root/b"},{"index":2,"size":1,"priority":1,"name":"rooted/c"}])";
+        f.server.responses = {LOGIN, API, APP, {200, QJsonDocument(full).toJson()}, {200, files}};
+        Connection connection {f.profiles};
+        SyncToken committed;
+        MainDataSnapshot snapshot;
+        connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token, const MainDataUpdate &change)
+        {
+            snapshot.torrents.insert(change.torrents);
+            committed = token;
+            connection.acknowledge(token, true);
+        });
+        connection.open(f.profile.id, f.password);
+        QTRY_COMPARE(connection.status().state, State::Negotiated);
+        connection.startSync();
+        QTRY_COMPARE(connection.status().state, State::Ready);
+        const auto torrent = snapshot.torrents.value(id);
+        Command rename {Action::RenameFile, {{id, torrent.incarnation, TorrentReview::from(torrent)}}, 0, u"new + name"_s};
+        rename.reviewed = true;
+        rename.serverPath = u"root/a"_s;
+        rename.fileLayout = {{u"root/a"_s, 4}, {u"root/b"_s, 6}, {u"rooted/c"_s, 1}};
+        QVERIFY(!connection.submit(committed, rename));
+        QVERIFY(!supportsCommand(rename.action, QVersionNumber(2, 17), {}));
+        connection.setControlsEnabled(true);
+        QSignalSpy operations {&connection, &Connection::commandChanged};
+        const auto run = [&](const Command &command, const QList<Response> &replies, const Outcome expected)
+        {
+            operations.clear();
+            const auto first = f.server.requests.size();
+            if (!replies.isEmpty())
+                f.server.responses = replies;
+            QVERIFY(connection.submit(committed, command));
+            QTRY_COMPARE(operations.size(), 2);
+            QCOMPARE(operations.last().first().value<CommandResult>().outcome, expected);
+            QCOMPARE(f.server.requests.size(), first + replies.size());
+            if (!replies.isEmpty())
+                QCOMPARE(f.server.requests.at(first).line, "GET /proxy/qbt/api/v2/torrents/info?hashes=" + id.toLatin1() + " HTTP/1.1");
+            if (replies.size() > 1)
+                QCOMPARE(f.server.requests.at(first + 1).line, "GET /proxy/qbt/api/v2/torrents/files?hash=" + id.toLatin1() + " HTTP/1.1");
+            if (replies.size() > 2)
+            {
+                const auto &write = f.server.requests.at(first + 2);
+                const auto folder = (command.action == Action::RenameFolder);
+                const QByteArray method = folder ? "renameFolder" : "renameFile";
+                QCOMPARE(write.line, "POST /proxy/qbt/api/v2/torrents/" + method + " HTTP/1.1");
+                const QByteArray suffix = folder ? "&oldPath=root&newPath=renamed" : "&oldPath=root%2Fa&newPath=root%2Fnew%20%2B%20name";
+                QCOMPARE(write.body, "hash=" + id.toLatin1() + suffix);
+            }
+        };
+        run(rename, {}, Outcome::Invalid);
+        QSignalSpy detail {&connection, &Connection::detailReceived};
+        connection.selectDetail(id, Detail::Files);
+        QTRY_COMPARE(detail.size(), 1);
+        const auto firstFile = detail.first().first().value<DetailRows>().rows.first();
+        QCOMPARE(firstFile.at(4).toDouble(), 0.5);
+        QCOMPARE(firstFile.at(5).toString(), u"1–3"_s);
+        auto invalid = rename;
+        invalid.reviewed = false;
+        run(invalid, {}, Outcome::Invalid);
+        invalid = rename;
+        invalid.fileLayout[0].size = 5;
+        run(invalid, {}, Outcome::Invalid);
+        invalid = rename;
+        invalid.serverPath = u"root/../a"_s;
+        run(invalid, {}, Outcome::Invalid);
+        invalid = rename;
+        for (const auto &name : {u"../escape"_s, u"escape\\file"_s, u"C:drive"_s, u"NUL.txt"_s, u"."_s, u"b"_s, u"B"_s, u"a"_s})
+        {
+            invalid.text = name;
+            run(invalid, {}, Outcome::Invalid);
+        }
+        run(rename, {{200, "[]"}}, Outcome::Conflict);
+        run(rename, {info, {200, QByteArray(files).replace("root/a", "root/x")}}, Outcome::Conflict);
+        run(rename, {info, {200, QByteArray(files).replace("\"index\":1", "\"index\":2")}}, Outcome::Conflict);
+        f.server.beforeReply = [&]
+        {
+            if (f.server.requests.last().line.contains("torrents/files"))
+                connection.invalidateDetailReview();
+        };
+        run(rename, {info, {200, files}}, Outcome::Invalid);
+        f.server.beforeReply = {};
+        run(rename, {info, {200, files}, {0}}, Outcome::Unknown);
+        const auto changed = QByteArray(files).replace("root/a", "root/new + name");
+        run(rename, {info, {200, files}, {204}, {200, R"({"rid":2})"}, {200, changed}}, Outcome::Confirmed);
+        run(rename, {}, Outcome::Invalid);
+        rename.action = Action::RenameFolder;
+        rename.serverPath = u"root"_s;
+        rename.fileLayout[0].path = u"root/new + name"_s;
+        rename.text = u"rooted"_s;
+        run(rename, {}, Outcome::Invalid);
+        rename.text = u"renamed"_s;
+        const auto moved = QByteArray(changed).replace("root/", "renamed/");
+        run(rename, {info, {200, changed}, {200}, {200, R"({"rid":3})"}, {200, moved}}, Outcome::Confirmed);
+    }
+
     void transferOptions_data()
     {
         QTest::addColumn<Action>("action");
@@ -2441,6 +2547,50 @@ private slots:
         QCOMPARE(retained.readAll(), "local data");
         QVERIFY(upload.exists());
         QVERIFY(current.contains(id));
+
+        // Use an independent two-file payload so even older stock servers can exercise both renames.
+        QVERIFY(QDir().mkpath(path + u"/bundle"));
+        QFile firstContent {path + u"/bundle/a.bin"};
+        QFile secondContent {path + u"/bundle/b.bin"};
+        QVERIFY(firstContent.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+        QVERIFY(secondContent.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+        QCOMPARE(firstContent.write("test"), 4);
+        QCOMPARE(secondContent.write(QByteArray(16384, 'b')), 16384);
+        firstContent.close();
+        secondContent.close();
+        QVERIFY(upload.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QVERIFY(upload.write(selectionTorrent(1).replace("4:set1", "6:bundle")) > 0);
+        upload.close();
+        const auto bundle = readUpload(upload.fileName());
+        QCOMPARE(bundle.files.size(), 2);
+        run({Action::UploadTorrent, {}, 0, upload.fileName(), {}, path});
+        QVERIFY(current.contains(bundle.id()));
+        detail.clear();
+        connection.selectDetail(bundle.id(), Detail::Files);
+        QTRY_VERIFY(!detail.isEmpty());
+        const auto renamePath = [&](const Action action, const QString &source, const QString &newName)
+        {
+            const auto before = detail.last().first().value<DetailRows>();
+            QCOMPARE(before.fileIds.size(), 2);
+            const auto transfer = current.value(bundle.id());
+            Command change {action, {{bundle.id(), transfer.incarnation, TorrentReview::from(transfer)}}, 0, newName};
+            change.reviewed = true;
+            change.serverPath = source;
+            for (const auto &fields : before.rows)
+                change.fileLayout.append({fields.at(0).toString(), fields.at(1).toLongLong()});
+            run(change);
+        };
+        renamePath(Action::RenameFile, u"bundle/a.bin"_s, u"file + 1.bin"_s);
+        QTRY_VERIFY(QFile::exists(path + u"/bundle/file + 1.bin"));
+        QVERIFY(!firstContent.exists());
+        renamePath(Action::RenameFolder, u"bundle"_s, u"renamed"_s);
+        QTRY_VERIFY(QFile::exists(path + u"/renamed/b.bin"));
+        QVERIFY(!secondContent.exists());
+        QFile renamed {path + u"/renamed/file + 1.bin"};
+        QVERIFY(renamed.open(QIODevice::ReadOnly));
+        QCOMPARE(renamed.readAll(), "test");
+        connection.selectDetail();
+
         for (const int version : {1, 2, 3})
         {
 #ifndef QBT_USES_LIBTORRENT2

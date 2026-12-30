@@ -327,7 +327,8 @@ namespace
         a.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("First")},
                 {200, "{\"save_path\":\"old\"}", {}, 750}};
         b.responses = {{200, "2.16.2"}, {200, "v5.3.2"}, {200, frame("Second")},
-                {200, "{\"save_path\":\"new\"}"}, {200, "[{\"name\":\"file.bin\",\"size\":10}]"},
+                {200, "{\"save_path\":\"new\"}"},
+                {200, R"([{"index":0,"priority":1,"name":"file.bin","size":10},{"index":1,"priority":1,"name":"folder/b","size":1}])"},
                 {200, "[{\"url\":\"https://tracker.invalid/path\",\"status\":2}]"},
                 {200, "{\"full_update\":true,\"rid\":88,\"peers\":{\"one\":{\"ip\":\"127.0.0.1\",\"client\":\"sample\"}}}"},
                 {200, "[{\"url\":\"https://seed.invalid/path\"}]"}, {200, "[0,0,1,2]"},
@@ -451,7 +452,40 @@ namespace
         auto *files = details->findChild<QTreeView *>(u"remoteFiles"_s);
         QVERIFY(files);
         QTRY_COMPARE(files->model()->index(0, 0).data().toString(), u"file.bin"_s);
+        const auto openRename = [files, details](const int row)
+        {
+            files->selectionModel()->select(files->model()->index(row, 0), QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            for (auto *shortcut : files->findChildren<QShortcut *>(Qt::FindDirectChildrenOnly))
+            {
+                if (shortcut->key() == QKeySequence(Qt::Key_F2))
+                    shortcut->activated();
+            }
+            return details->findChild<QDialog *>(u"remoteContentRename"_s);
+        };
+        QVERIFY(!openRename(0));
+        auto *fileControls = panel.findChild<QCheckBox *>(u"remoteControls"_s);
+        QVERIFY(fileControls && !fileControls->isChecked());
+        fileControls->click();
+        auto *fileRename = openRename(0);
+        QVERIFY(fileRename && fileRename->isVisible());
+        auto *contentName = fileRename->findChild<QLineEdit *>(u"contentName"_s);
+        auto *renameButton = fileRename->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+        QVERIFY(contentName && renameButton && !renameButton->isEnabled());
+        QCOMPARE(contentName->text(), u"file.bin"_s);
+        contentName->setText(u"folder"_s);
+        QVERIFY(!renameButton->isEnabled());
+        contentName->setText(u"../other"_s);
+        QVERIFY(!renameButton->isEnabled());
+        contentName->setText(u"other.bin"_s);
+        QVERIFY(renameButton->isEnabled());
+        files->clearSelection();
+        QTRY_VERIFY(!details->findChild<QDialog *>(u"remoteContentRename"_s));
+        const QPointer<QDialog> folderRename = openRename(1);
+        QVERIFY(folderRename && folderRename->isVisible());
+        QCOMPARE(folderRename->findChild<QLineEdit *>(u"contentName"_s)->text(), u"folder"_s);
         tabs->setCurrentIndex(2);
+        QVERIFY(!folderRename || !folderRename->isVisible());
+        fileControls->click();
         QTRY_COMPARE(cell(), u"tracker.invalid"_s);
         tabs->setCurrentIndex(3);
         QTRY_COMPARE(cell(), u"127.0.0.1"_s);
@@ -1263,6 +1297,9 @@ private slots:
             const auto film = tree.index(0, 0, media);
             const auto first = tree.index(0, 0, film);
             QCOMPARE(first.parent(), film);
+            QCOMPARE(tree.relativePath(media), u"Media"_s);
+            QCOMPARE(tree.relativePath(film), u"Media/Film"_s);
+            QCOMPARE(tree.relativePath(first), u"Media/Film/a.bin"_s);
             QCOMPARE(tree.selectedFiles({film, first}), QList<int>({0, 2}));
             QCOMPARE(tree.selectedFiles({film, media}), QList<int>({0, 2, 3}));
             tree.prioritize({first}, 7);
@@ -1279,21 +1316,26 @@ private slots:
             tree.setFilter({});
             QCOMPARE(tree.priorities(), QList<int>({0, 1, 0, 1}));
             Remote::DetailReader reader;
-            auto live = reader.parse(Remote::Detail::Files, R"([{"index":0,"name":"Media/a","size":10,"priority":1,"progress":1},)"
+            auto live = reader.parse(Remote::Detail::Files, R"([{"index":0,"name":"Media/a","size":10,"priority":1,"progress":1,"availability":0.75,"piece_range":[2,5]},)"
                     R"({"index":1,"name":"Media/b","size":30,"priority":0,"progress":0}])");
             tree.updateFiles(live);
             QVERIFY(tree.hasFileIds());
             QPersistentModelIndex folder {tree.index(0, 0)};
             QVERIFY(!(folder.flags() & Qt::ItemIsUserCheckable));
             QCOMPARE(tree.index(0, 2).data().toString(), u"25.0%"_s);
+            QCOMPARE(tree.index(0, 4, folder).data().toString(), u"75.0%"_s);
+            QCOMPARE(tree.index(0, 5, folder).data().toString(), u"2–5"_s);
+            live.rows[0][4] = 1.0;
             live.rows[1][2] = 1;
             live.rows[1][3] = 6;
             tree.updateFiles(live);
             QVERIFY(folder.isValid());
             QCOMPARE(tree.index(0, 2).data().toString(), u"100.0%"_s);
+            QCOMPARE(tree.index(0, 4, folder).data().toString(), u"100.0%"_s);
             tree.setFilter(u"Media/b"_s);
             QCOMPARE(tree.rowCount(), 1);
             QCOMPARE(tree.selectedFiles({tree.index(0, 0)}), QList<int> {1});
+            QCOMPARE(tree.relativePath(tree.index(0, 0)), u"Media/b"_s);
             live.fileIds.clear();
             tree.updateFiles(live);
             QVERIFY(!tree.hasFileIds());

@@ -31,6 +31,7 @@
 #include <QVariant>
 
 #include "trackers.h"
+#include "uploadmetadata.h"
 
 namespace Remote
 {
@@ -61,12 +62,14 @@ namespace Remote
     public:
         QString resource(Detail tab, const QString &hash) const;
         DetailRows parse(Detail tab, const QByteArray &body);
+        const QList<UploadFile> &files() const { return m_files; }
         const TrackerList &trackers() const { return m_trackers; }
 
     private:
         bool mergePeers(const QJsonObject &object);
 
         TrackerList m_trackers;
+        QList<UploadFile> m_files;
         int m_rid = 0;
         QMap<QString, QVariantList> m_peers;
     };

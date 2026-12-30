@@ -53,7 +53,7 @@ namespace Remote
         DownloadLimit, UploadLimit, AddTag, RemoveTag, FilePriority, AddMagnet, UploadTorrent,
         PauseSession, ResumeSession, Remove, DeleteFiles, Move, SetCategory, SetAutomatic, SetPreferences,
         AddTracker, EditTracker, RemoveTracker, Rename, CreateCategory, EditCategory, DeleteCategory, CreateTag, DeleteTag,
-        ForceStart, Sequential, FirstLast
+        ForceStart, Sequential, FirstLast, RenameFile, RenameFolder
     };
 
     struct Target
@@ -97,6 +97,7 @@ namespace Remote
         QByteArray trackerRevision {};
         QMap<QString, int> previousRates {};
         std::optional<CategoryData> categoryBefore {};
+        QList<UploadFile> fileLayout {}; // Indexed relative paths and sizes at review time.
     };
 
     enum class Outcome
@@ -125,6 +126,7 @@ namespace Remote
         UploadMetadata metadata;
         QByteArray cachedAdd;
         QSet<QUrl> expectedTrackers;
+        QList<UploadFile> expectedFiles;
     };
 
     Outcome checkAddTarget(const AddOptions &options, const QStringList &ids, const MainDataSnapshot &snapshot);
@@ -137,6 +139,8 @@ namespace Remote
     bool needsReview(Action action);
     bool isTransferOption(Action action);
     std::optional<bool> transferOption(Action action, const TorrentReview &review);
+    bool isContentRename(Action action);
+    bool validContentName(const QString &name);
     bool isTrackerAction(Action action);
     bool isRateAction(Action action);
     bool matchesReview(const Command &command, const QByteArray &body);

@@ -33,12 +33,14 @@
 
 #include <QAbstractProxyModel>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
+#include <QGuiApplication>
 #include <QHash>
 #include <QHeaderView>
 #include <QLabel>
@@ -49,6 +51,7 @@
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QShortcut>
 #include <QTabBar>
 #include <QTableView>
 #include <QTreeView>
@@ -392,6 +395,8 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
     m_files->setTextElideMode(Qt::ElideMiddle);
     m_files->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_files->header()->setStretchLastSection(false);
+    // Keep names readable in a narrow pane, even if the remaining columns have to scroll.
+    m_files->header()->setMinimumSectionSize(m_files->fontMetrics().horizontalAdvance(u"999.99 GiB"_s) + 16);
     connect(m_tree, &QAbstractItemModel::modelReset, this, [this]
     {
         if (!m_tree->rowCount())
@@ -410,7 +415,7 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
     m_tabs->addTab(tr("Pieces"));
     m_table->setModel(m_model);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    connect(m_table->selectionModel(), &QItemSelectionModel::selectionChanged, &connection, &Remote::Connection::invalidateTrackerReview);
+    connect(m_table->selectionModel(), &QItemSelectionModel::selectionChanged, &connection, &Remote::Connection::invalidateDetailReview);
     m_table->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_table, &QWidget::customContextMenuRequested, this, [this](const QPoint &point)
     {
@@ -422,8 +427,19 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
             menu->popup(m_table->viewport()->mapToGlobal(point));
         }
     });
+    connect(m_files->selectionModel(), &QItemSelectionModel::selectionChanged, &connection, &Remote::Connection::invalidateDetailReview);
+    const auto *rename = new QShortcut(Qt::Key_F2, m_files, nullptr, nullptr, Qt::WidgetShortcut);
+    connect(rename, &QShortcut::activated, this, &RemoteDetails::renameContent);
+    const auto copyPath = [this]
+    {
+        const auto rows = m_files->selectionModel()->selectedRows();
+        if (m_online && (m_tab == static_cast<int>(Detail::Files)) && (rows.size() == 1))
+            QGuiApplication::clipboard()->setText(m_tree->relativePath(rows.first()));
+    };
+    const auto *copy = new QShortcut(QKeySequence::Copy, m_files, nullptr, nullptr, Qt::WidgetShortcut);
+    connect(copy, &QShortcut::activated, this, copyPath);
     m_files->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_files, &QWidget::customContextMenuRequested, this, [this](const QPoint &point)
+    connect(m_files, &QWidget::customContextMenuRequested, this, [this, copyPath](const QPoint &point)
     {
         if ((m_tab != static_cast<int>(Detail::Files)) || !m_online)
             return;
@@ -433,7 +449,22 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
 
         auto *menu = new QMenu(m_files);
         menu->setAttribute(Qt::WA_DeleteOnClose);
-        const auto files = m_tree->selectedFiles(m_files->selectionModel()->selectedRows());
+        connect(m_tree, &QAbstractItemModel::modelAboutToBeReset, menu, &QMenu::close);
+        connect(m_files->selectionModel(), &QItemSelectionModel::selectionChanged, menu, &QMenu::close);
+        const auto rows = m_files->selectionModel()->selectedRows();
+        if (rows.size() == 1)
+        {
+            const bool folder = m_tree->rowCount(rows.first()) > 0;
+            const auto action = folder ? Action::RenameFolder : Action::RenameFile;
+            auto *renameAction = menu->addAction(RemoteControls::actionName(action) + u"…", this, &RemoteDetails::renameContent);
+            renameAction->setShortcut(Qt::Key_F2);
+            renameAction->setEnabled(feed->canSubmit(action) && m_tree->hasFileIds()
+                    && (m_tree->metadata().files.size() <= Remote::UploadMetadata::MAX_SELECTION)
+                    && (m_list.selectedTargets() == QList<TransferTarget> {m_target}) && !feed->review({m_target}).isEmpty());
+            menu->addAction(tr("Copy relative path"), this, copyPath)->setShortcut(QKeySequence::Copy);
+            menu->addSeparator();
+        }
+        const auto files = m_tree->selectedFiles(rows);
         if (!feed->canSubmit(Remote::Action::FilePriority))
             menu->addAction(tr("Enable controls and wait for pending actions"))->setEnabled(false);
         else if (!m_tree->hasFileIds())
@@ -492,6 +523,105 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
         m_trackers->setVisible((m_tab == static_cast<int>(Detail::Trackers)) && Remote::isEnabled(Remote::Feature::Management));
         m_table->show();
     });
+}
+
+void RemoteDetails::renameContent()
+{
+    auto *feed = qobject_cast<RemoteTransferFeed *>(&m_list.feed());
+    const auto rows = m_files->selectionModel()->selectedRows();
+    if (!feed || !m_online || (m_tab != static_cast<int>(Detail::Files)) || (rows.size() != 1)
+            || (m_list.selectedTargets() != QList<TransferTarget> {m_target}) || !m_tree->hasFileIds()
+            || (m_tree->metadata().files.size() > Remote::UploadMetadata::MAX_SELECTION))
+        return;
+
+    const bool folder = m_tree->rowCount(rows.first()) > 0;
+    const auto action = folder ? Action::RenameFolder : Action::RenameFile;
+    const auto targets = feed->review({m_target});
+    if (targets.isEmpty() || !feed->canSubmit(action))
+        return;
+    const auto oldPath = m_tree->relativePath(rows.first());
+    const QString parent = oldPath.left(oldPath.lastIndexOf(u'/') + 1);
+    const QString original = oldPath.sliced(parent.size());
+    const auto files = m_tree->metadata().files;
+    const auto count = m_tree->selectedFiles(rows).size();
+    QSet<QString> siblings;
+    for (const auto &file : files)
+    {
+        if (file.path.startsWith(parent, Qt::CaseInsensitive))
+            siblings.insert(file.path.sliced(parent.size()).section(u'/', 0, 0).normalized(QString::NormalizationForm_C).toCaseFolded());
+    }
+
+    auto *dialog = new QDialog(this);
+    dialog->setObjectName(u"remoteContentRename"_s);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    const auto title = RemoteControls::actionName(action);
+    dialog->setWindowTitle(title);
+    dialog->setMinimumWidth(460);
+    auto *form = new QFormLayout(dialog);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    const auto showText = [dialog, form](const QString &text)
+    {
+        auto *label = new QLabel(dialog);
+        label->setTextFormat(Qt::PlainText);
+        label->setWordWrap(true);
+        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        label->setText(text);
+        form->addRow(label);
+        return label;
+    };
+    showText(m_connection.serverLabel());
+    showText(tr("Torrent — %1").arg(targets.first().review->name));
+    showText(tr("Current path — %1").arg(oldPath));
+    auto *name = new QLineEdit(original, dialog);
+    name->setObjectName(u"contentName"_s);
+    name->setMaxLength(256);
+    name->setSelection(0, (!folder && (original.lastIndexOf(u'.') > 0)) ? original.lastIndexOf(u'.') : original.size());
+    form->addRow(tr("New name"), name);
+    auto *hint = showText({});
+    showText(folder ? tr("This changes the paths of %1 files on the server. Check that the destination is unused.").arg(count)
+                    : tr("This renames the file on the server. Check that the destination is unused."));
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    form->addRow(buttons);
+    auto *apply = buttons->button(QDialogButtonBox::Ok);
+    apply->setText(title);
+    const auto validate = [apply, name, original, siblings, parent, hint]
+    {
+        const auto text = name->text();
+        const bool valid = Remote::validContentName(text) && ((parent.size() + text.size()) <= 4096);
+        const bool taken = siblings.contains(text.normalized(QString::NormalizationForm_C).toCaseFolded());
+        apply->setEnabled(valid && !taken);
+        if (!valid)
+            hint->setText(tr("Enter a single valid name without a path."));
+        else if (text == original)
+            hint->setText(tr("Choose a new name in this folder."));
+        else if (taken)
+            hint->setText(tr("This name is already in use."));
+        else
+            hint->setText(tr("New path — %1").arg(parent + text));
+    };
+    connect(name, &QLineEdit::textChanged, dialog, validate);
+    validate();
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    connect(feed, &RemoteTransferFeed::retired, dialog, &QDialog::reject);
+    connect(&m_connection, &Remote::Connection::controlsRevoked, dialog, &QDialog::reject);
+    connect(m_tree, &QAbstractItemModel::modelAboutToBeReset, dialog, &QDialog::reject);
+    connect(m_files->selectionModel(), &QItemSelectionModel::selectionChanged, dialog, &QDialog::reject);
+    connect(m_list.selectionModel(), &QItemSelectionModel::selectionChanged, dialog, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, [=, this, target = m_target]
+    {
+        if (!apply->isEnabled() || !m_online || (target != m_target) || !m_tree->hasFileIds()
+                || (m_tab != static_cast<int>(Detail::Files)) || (m_list.selectedTargets() != QList<TransferTarget> {target})
+                || (m_files->selectionModel()->selectedRows() != rows) || (files != m_tree->metadata().files)
+                || (feed->review({target}) != targets) || !feed->canSubmit(action))
+            return dialog->reject();
+        Remote::Command change {action, targets, 0, name->text()};
+        change.reviewed = true;
+        change.serverPath = oldPath;
+        change.fileLayout = files;
+        if (feed->submit(change, {target}))
+            dialog->accept();
+    });
+    dialog->open();
 }
 
 void RemoteDetails::populateTrackers(QMenu *menu)

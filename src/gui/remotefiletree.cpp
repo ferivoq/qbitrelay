@@ -72,7 +72,7 @@ int RemoteFileTree::rowCount(const QModelIndex &parent) const
 
 int RemoteFileTree::columnCount(const QModelIndex &) const
 {
-    return m_live ? 4 : (m_editable ? 3 : 2);
+    return m_live ? 6 : (m_editable ? 3 : 2);
 }
 
 QVariant RemoteFileTree::headerData(const int section, const Qt::Orientation orientation, const int role) const
@@ -83,6 +83,10 @@ QVariant RemoteFileTree::headerData(const int section, const Qt::Orientation ori
         return tr("Name");
     if (section == 1)
         return tr("Size");
+    if (m_live && (section == 4))
+        return tr("Availability");
+    if (m_live && (section == 5))
+        return tr("Piece range");
     return (m_live && (section == 2)) ? tr("Progress") : tr("Priority");
 }
 
@@ -119,6 +123,15 @@ QVariant RemoteFileTree::data(const QModelIndex &index, const int role) const
     {
         const double progress = folder ? (node.size ? (node.completed / node.size) : -1) : m_progress.at(node.file);
         return (progress < 0) ? tr("Unavailable") : tr("%1%").arg(progress * 100, 0, 'f', 1);
+    }
+    if (m_live && (index.column() >= 4))
+    {
+        if (folder)
+            return {};
+        if (index.column() == 5)
+            return m_pieceRanges.at(node.file).isEmpty() ? tr("Unavailable") : m_pieceRanges.at(node.file);
+        const double available = m_availability.at(node.file);
+        return ((available < 0) || (available > 1)) ? tr("Unavailable") : tr("%1%").arg(available * 100, 0, 'f', 1);
     }
     if (m_priorities.isEmpty())
         return tr("Server default");
@@ -253,6 +266,8 @@ void RemoteFileTree::reset(Remote::UploadMetadata metadata, const bool editable)
     m_filter.clear();
     m_priorities.clear();
     m_progress.clear();
+    m_availability.clear();
+    m_pieceRanges.clear();
     build();
     aggregate();
     endResetModel();
@@ -263,6 +278,8 @@ void RemoteFileTree::updateFiles(const Remote::DetailRows &details)
     bool rebuild = !m_live || (m_metadata.files.size() != details.rows.size());
     QList<int> priorities;
     QList<double> progress;
+    QList<double> availability;
+    QStringList pieceRanges;
     for (int i = 0; i < details.rows.size(); ++i)
     {
         const auto &row = details.rows.at(i);
@@ -270,9 +287,12 @@ void RemoteFileTree::updateFiles(const Remote::DetailRows &details)
                 || (m_metadata.files.at(i).size != row.at(1).toLongLong());
         progress.append(row.at(2).isValid() ? row.at(2).toDouble() : -1);
         priorities.append(row.at(3).isValid() ? row.at(3).toInt() : -1);
+        availability.append(row.value(4).isValid() ? row.at(4).toDouble() : -1);
+        pieceRanges.append(row.value(5).toString());
     }
     m_indexed = !details.fileIds.isEmpty() && (details.fileIds.size() == details.rows.size());
-    if (!rebuild && (priorities == m_priorities) && (progress == m_progress))
+    const bool detailsChanged = (availability != m_availability) || (pieceRanges != m_pieceRanges);
+    if (!rebuild && !detailsChanged && (priorities == m_priorities) && (progress == m_progress))
         return;
     if (rebuild)
     {
@@ -288,6 +308,19 @@ void RemoteFileTree::updateFiles(const Remote::DetailRows &details)
     m_priorities = std::move(priorities);
     m_progress = std::move(progress);
     aggregate();
+    if (!rebuild && detailsChanged)
+    {
+        // Availability and piece ranges only appear on leaves. In a large tree a
+        // single changed file must not invalidate every expanded folder.
+        for (const auto &node : std::as_const(m_nodes))
+        {
+            if ((node.file >= 0) && ((availability.at(node.file) != m_availability.at(node.file))
+                    || (pieceRanges.at(node.file) != m_pieceRanges.at(node.file))))
+                m_nodes[node.parent].changed = true;
+        }
+    }
+    m_availability = std::move(availability);
+    m_pieceRanges = std::move(pieceRanges);
     if (rebuild)
         endResetModel();
     else
@@ -316,6 +349,20 @@ void RemoteFileTree::filterFiles()
                 m_matches.append(i);
         }
     }
+}
+
+QString RemoteFileTree::relativePath(const QModelIndex &index) const
+{
+    if (!index.isValid() || (index.model() != this))
+        return {};
+    const auto &node = m_nodes.at(index.internalId());
+    if (node.file >= 0)
+        return m_metadata.files.at(node.file).path;
+
+    QStringList parts {node.name};
+    for (int id = node.parent; id; id = m_nodes.at(id).parent)
+        parts.prepend(m_nodes.at(id).name);
+    return parts.join(u'/');
 }
 
 QList<int> RemoteFileTree::selectedFiles(const QModelIndexList &rows) const

@@ -55,6 +55,7 @@ public:
     void setFilter(const QString &text);
     void prioritize(const QModelIndexList &rows, int priority, bool preserveWanted = false);
     QList<int> selectedFiles(const QModelIndexList &rows) const;
+    QString relativePath(const QModelIndex &index) const;
 
     const Remote::UploadMetadata &metadata() const { return m_metadata; }
     const QList<int> &priorities() const { return m_priorities; }
@@ -92,6 +93,8 @@ private:
     QList<Node> m_nodes {Node {}};
     QList<int> m_priorities;
     QList<double> m_progress;
+    QList<double> m_availability;
+    QStringList m_pieceRanges;
     QList<int> m_matches;
     QString m_filter;
     bool m_editable = false;

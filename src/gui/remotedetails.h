@@ -64,6 +64,7 @@ private:
     void select();
     void populateTrackers(QMenu *menu);
     void editTracker(Remote::Action action, int row);
+    void renameContent();
     void clear(const QString &message);
 
     Remote::Connection &m_connection;

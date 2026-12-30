@@ -236,6 +236,13 @@ namespace Remote
                 return;
             }
 
+            if (isContentRename(command.action) && ((selection != m_selection) || (m_tab != Detail::Files)
+                    || (command.targets.size() != 1) || (command.targets.first().id != m_detailId)
+                    || (command.fileLayout != m_detailReader.files())))
+            {
+                emit commandFinished(result);
+                return;
+            }
             if (isTrackerAction(command.action) && ((selection != m_selection) || (m_tab != Detail::Trackers)
                     || (command.targets.size() != 1) || (command.targets.first().id != m_detailId)
                     || (command.trackerRevision != m_detailReader.trackers().revision)))
@@ -271,7 +278,16 @@ namespace Remote
             }
 
             m_operation->checking = true;
-            const auto checkBaseline = [this, token, permission, review, selection](const QByteArray &body)
+            const auto allowed = [this, token, permission, review, selection]
+            {
+                const auto &command = m_operation->command;
+                return *permission && (!review || *review) && (token == m_committed) && !m_data.pending()
+                        && m_sync && !m_recovering && m_negotiated
+                        && supportsCommand(command.action, m_info.apiVersion, m_data.snapshot().serverState)
+                        && (!isContentRename(command.action) || ((selection == m_selection) && (m_tab == Detail::Files)
+                            && (command.targets.first().id == m_detailId) && (command.fileLayout == m_detailReader.files())));
+            };
+            const auto checkBaseline = [this, allowed, selection](const QByteArray &body)
             {
                 m_operation->reply = nullptr;
                 const auto &command = m_operation->command;
@@ -289,10 +305,27 @@ namespace Remote
                     return finishCommand(Outcome::Conflict);
 
                 // Recheck the grant and the committed view after the asynchronous preflight.
-                if (!*permission || (review && !*review) || (token != m_committed) || m_data.pending()
-                        || !m_sync || m_recovering || !m_negotiated
-                        || !supportsCommand(command.action, m_info.apiVersion, m_data.snapshot().serverState))
+                if (!allowed())
                     return finishCommand(Outcome::Invalid);
+                if (isContentRename(command.action))
+                {
+                    // A matching transfer record alone cannot detect another client's content rename.
+                    const auto resource = u"torrents/files?hash="_s + command.targets.first().id;
+                    m_operation->reply = readJson(resource, [this, allowed](const QByteArray &files)
+                    {
+                        m_operation->reply = nullptr;
+                        DetailReader reader;
+                        if (!reader.parse(Detail::Files, files).available)
+                            return finishCommand(Outcome::Unavailable);
+                        if (reader.files() != m_operation->command.fileLayout)
+                            return finishCommand(Outcome::Conflict);
+                        if (!allowed())
+                            return finishCommand(Outcome::Invalid);
+                        m_operation->checking = false;
+                        postCommand();
+                    }, MAX_FILE_LIST);
+                    return;
+                }
                 m_operation->checking = false;
                 postCommand();
             };
@@ -595,7 +628,7 @@ namespace Remote
                 if (snapshot.serverState.paused == (command.action == Action::PauseSession))
                     finishCommand(Outcome::Confirmed);
             }
-            else if ((command.action != Action::FilePriority) && !isTrackerAction(command.action))
+            else if ((command.action != Action::FilePriority) && !isTrackerAction(command.action) && !isContentRename(command.action))
             {
                 operation.result.unconfirmed = unconfirmedTargets(command, operation.submission, snapshot);
                 if (operation.result.unconfirmed.isEmpty())
@@ -620,12 +653,18 @@ namespace Remote
         {
             m_fileIds = QSet<int>(data.fileIds.cbegin(), data.fileIds.cend());
             if (!m_operation || m_operation->reply || (sequence <= m_operation->afterSequence)
-                    || (m_operation->command.action != Action::FilePriority))
+                    || ((m_operation->command.action != Action::FilePriority) && !isContentRename(m_operation->command.action)))
                 return;
             const auto &command = m_operation->command;
             const auto &target = command.targets.first();
             if ((target.id != m_detailId) || (target.incarnation != m_data.snapshot().torrents.value(target.id).incarnation))
                 return;
+            if (isContentRename(command.action))
+            {
+                if (m_detailReader.files() == m_operation->submission.expectedFiles)
+                    finishCommand(Outcome::Confirmed);
+                return;
+            }
             for (const int index : command.files)
             {
                 if (!m_fileIds.contains(index) || (data.rows.at(index).at(3).toInt() != command.value))
@@ -1210,7 +1249,7 @@ void Connection::acknowledge(const SyncToken &token, const bool applied)
 
 void Connection::selectDetail(const QString &id, const Detail tab)
 {
-    invalidateTrackerReview();
+    invalidateDetailReview();
     ++m_selection;
     if (!isEnabled(Feature::Details) || !m_worker || (m_status.state != State::Ready))
         return;
@@ -1251,8 +1290,8 @@ bool Connection::submit(const SyncToken &token, const Command &command)
         return false;
 
     invalidateReview();
-    m_trackerReview = isTrackerAction(command.action);
-    if (needsReview(command.action) || m_trackerReview || isRateAction(command.action))
+    m_detailReview = isTrackerAction(command.action) || isContentRename(command.action);
+    if (needsReview(command.action) || m_detailReview || isRateAction(command.action))
         m_review = std::make_shared<std::atomic_bool>(true);
     m_commandId = QUuid::createUuid();
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, token, command, id = m_commandId,
@@ -1264,9 +1303,9 @@ bool Connection::submit(const SyncToken &token, const Command &command)
     return true;
 }
 
-void Connection::invalidateTrackerReview()
+void Connection::invalidateDetailReview()
 {
-    if (m_trackerReview)
+    if (m_detailReview)
         invalidateReview();
 }
 
@@ -1275,7 +1314,7 @@ void Connection::invalidateReview()
     if (m_review)
         *m_review = false;
     m_review.reset();
-    m_trackerReview = false;
+    m_detailReview = false;
 }
 
 QUuid Connection::inspect(const Query query, const ServerPath &path)

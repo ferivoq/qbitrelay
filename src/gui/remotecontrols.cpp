@@ -74,6 +74,8 @@ QString RemoteControls::actionName(const Action action)
     case Action::AddTag: return tr("Add tag");
     case Action::RemoveTag: return tr("Remove tag");
     case Action::FilePriority: return tr("File priority");
+    case Action::RenameFile: return tr("Rename file");
+    case Action::RenameFolder: return tr("Rename folder");
     case Action::AddMagnet: return tr("Add magnet");
     case Action::UploadTorrent: return tr("Upload torrent");
     case Action::PauseSession: return tr("Pause server session");

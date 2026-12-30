@@ -28,6 +28,7 @@
 #include "details.h"
 
 #include <limits>
+#include <utility>
 
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -160,6 +161,7 @@ bool DetailReader::mergePeers(const QJsonObject &object)
 
 DetailRows DetailReader::parse(const Detail tab, const QByteArray &body)
 {
+    m_files.clear();
     const auto document = QJsonDocument::fromJson(body);
     DetailRows result;
     if (tab == Detail::Peers)
@@ -207,6 +209,7 @@ DetailRows DetailReader::parse(const Detail tab, const QByteArray &body)
         m_trackers = TrackerList::parse(entries);
         result.trackerRevision = m_trackers.revision;
     }
+    QList<UploadFile> files;
     qint64 totalSize = 0;
     for (qsizetype i = 0; i < entries.size(); ++i)
     {
@@ -238,9 +241,18 @@ DetailRows DetailReader::parse(const Detail tab, const QByteArray &body)
             const int index = entry.value(u"index").toInt(-1);
             // Stock files returns an unfiltered, index-ordered array. Keep other shapes view-only.
             if ((index == i) && (result.fileIds.size() == i) && (entry.value(u"priority").toInt(-1) >= 0))
+            {
                 result.fileIds.append(index);
+                if (entries.size() <= UploadMetadata::MAX_SELECTION)
+                    files.append({name, size});
+            }
+            const auto pieces = entry.value(u"piece_range").toArray();
+            const int first = (pieces.size() == 2) ? pieces.at(0).toInt(-1) : -1;
+            const int last = (pieces.size() == 2) ? pieces.at(1).toInt(-1) : -1;
+            const auto availability = entry.value(u"availability").toDouble(-1);
             result.rows.append(QVariantList {name, size, ((progress >= 0) && (progress <= 1)) ? progress : -1,
-                    entry.value(u"priority").toInt(-1)});
+                    entry.value(u"priority").toInt(-1), availability,
+                    ((first >= 0) && (last >= first)) ? u"%1–%2"_s.arg(first).arg(last) : QString()});
         }
         else if (tab == Detail::Trackers)
             result.rows.append(QVariantList {source(entry), cell(entry.value(u"status")),
@@ -250,6 +262,8 @@ DetailRows DetailReader::parse(const Detail tab, const QByteArray &body)
     }
     if (result.fileIds.size() != result.rows.size())
         result.fileIds.clear();
+    else
+        m_files = std::move(files);
     result.available = true;
     return result;
 }
