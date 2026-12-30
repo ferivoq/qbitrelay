@@ -868,6 +868,8 @@ namespace BitTorrent
         using AddTorrentAlertHandler = std::function<void (const lt::add_torrent_alert *alert)>;
         QList<AddTorrentAlertHandler> m_addTorrentAlertHandlers;
 
+        // Until the metadata add alert arrives, a local add for the same ID must wait for cleanup.
+        QHash<TorrentID, std::function<void ()>> m_pendingMetadata;
         QHash<TorrentID, lt::torrent_handle> m_downloadedMetadata;
 
         QHash<TorrentID, TorrentImpl *> m_torrents;

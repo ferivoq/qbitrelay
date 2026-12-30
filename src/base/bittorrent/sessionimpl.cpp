@@ -2953,6 +2953,19 @@ bool SessionImpl::addTorrent_impl(const TorrentDescriptor &torrentDescr, const A
     if (infoHash.isHybrid())
         cancelDownloadMetadata(altID);
 
+    // A canceled preview may still be waiting for its native handle. Submit the real
+    // local add only after that handle is removed, otherwise libtorrent sees a duplicate.
+    auto pending = m_pendingMetadata.find(id);
+    if ((pending == m_pendingMetadata.end()) && infoHash.isHybrid())
+        pending = m_pendingMetadata.find(altID);
+    if (pending != m_pendingMetadata.end())
+    {
+        if (pending.value())
+            return false;
+        pending.value() = [this, torrentDescr, addTorrentParams] { addTorrent(torrentDescr, addTorrentParams); };
+        return true;
+    }
+
     LoadTorrentParams loadTorrentParams = initLoadTorrentParams(addTorrentParams);
     lt::add_torrent_params &p = loadTorrentParams.ltAddTorrentParams;
     p = torrentDescr.ltAddTorrentParams();
@@ -3329,6 +3342,9 @@ bool SessionImpl::downloadMetadata(const TorrentDescriptor &torrentDescr)
     p.max_uploads = maxUploadsPerTorrent();
 
     const auto id = TorrentID::fromInfoHash(infoHash);
+    if (m_pendingMetadata.contains(id))
+        return false;
+
     const Path savePath = Utils::Fs::tempPath() / Path(id.toString());
     p.save_path = savePath.toString().toStdString();
 
@@ -3336,6 +3352,8 @@ bool SessionImpl::downloadMetadata(const TorrentDescriptor &torrentDescr)
     p.flags &= ~lt::torrent_flags::paused;
     p.flags &= ~lt::torrent_flags::auto_managed;
 
+    // Never adopt a concurrently added torrent as a temporary preview.
+    p.flags |= lt::torrent_flags::duplicate_is_error;
     // Solution to avoid accidental file writes
     p.flags |= lt::torrent_flags::upload_mode;
 
@@ -3346,32 +3364,38 @@ bool SessionImpl::downloadMetadata(const TorrentDescriptor &torrentDescr)
     // Adding torrent to libtorrent session
     m_nativeSession->async_add_torrent(p);
     m_downloadedMetadata.insert(id, {});
-    m_addTorrentAlertHandlers.append([this](const lt::add_torrent_alert *alert)
+    m_pendingMetadata.insert(id, {});
+    m_addTorrentAlertHandlers.append([this, id](const lt::add_torrent_alert *alert)
     {
-        if (alert->error)
+        const auto deferredAdd = m_pendingMetadata.take(id);
+        if (!m_downloadedMetadata.contains(id))
+        {
+            // Cancellation won the race with async_add_torrent(). Only this preview
+            // owns the returned handle. Never remove content or a duplicate.
+            if (!alert->error && alert->handle.is_valid())
+                m_nativeSession->remove_torrent(alert->handle);
+        }
+        else if (alert->error)
         {
             const QString msg = QString::fromStdString(alert->message());
             LogMsg(tr("Failed to download torrent metadata. Reason: \"%1\"").arg(msg), Log::WARNING);
 
-            m_downloadedMetadata.remove(getInfoHash(alert->params).toTorrentID());
+            m_downloadedMetadata.remove(id);
         }
         else
         {
             const InfoHash infoHash = getInfoHash(alert->handle);
-            const auto torrentID = TorrentID::fromInfoHash(infoHash);
-
-            if (const auto downloadedMetadataIter = m_downloadedMetadata.find(torrentID)
-                ; downloadedMetadataIter != m_downloadedMetadata.end())
+            m_downloadedMetadata[id] = alert->handle;
+            if (infoHash.isHybrid())
             {
-                downloadedMetadataIter.value() = alert->handle;
-                if (infoHash.isHybrid())
-                {
-                    // index hybrid magnet links by both v1 and v2 info hashes
-                    const auto altID = TorrentID::fromSHA1Hash(infoHash.v1());
-                    m_downloadedMetadata[altID] = alert->handle;
-                }
+                // index hybrid magnet links by both v1 and v2 info hashes
+                const auto altID = TorrentID::fromSHA1Hash(infoHash.v1());
+                m_downloadedMetadata[altID] = alert->handle;
             }
         }
+
+        if (deferredAdd)
+            deferredAdd();
     });
 
     return true;

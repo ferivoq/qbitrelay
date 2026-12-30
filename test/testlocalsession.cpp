@@ -1232,6 +1232,46 @@ private slots:
     }
 #endif
 
+    void testCancelMetadata() const
+    {
+        QFETCH_GLOBAL(ResumeDataStorageType, storage);
+        const QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const LocalSession run {root, storage};
+        auto *session = Session::instance();
+        QTRY_VERIFY_WITH_TIMEOUT(session->isRestored(), 10000);
+
+        const auto descriptor = TorrentDescriptor::load(makeTorrent("preview.bin"));
+        QVERIFY(descriptor);
+        const auto id = descriptor.value().infoHash().toTorrentID();
+        const auto link = TorrentDescriptor::parse(id.toString());
+        QVERIFY(link);
+        // Switch destinations before libtorrent returns the temporary handle.
+        QVERIFY(session->downloadMetadata(link.value()));
+        QVERIFY(session->cancelDownloadMetadata(id));
+        QVERIFY(!session->isKnownTorrent(descriptor.value().infoHash()));
+
+        // Accepting locally during a second preview must wait for the temporary
+        // handle. Its successful add also fences the earlier canceled request.
+        const auto other = TorrentDescriptor::load(makeTorrent("other.bin"));
+        QVERIFY(other);
+        const auto second = TorrentDescriptor::parse(other.value().infoHash().toTorrentID().toString());
+        QVERIFY(second);
+        QVERIFY(session->downloadMetadata(second.value()));
+        AddTorrentParams params;
+        params.addStopped = true;
+        params.savePath = Path(root.path());
+        QSignalSpy failed {session, &Session::addTorrentFailed};
+        QVERIFY(session->addTorrent(other.value(), params));
+        QTRY_VERIFY_WITH_TIMEOUT(session->findTorrent(other.value().infoHash()) || !failed.isEmpty(), 10000);
+        QVERIFY(failed.isEmpty());
+        QVERIFY(session->findTorrent(other.value().infoHash()));
+        QVERIFY(session->addTorrent(descriptor.value(), params));
+        QTRY_VERIFY_WITH_TIMEOUT(session->getTorrent(id) || !failed.isEmpty(), 10000);
+        QVERIFY(failed.isEmpty());
+        QVERIFY(session->getTorrent(id));
+    }
+
     void testResume() const
     {
         QFETCH_GLOBAL(ResumeDataStorageType, storage);
