@@ -188,6 +188,12 @@ Check the latest stable ancestry before integrating upstream changes. Run all co
 
 **Exit.** Publish preview evidence and outstanding checks with the exact source. Promote binaries only after clean native CI, installed client checks, signing and dependency review. Keep the last working package available for rollback.
 
+### M20 · Find and inspect server torrents
+
+Use the shared transfer list, filter input and detail reader from M2, M5 and M14. Add field selection, keyboard navigation to Files and a Copy menu that works without control permissions. Keep one server column layout separate from Local. Preserve the [preview gates](BETA_PREVIEW.md#before-wider-distribution).
+
+**Exit.** Check [server list navigation](BETA_PREVIEW.md#find-and-inspect-torrents) on a fresh profile and across server switches. Exercise the clipboard with missing values and changed selections. Verify that only tracker hosts are searchable, that viewing files never opens a local path and that the server receives only reads while browsing. Repeat the two macOS timing failures under load and check native CI separately.
+
 ## Test matrix and proposed performance gates
 
 | Layer | Required coverage |

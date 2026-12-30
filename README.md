@@ -2,11 +2,13 @@
 
 ![qBitRelay icon](assets/icon.svg)
 
-**[M19.2 beta preview](docs/BETA_PREVIEW.md)** · Linux x86-64 tested locally. Windows and macOS qualification is pending.
+**[M20 beta preview](docs/BETA_PREVIEW.md)** · Linux x86-64 tested locally. Windows and macOS qualification is pending.
 
 Created in [T3 Code](https://t3.codes).
 
 qBitRelay is a native C++/Qt fork of [qBittorrent 5.3.2](https://github.com/qbittorrent/qBittorrent/tree/release-5.3.2). The desktop starts on **Local**. Choose **Add server…** (under **Servers…** after your first connection) to enter a Web UI address and sign in. Select **Enable controls when I connect to this server** once to manage torrents on future connections. Leave it off for read-only access. Use HTTPS when possible. The [password menu](docs/DAILY_USE.md#sign-in-once) supports session memory and the system keychain on supported builds. HTTP requires explicit permission to remember a password and sends it without encryption.
+
+On a server, use [**Filter by**](docs/BETA_PREVIEW.md#find-and-inspect-torrents) to search by name, category, tags, path, tracker host or info hash. Double-click a torrent to see its files. Right-click to copy names, hashes or server save paths. These tools work in read-only mode.
 
 Open a `.torrent` file or a magnet link and choose **Add to** in the [destination picker](docs/DAILY_USE.md#open-a-torrent-file). Select Local or a saved server, review its settings and confirm the add. Remote adds support categories, tags, names, content layout, download order and queue position. Local transfers continue running.
 
@@ -22,11 +24,11 @@ For [tracker management](docs/TRACKERS_AND_LIMITS.md), select one torrent and op
 
 Press **Ctrl+F** (**⌘F** on macOS) to search the remote list. **Esc** clears the search and returns to the table. **History** shows recent command results. Press **F5** to refresh a connected server. Hover over the connection status to check the server and Web API versions.
 
-The Linux GUI executable is `qbitrelay`. The desktop uses its own default settings and data directories. Explicit profiles retain their original layout, including the M5–M19 Linux preview AppImages. Quit the old preview before opening the new one. The headless executable remains `qbittorrent-nox`.
+The Linux GUI executable is `qbitrelay`. The desktop uses its own default settings and data directories. Explicit profiles retain their original layout, including the M5–M20 Linux preview AppImages. Quit the old preview before opening the new one. The headless executable remains `qbittorrent-nox`.
 
 [Compare main with upstream master](https://github.com/ferivoq/qbitrelay/compare/qbittorrent:master...ferivoq:main). GitHub counts commits unique to the stable release branch alongside qBitRelay changes.
 
-- [M18 recovery and M19 beta preview checks](docs/BETA_PREVIEW.md)
+- [M20 server list, M18 recovery and beta preview checks](docs/BETA_PREVIEW.md)
 - [M17 file and folder renames](docs/CONTENT_MANAGEMENT.md)
 - [M16 batch adds](docs/BATCH_ADDS.md)
 - [M15 server preferences](docs/SERVER_PREFERENCES.md)

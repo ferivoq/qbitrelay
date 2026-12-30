@@ -1,6 +1,6 @@
-# qBitRelay M19 beta preview
+# qBitRelay M20 beta preview
 
-**Linux x86-64 preview M19.2.** [Password choices](DAILY_USE.md#sign-in-once) now work on explicitly approved HTTP connections. **Ask every time** remains the default. The profile editor reserves space for the full transport warning when switching from HTTPS to HTTP.
+**Linux x86-64 preview M20.** [Search, inspect and copy](#find-and-inspect-torrents) from the server list, including in read-only mode. M19.2 added [password choices](DAILY_USE.md#sign-in-once) for explicitly approved HTTP connections. **Ask every time** remains the default. The profile editor reserves space for the full transport warning when switching from HTTPS to HTTP.
 
 M19.2 includes the M19.1 fix for content renames. Ubuntu CI with Qt 6.6.3 caught temporary string references in the first M19 source. The client now owns the generated paths and request URL before using them.
 
@@ -13,6 +13,15 @@ Quit the previous preview before starting this one. The AppImage uses the same `
 3. For an individual upload, review the [files and priorities](FILE_SELECTION.md). For several sources, choose the items to send and shared settings in the [batch review](BATCH_ADDS.md). **Start torrent** defaults to off. Custom file selections always start stopped.
 4. Use the gear for [server preferences](SERVER_PREFERENCES.md). Right-click transfers for management actions. **F2** changes a display name in the list. In **Files** it [renames server content](CONTENT_MANAGEMENT.md). Review the affected files before confirming.
 5. Press **F5** for a fresh poll while connected, or to reconnect after automatic retries finish. Check **History** after a lost response. Verify the current state before repeating an operation.
+
+## Find and inspect torrents
+
+1. Press **Ctrl+F** (**Command+F** on macOS) in the server list. **Filter by** starts on **Name**. You can also choose **Category**, **Tags**, **Save Path**, **Incomplete Save Path**, **Tracker**, **Info Hash v1** or **Info Hash v2**. The search uses the desktop's pattern setting and combines with the sidebar. Tracker searches use the displayed host only. The count shows how many rows remain.
+2. Press **Enter** in the filter to select the first match. Press **Enter** on one selected torrent, double-click it or choose **Show files** to open the server's Files tab. This expands a collapsed pane and leaves the server files untouched. Local keeps its configured double-click actions.
+3. Use **Ctrl+F** in Files to filter the file tree. Press it again to return to the torrent filter. **Esc** clears a file query, then returns to the list. In the torrent filter, **Esc** clears the query and returns to the list in one step.
+4. Right-click one or more torrents and choose **Copy**. Names, server save paths and reported v1 or v2 info hashes are copied one per line. A choice is unavailable when any selected torrent lacks a single-line value. The clipboard can be shared with other apps. Copy only values you intend to share.
+
+The server list starts from the Local column layout and gives **Name** more space when its width is still the default. Drag column dividers or right-click a heading to customize the list. All servers share the resulting layout within this desktop profile. Local keeps its own layout. Search text stays on this computer and resets with a new full snapshot.
 
 ## Desktop behavior and limits
 
@@ -28,16 +37,16 @@ This audit follows the [original action inventory](LOCAL_TRANSFERS.md#action-inv
 | Files | Local integration and file access | File priorities, availability, piece ranges, copy relative path and same-parent rename. No local open, shell action or automatic path mapping. |
 | Magnets | Optional local metadata discovery | Preview the ID and name before submission. The server needs metadata before files can be edited. |
 | Startup and accounts | The local engine starts with the desktop | One selected server at a time. Profiles are saved independently. A failed switch leaves the existing target intact. |
-| Search, sort and filters | Native multi-column search and filter menus | Name search with **Ctrl+F**, category, tag, status and tracker filters, native column controls. The desktop never requests tracker favicons on a server's behalf. |
+| Search, sort and filters | Native column search and filter menus | Search eight fields, use the sidebar and customize columns. The desktop never requests tracker favicons on a server's behalf. |
 | Start, stop and queue | Native toolbar, list and shortcuts | Selected transfers only. Queue actions require server queueing. **Ctrl+M** force starts one transfer on Linux. Use the menu for groups. |
 | Recheck and reannounce | Local engine actions | Confirm recheck for the selected IDs. Reannounce uses the server endpoint. No independent DHT action. |
-| Double-click and Enter | Run the configured local action for the transfer | Select the transfer to see details. Local double-click actions are disabled. |
+| Double-click and Enter | Run the configured local action for the transfer | Show the selected torrent's server files. |
 | Delete and permanent delete | Follow local confirmation preferences | Both shortcuts start with keeping content. Check the target and confirm separately to delete server files. No whole-filter deletion. |
 | Move and management | Native location and management dialogs | Review **Set location**, category or automatic management with the current paths. Category changes can move files. |
 | Categories and tags | Native registry and torrent menus | Manage labels in the sidebar. Only empty leaf categories may be deleted or have their paths edited. Only unused tags may be deleted. Apply tags to transfers by name. |
 | Limits and queueing | Local speed and queue controls | Per-torrent download and upload limits, including mixed selections. Server-wide limits and queueing use the gear. Some local scheduling and rate-mode controls are absent. |
 | Trackers and peers | Native tracker, peer and web seed tools | Manage trackers on one transfer. Peer, piece and web seed details are read-only. Private tracker URLs stay out of the list and history. |
-| Advanced torrent tools | Options, preview, export, creation and copy commands | No server super seeding, torrent creation, export or local file launch. Copy a relative path from Files or select a value in General. |
+| Advanced torrent tools | Options, preview, export, creation and copy commands | Copy names, server save paths or hashes from the list, a relative path from Files or a value from General. No server super seeding, torrent creation, export or local file launch. |
 | Session and tray | Local pause and resume, tray, statistics and completion behavior | Pause and resume require a supported API with reported state and a confirmation. Window and tray identify the target. Quitting the desktop leaves the server running. |
 | Search plugins, RSS, logs and automation | Configured on this computer | Local tools are hidden while using a server. History shows commands from this desktop. Local watched folders, incoming Web UI adds, resume files, hooks and power decisions remain local. |
 
@@ -67,6 +76,38 @@ test "$(git merge-tree --write-tree HEAD upstream/v5_3_x)" = "$(git rev-parse HE
 All three package workflows generate SHA-256 manifests. The [Linux job](../.github/workflows/ci_ubuntu.yaml) exercises the AppImage. The [macOS job](../.github/workflows/ci_macos.yaml) mounts the disk image read-only and checks the signature, executable identity and version. The [Windows job](../.github/workflows/ci_windows.yaml) compares the installed files to staging and checks that uninstall preserves an unrelated file. The installer has its own checksum.
 
 For GUI packages, [the fixture](../test/testremoteconnection.cpp) launches the packaged executable with its own temporary profile and synthetic stopped torrent. It authenticates over loopback, verifies the version, observes two sync frames and reads General, Files, Trackers, Peers, Web Seeds and Pieces with controls disabled. Only the fixture's own child process is closed. This checks packaged startup and the client's interaction with the built-in server. Stock server compatibility requires independent binaries.
+
+## M20 verification
+
+Use the [isolated Linux wrapper](LOCAL_REGRESSION.md#additional-network-isolation), the [desktop configurations](#qt-compatibility) and [stock server fixtures](REMOTE_CONTROLS.md#reproduction-on-linux). These commands assume the same build directories. Put the matching Qt kit's `bin` on PATH before building each SDK configuration.
+
+```sh
+out="$HOME/Code/qbitrelay-build"
+stock="$HOME/Code/qbitrelay-research"
+for name in desktop desktop-no-webui desktop-qt66 desktop-qt612; do
+    b="$out/$name"
+    cmake --build "$b" --parallel 2
+    run_qbitrelay_isolated env QBITRELAY_TEST_NOX="$stock/build-nox/qbittorrent-nox" \
+        ctest --test-dir "$b/test" --output-on-failure --no-tests=error
+done
+b="$out/desktop"
+run_qbitrelay_isolated "$b/test/testlocalsession" testRemoteBrowsing
+run_qbitrelay_isolated env QBITRELAY_SWITCHES=100 "$b/test/testlocalsession" testResume
+run_qbitrelay_isolated "$b/test/testremoteconnection" incompleteCommands contentRename
+run_qbitrelay_isolated env QBITRELAY_SCALE_ROWS=50000 QBITRELAY_SCALE_STEPS=60 "$b/test/testsyncscale" sortedList
+```
+
+The [browsing fixture](../test/testlocalsession.cpp) exercises eight fields, a hidden tracker URL path, copying reported hashes that differ from the API ID, missing values in a group, reopening a collapsed pane and menu dismissal on deselection. The server sees only GET requests. The switch test restores a changed column width on another server and checks that the Local header setting stayed unchanged. Both resume storage formats passed 100 additional page replacements each.
+
+On Ubuntu 26.04, all four desktop configurations passed 27/27 CTest entries each. The two Qt 6.10.2 builds covered the standard desktop and a build without the inbound Web UI or QtKeychain. The Qt 6.6.3 and 6.12.1 builds used the [assertion flags](#qt-compatibility). The final Qt 6.12.1 run used `ctest --parallel 2`. These 108 entries repeat the same suite across configurations.
+
+The Linux desktop client passed the stock `localServer` integration case against nox 5.0.5, 5.1.4, 5.2.4 and 5.3.2 and the upstream 5.3.2 desktop. Each ran in a separate loopback namespace with disposable data. The [M19.2 sign-in checks](#m192-sign-in-verification) at 96 and 144 DPI showed the complete warning and the enabled password choices after HTTP approval.
+
+The previous [macOS run](https://github.com/ferivoq/qbitrelay/actions/runs/52658799471) exposed two races in the [command test fixture](../test/testremoteconnection.cpp). A scheduled sync could consume the response for the next command. On Linux Qt 6.12.1, pausing the fixture before the eighth submission in `incompleteCommands` for 260 ms and before the 22nd submission in `contentRename` for 490 ms reproduced both failures. The tests now wait for the pending sync and selected file reads and verify their order. Both passed under the same delays and in five consecutive focused runs. Production networking is unchanged. Native macOS confirmation remains outstanding.
+
+With 50,000 synthetic transfers and 60 ordinary frames, the sorted-list fixture recorded a 7.26 ms 95th-percentile GUI update. The burst, removal and full replacement took 393, 91 and 893 ms of GUI time respectively. First delivery and application took 2.18 seconds. These timings include concurrent test activity. Typing and clipboard latency were outside this benchmark.
+
+The x86-64 AppImage passed Wayland startup and shutdown and the packaged desktop loopback probe. With stock nox 5.3.2, Xvfb, Openbox and a disposable GNOME Keyring, the app reconnected after a restart without asking for the password. Settings held only the keychain reference. **Enter** selected the filtered result and opened Files on the next press. **Ctrl+F** filtered server files. Copying a synthetic name to the X11 clipboard worked in both read-only mode and with controls enabled. A separate dark-theme check of the packaged executable with qt6ct showed full toolbar labels at 1150 × 740.
 
 ## M19.2 sign-in verification
 
