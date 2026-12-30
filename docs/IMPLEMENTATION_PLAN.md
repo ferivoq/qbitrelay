@@ -1,6 +1,6 @@
 # Implementation plan
 
-**[M19](BETA_PREVIEW.md) is the current preview.** M15–M18 build on the [M14 desktop controls](DESKTOP_UX.md). [M13](TRANSFER_OPTIONS.md) covers magnet routing and transfer options. [M12](ORGANIZATION.md) covers folders, names, categories, tags and details. [M11](TRACKERS_AND_LIMITS.md) covers trackers, speed limits and server queueing. [M10](FILE_SELECTION.md) covers file selection before upload. [M9](DAILY_USE.md) covers sign-in, keychain integration and destinations. The [M8 record](RELEASE_QUALIFICATION.md) distinguishes the tested Linux preview from the remaining native release gates. The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [M7 record](REMOTE_MANAGEMENT.md) covers reviewed file operations and server preferences. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
+**[M24](BETA_PREVIEW.md) is the current preview.** M15–M18 build on the [M14 desktop controls](DESKTOP_UX.md). [M13](TRANSFER_OPTIONS.md) covers magnet routing and transfer options. [M12](ORGANIZATION.md) covers folders, names, categories, tags and details. [M11](TRACKERS_AND_LIMITS.md) covers trackers, speed limits and server queueing. [M10](FILE_SELECTION.md) covers file selection before upload. [M9](DAILY_USE.md) covers sign-in, keychain integration and destinations. The [M8 record](RELEASE_QUALIFICATION.md) distinguishes the tested Linux preview from the remaining native release gates. The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [M7 record](REMOTE_MANAGEMENT.md) covers reviewed file operations and server preferences. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
 
 ## Decisions for review
 
@@ -193,6 +193,30 @@ Check the latest stable ancestry before integrating upstream changes. Run all co
 Use the shared transfer list, filter input and detail reader from M2, M5 and M14. Add field selection, keyboard navigation to Files and a Copy menu that works without control permissions. Keep one server column layout separate from Local. Preserve the [preview gates](BETA_PREVIEW.md#before-wider-distribution).
 
 **Exit.** Check [server list navigation](BETA_PREVIEW.md#find-and-inspect-torrents) on a fresh profile and across server switches. Exercise the clipboard with missing values and changed selections. Verify that only tracker hosts are searchable, that viewing files never opens a local path and that the server receives only reads while browsing. Repeat the two macOS timing failures under load and check native CI separately.
+
+### M21 · Verify native packages
+
+Run the installed Windows desktop and the macOS bundle copied from its disk image. Check read-only access and one stopped upload of test data with explicit controls. On each OS, repeat against stock qBittorrent 5.0.5 and 5.3.2 and check the available password storage. Verify a Windows reinstall and uninstall preserve an unrelated file.
+
+**Exit.** Record native package job results and on-device launch, sign-in and switching results before claiming support. A local Linux smoke test also covers the installation test's stopped upload.
+
+### M22 · Review the server destination
+
+Keep the server and folder in view while the add options scroll. Tell the user when category rules or automatic management determine the folder. Show when the server does not report queueing or has it turned off. Reuse the same form for file-manager opens, magnets and batches.
+
+**Exit.** Exercise explicit manual paths, inherited settings, canceled folder selection and late settings replies. Verify local and remote routing on an interactive file open.
+
+### M23 · Recover through a reverse proxy
+
+Use the oldest and newest stock test servers behind a TLS reverse proxy. Drop a successful upload reply and restart the proxy. Use the existing History menu for uncertain outcomes and show when the stale snapshot was last updated.
+
+**Exit.** Observe a fresh full snapshot after reconnect. Confirm the dropped write reached the server once, controls stay off after recovery and TLS verification remains active. Run separate physical sleep, wake and network-change checks before public distribution.
+
+### M24 · Prepare the release candidate
+
+Exercise upgrade and rollback with a closed preview profile, archive the corresponding source, and verify checksums and dependency notices. Retain the previous package. Complete the [release gates](BETA_PREVIEW.md#before-wider-distribution) before publishing signed packages.
+
+**Exit.** Package one verified preview and record outstanding platform, signing and dependency source checks. Release publicly once those checks pass.
 
 ## Test matrix and proposed performance gates
 

@@ -1,6 +1,6 @@
-# qBitRelay M20 beta preview
+# qBitRelay M24 beta preview
 
-**Linux x86-64 preview M20.** [Search, inspect and copy](#find-and-inspect-torrents) from the server list, including in read-only mode. M19.2 added [password choices](DAILY_USE.md#sign-in-once) for explicitly approved HTTP connections. **Ask every time** remains the default. The profile editor reserves space for the full transport warning when switching from HTTPS to HTTP.
+**Linux x86-64 preview M24.** The server add review keeps the destination folder visible below the options. The session bar shows the last update of a stale list. Use **History** to check an uncertain result. [Search, inspect and copy](#find-and-inspect-torrents) also work in read-only mode.
 
 M19.2 includes the M19.1 fix for content renames. Ubuntu CI with Qt 6.6.3 caught temporary string references in the first M19 source. The client now owns the generated paths and request URL before using them.
 
@@ -76,6 +76,34 @@ test "$(git merge-tree --write-tree HEAD upstream/v5_3_x)" = "$(git rev-parse HE
 All three package workflows generate SHA-256 manifests. The [Linux job](../.github/workflows/ci_ubuntu.yaml) exercises the AppImage. The [macOS job](../.github/workflows/ci_macos.yaml) mounts the disk image read-only and checks the signature, executable identity and version. The [Windows job](../.github/workflows/ci_windows.yaml) compares the installed files to staging and checks that uninstall preserves an unrelated file. The installer has its own checksum.
 
 For GUI packages, [the fixture](../test/testremoteconnection.cpp) launches the packaged executable with its own temporary profile and synthetic stopped torrent. It authenticates over loopback, verifies the version, observes two sync frames and reads General, Files, Trackers, Peers, Web Seeds and Pieces with controls disabled. Only the fixture's own child process is closed. This checks packaged startup and the client's interaction with the built-in server. Stock server compatibility requires independent binaries.
+
+## M21–M24 verification
+
+The [package probe](../test/testremoteconnection.cpp) signs in to the packaged build over loopback, reads the torrent details and verifies one explicitly stopped upload to a temporary folder. It checks that read-only access rejects the upload. The Windows job runs the probe after installing and reinstalling and checks that uninstall preserves an unrelated file. The macOS job verifies and launches a copy of the app from the DMG.
+
+Keep the **Server folder** field in view when reviewing an add. With **Manual** mode it shows the chosen path. In **Automatic** mode or when a category can supply a folder, the summary indicates that the server chooses the folder. An inherited default stays inherited. The form labels unavailable queueing beside **Start torrent**.
+
+The [loopback proxy fixture](../test/loopback_https_proxy.py) serves TLS and forwards requests under `/relay/qbt/` to unmodified nox. The test trusts a disposable certificate with a loopback IP SAN in its own Qt process. It leaves WebUI host and origin checks enabled. One accepted add loses its reply, which produces **Outcome unknown**. The next sync sees the new torrent and the proxy records one request for that upload. Stopping and restarting the proxy then forces a new login and full snapshot. Writes remain disabled after recovery. The test passed with nox 5.0.5 and 5.3.2. The outage affects the real loopback transport. Physical sleep and network changes on the target operating systems are separate checks.
+
+Use the [isolated Linux wrapper](LOCAL_REGRESSION.md#additional-network-isolation). For the proxy check, use Python 3 and OpenSSL 3. Run this from the source root.
+
+```sh
+out="$HOME/Code/qbitrelay-build"
+test_bin="$out/desktop/test/testremoteconnection"
+for server in "$out/nox-5.0.5/qbittorrent-nox" "$HOME/Code/qbitrelay-research/build-nox/qbittorrent-nox"; do
+    run_qbitrelay_isolated env QBITRELAY_TEST_NOX="$server" QBITRELAY_TEST_STOCK_SMOKE=1 "$test_bin" localServer
+    run_qbitrelay_isolated env QBITRELAY_TEST_NOX="$server" \
+        QBITRELAY_TEST_HTTPS_PROXY="$PWD/test/loopback_https_proxy.py" "$test_bin" localServer
+done
+```
+
+On Windows and macOS the stock executable test always uses the short probe. Pass a test binary with `QBITRELAY_TEST_DESKTOP` or `QBITRELAY_TEST_NOX`. The probe starts its own server with a newly generated profile and loopback port.
+
+On Ubuntu 26.04, the desktop suite passed 27/27 CTest entries with Qt 6.6.3, 6.10.2 and 6.12.1. The Linux AppImage passed Wayland startup and the stopped-upload probe. The file-manager review at 790 × 560 kept the folder and confirmation visible. Canceling preserved the original file and both torrent lists. In a separate run, submitting to a manual folder added one stopped torrent to the server with zero downloaded bytes. The local list stayed empty and the source file remained.
+
+In an Xvfb run with a disposable keyring, M20 saved a password, the new preview reused it, and M20 reused it after rollback. Each exit preserved the synthetic local torrent metadata and resume data.
+
+The Linux AppImage ships the project license and copyright files, plus the bundled libraries' notices and package inventory. The inventory matched 111 library and plugin files to 78 Ubuntu binary packages with source names and versions. The [AppImage runtime revision](https://github.com/AppImage/type2-runtime/commit/fedfad5) is embedded in the binary. Verify the complete corresponding sources for the static runtime dependencies and redistribution terms before promoting this preview.
 
 ## M20 verification
 
@@ -225,6 +253,6 @@ All three [Windows x64 jobs for the M19.1 archive revision](https://github.com/f
 
 ## Before wider distribution
 
-Keep the build in preview. Check [native CI](https://github.com/ferivoq/qbitrelay/actions) on the candidate commit. Windows and macOS package execution, their oldest and newest stock server cases, real sleep and wake, WAN and reverse proxy behavior, longer endurance tests, accessibility, signing, notarization and dependency source review remain [release gates](RELEASE_QUALIFICATION.md#release-decision).
+Keep the build in preview. Check [native CI](https://github.com/ferivoq/qbitrelay/actions) on the candidate commit. Windows and macOS package and stock-server qualification, physical sleep and wake, WAN conditions, accessibility and longer endurance runs remain open. Obtain and verify trusted signatures and macOS notarization, then complete the runtime source review before public distribution. See the [release criteria](RELEASE_QUALIFICATION.md#release-decision).
 
 Quit before switching back to a previous package. Restoring a desktop profile cannot undo server changes. Check the server directly if a command result was uncertain. Use the [launch restrictions](RELEASE_QUALIFICATION.md) to disable affected controls while investigating.

@@ -2,7 +2,7 @@
 
 ![qBitRelay icon](assets/icon.svg)
 
-**[M20 beta preview](docs/BETA_PREVIEW.md)** · Linux x86-64 tested locally. Windows and macOS qualification is pending.
+**[M24 beta preview](docs/BETA_PREVIEW.md)** · Linux x86-64 tested locally. Windows and macOS qualification is pending.
 
 Created in [T3 Code](https://t3.codes).
 
@@ -10,7 +10,7 @@ qBitRelay is a native C++/Qt fork of [qBittorrent 5.3.2](https://github.com/qbit
 
 On a server, use [**Filter by**](docs/BETA_PREVIEW.md#find-and-inspect-torrents) to search by name, category, tags, path, tracker host or info hash. Double-click a torrent to see its files. Right-click to copy names, hashes or server save paths. These tools work in read-only mode.
 
-Open a `.torrent` file or a magnet link and choose **Add to** in the [destination picker](docs/DAILY_USE.md#open-a-torrent-file). Select Local or a saved server, review its settings and confirm the add. Remote adds support categories, tags, names, content layout, download order and queue position. Local transfers continue running.
+Open a `.torrent` file or a magnet link and choose **Add to** in the [destination picker](docs/DAILY_USE.md#open-a-torrent-file). Select Local or a saved server, review its settings and confirm the add. The server review keeps the folder visible beside the confirmation controls. Remote adds support categories, tags, names, content layout, download order and queue position. Local transfers continue running.
 
 With controls enabled, [review up to 100 torrents together](docs/BATCH_ADDS.md). Choose files from the file manager, drop them on the server list or paste magnet links and hashes one per line. Open a single torrent to pick individual files and priorities. The [add dialog](docs/DESKTOP_UX.md) shows the server default folder and free space. You can remember manual folders separately for each account. Check **Start torrent** to start immediately, or leave it unchecked to add stopped. Right-click one or more torrents and open [**Transfer options**](docs/TRANSFER_OPTIONS.md) to change force start, sequential downloading or first and last piece priority.
 
@@ -24,11 +24,11 @@ For [tracker management](docs/TRACKERS_AND_LIMITS.md), select one torrent and op
 
 Press **Ctrl+F** (**⌘F** on macOS) to search the remote list. **Esc** clears the search and returns to the table. **History** shows recent command results. Press **F5** to refresh a connected server. Hover over the connection status to check the server and Web API versions.
 
-The Linux GUI executable is `qbitrelay`. The desktop uses its own default settings and data directories. Explicit profiles retain their original layout, including the M5–M20 Linux preview AppImages. Quit the old preview before opening the new one. The headless executable remains `qbittorrent-nox`.
+The Linux GUI executable is `qbitrelay`. The desktop uses its own default settings and data directories. Explicit profiles retain their original layout, including the M5–M24 Linux preview AppImages. Quit the old preview before opening the new one. The headless executable remains `qbittorrent-nox`.
 
 [Compare main with upstream master](https://github.com/ferivoq/qbitrelay/compare/qbittorrent:master...ferivoq:main). GitHub counts commits unique to the stable release branch alongside qBitRelay changes.
 
-- [M20 server list, M18 recovery and beta preview checks](docs/BETA_PREVIEW.md)
+- [M24 preview, server workflows and release checks](docs/BETA_PREVIEW.md)
 - [M17 file and folder renames](docs/CONTENT_MANAGEMENT.md)
 - [M16 batch adds](docs/BATCH_ADDS.md)
 - [M15 server preferences](docs/SERVER_PREFERENCES.md)
