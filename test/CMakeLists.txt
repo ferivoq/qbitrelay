@@ -58,11 +58,8 @@ set_tests_properties(testlocalsession PROPERTIES LABELS "local-session" TIMEOUT 
 
 if (GUI)
     add_executable(testremoteconnection testremoteconnection.cpp)
-    target_link_libraries(testremoteconnection PRIVATE qbt_desktop Qt::Test OpenSSL::Crypto)
-    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        # Generate the disposable desktop server's WebUI verifier with upstream's helper.
-        target_link_libraries(testremoteconnection PRIVATE qbt_base)
-    endif()
+    # Generate the disposable desktop server's WebUI verifier with the upstream helper.
+    target_link_libraries(testremoteconnection PRIVATE qbt_desktop qbt_base Qt::Test OpenSSL::Crypto)
     add_test(NAME testremoteconnection COMMAND testremoteconnection)
     add_dependencies(check testremoteconnection)
     set_tests_properties(testremoteconnection PROPERTIES LABELS "remote-connection" TIMEOUT 150)

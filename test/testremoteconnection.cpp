@@ -39,9 +39,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
-#ifdef Q_OS_LINUX
 #include "base/utils/password.h"
-#endif
 #include "desktop/connection.h"
 #include "desktop/desktopsecrets.h"
 #include "remotehttpserver.h"
@@ -2215,10 +2213,16 @@ private slots:
         qInfo() << "Recovery cycles" << retries << "elapsed ms" << timer.elapsed();
     }
 
-#ifdef Q_OS_LINUX
     void localServer()
     {
-        const auto desktop = qEnvironmentVariable("QBITRELAY_TEST_DESKTOP");
+        // The packaged desktop smoke test stops after reads. Only the dedicated Linux
+        // fixtures below exercise mutations against synthetic files in an isolated home.
+        const auto package = qEnvironmentVariable("QBITRELAY_TEST_PACKAGED_DESKTOP");
+#ifndef Q_OS_LINUX
+        if (package.isEmpty())
+            QSKIP("Set QBITRELAY_TEST_PACKAGED_DESKTOP to a disposable desktop server binary");
+#endif
+        const auto desktop = package.isEmpty() ? qEnvironmentVariable("QBITRELAY_TEST_DESKTOP") : package;
         const auto binary = desktop.isEmpty() ? qEnvironmentVariable("QBITRELAY_TEST_NOX") : desktop;
         if (binary.isEmpty())
             QSKIP("Set QBITRELAY_TEST_NOX or QBITRELAY_TEST_DESKTOP to a local server build for this integration case");
@@ -2228,7 +2232,11 @@ private slots:
         QTcpServer reserve;
         QVERIFY(reserve.listen(QHostAddress::LocalHost));
         const quint16 port = reserve.serverPort();
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+        const QString fileName = root.filePath(u"qBittorrent/config/qBittorrent.ini"_s);
+#else
         const QString fileName = root.filePath(u"qBittorrent/config/qBittorrent.conf"_s);
+#endif
         QSettings settings {fileName, QSettings::IniFormat};
         settings.setValue(u"Meta/MigrationVersion"_s, 12);
         // The WebUI settings moved out of Preferences in 5.3.
@@ -2262,7 +2270,12 @@ private slots:
         for (const auto *key : {"HOME", "TMPDIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"})
             env.insert(QString::fromLatin1(key), root.path());
         env.insert(u"LC_ALL"_s, u"C.UTF-8"_s);
+#ifdef Q_OS_LINUX
         env.insert(u"QT_QPA_PLATFORM"_s, u"offscreen"_s);
+#elif defined(Q_OS_WIN)
+        for (const auto *key : {"USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"})
+            env.insert(QString::fromLatin1(key), root.path());
+#endif
         env.insert(u"PATH"_s, qEnvironmentVariable("PATH"));
         QProcess process;
         process.setWorkingDirectory(root.path());
@@ -2310,7 +2323,7 @@ private slots:
         };
         const ServerInfo server = connection.status().server;
         QCOMPARE(server.apiVersion, versions.value(server.applicationVersion));
-        qInfo() << "Stock server" << server.applicationVersion << server.apiVersion;
+        qInfo() << (package.isEmpty() ? "Stock server" : "Packaged desktop") << server.applicationVersion << server.apiVersion;
         SyncToken committed;
         quint64 incarnation = 0;
         int frames = 0;
@@ -2363,6 +2376,22 @@ private slots:
                 QCOMPARE(response.rows.size(), 1);
         }
         connection.selectDetail();
+        if (!package.isEmpty())
+        {
+            QVERIFY(!connection.controlsEnabled());
+            QSignalSpy drained {&connection, &Connection::drained};
+            connection.shutdown();
+            QTRY_COMPARE(drained.size(), 1);
+            // Close only our disposable child. Some native tray configurations
+            // keep the process alive after the window receives a close event.
+            process.terminate();
+            if (!process.waitForFinished(5000) && (process.state() != QProcess::NotRunning))
+            {
+                process.kill();
+                QTRY_COMPARE_WITH_TIMEOUT(process.state(), QProcess::NotRunning, 5000);
+            }
+            return;
+        }
         connection.setControlsEnabled(true);
         QVERIFY(connection.controlsEnabled());
         QSignalSpy operations {&connection, &Connection::commandChanged};
@@ -2675,7 +2704,6 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(process.state(), QProcess::NotRunning, 12000);
         QCOMPARE(process.exitCode(), 0);
     }
-#endif
 
     void cancelBackoffAndShutdown()
     {

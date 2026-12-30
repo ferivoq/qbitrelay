@@ -233,12 +233,6 @@ jobs:
           mkdir upload/cmake/libtorrent
           copy ${{ env.libtorrent_path }}/build/compile_commands.json upload/cmake/libtorrent
 
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: qBitRelay-CI_Windows-${{ matrix.config.arch }}_libtorrent-${{ matrix.libtorrent.version }}
-          path: upload
-
       - name: Install NSIS
         uses: repolevedavaj/install-nsis@65a75ea79c3d1ddde868e98b7f9447e2e623401c # v1.3.0
         with:
@@ -254,15 +248,46 @@ jobs:
           $app = Join-Path $env:LOCALAPPDATA "Programs/qBitRelay"
           $setup = Start-Process dist/windows/qbitrelay_setup.exe -ArgumentList "/S" -Wait -PassThru
           if ($setup.ExitCode -or !(Test-Path "$app/qbitrelay.exe")) { throw "Installation failed" }
+          # The GUI has no --version switch on Windows. Verify every installed payload file.
+          $staged = (Get-Item "upload/qBitRelay").FullName
+          $manifest = foreach ($file in (Get-ChildItem -LiteralPath $staged -Recurse -File | Sort-Object FullName)) {
+            $relative = [IO.Path]::GetRelativePath($staged, $file.FullName).Replace('\', '/')
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            # Debug symbols are distributed only in the build archive.
+            if ($file.Extension -ne ".pdb") {
+              $installed = Get-FileHash -LiteralPath (Join-Path $app $relative) -Algorithm SHA256
+              if ($installed.Hash -ne $hash) { throw "Installed file differs from staging: $relative" }
+            }
+            "$hash  qBitRelay/$relative"
+          }
+          Set-Content -LiteralPath "upload/SHA256SUMS" -Value $manifest -Encoding ascii
+          $env:QBITRELAY_TEST_PACKAGED_DESKTOP = "$app/qbitrelay.exe"
+          & ./build/test/testremoteconnection.exe localServer
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Set-Content "$app/keep.txt" "fixture"
           $remove = Start-Process "$app/Uninstall.exe" -ArgumentList "/S" -Wait -PassThru
           if ($remove.ExitCode -or (Test-Path "$app/qbitrelay.exe") -or !(Test-Path "$app/keep.txt")) {
             throw "Uninstall did not preserve the expected files"
           }
-          move "dist/windows/qbitrelay_setup.exe" "qBitRelay-CI_Windows-${{ matrix.config.arch }}_libtorrent-${{ matrix.libtorrent.version }}-setup.exe"
+          $installer = "qBitRelay-CI_Windows-${{ matrix.config.arch }}_libtorrent-${{ matrix.libtorrent.version }}-setup.exe"
+          Move-Item "dist/windows/qbitrelay_setup.exe" $installer
+          $digest = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath "$installer.sha256" -Value "$digest  $installer" -Encoding ascii
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: qBitRelay-CI_Windows-${{ matrix.config.arch }}_libtorrent-${{ matrix.libtorrent.version }}
+          path: upload
 
       - name: Upload installer
         uses: actions/upload-artifact@v7
         with:
           archive: false
           path: qBitRelay-CI_Windows-${{ matrix.config.arch }}_libtorrent-${{ matrix.libtorrent.version }}-setup.exe
+
+      - name: Upload installer checksum
+        uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: qBitRelay-CI_Windows-${{ matrix.config.arch }}_libtorrent-${{ matrix.libtorrent.version }}-setup.exe.sha256

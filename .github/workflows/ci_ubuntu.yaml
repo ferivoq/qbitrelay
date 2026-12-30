@@ -227,6 +227,10 @@ jobs:
           rm -f \
             "$QT_PLUGIN_PATH/sqldrivers/libqsqlmimer.so" \
             "$QT_PLUGIN_PATH/sqldrivers/libqsqlmysql.so"
+          # linuxdeploy normally selects the X11 platform plugin only.
+          if [ "${{ matrix.qbt_gui }}" = "GUI=ON" ]; then
+            install -Dm755 "$QT_PLUGIN_PATH/platforms/libqoffscreen.so" qbittorrent/usr/plugins/platforms/libqoffscreen.so
+          fi
           ./linuxdeploy-x86_64.AppImage --appdir qbittorrent --plugin qt
           mkdir -p qbittorrent/apprun-hooks
           rm -f qbittorrent/apprun-hooks/*
@@ -234,6 +238,25 @@ jobs:
           NO_APPSTREAM=1 \
             OUTPUT=upload/${{ matrix.qbt_gui == 'GUI=ON' && 'qBitRelay' || 'qbittorrent-nox' }}-CI_Ubuntu_x86_64.AppImage \
             ./linuxdeploy-x86_64.AppImage --appdir qbittorrent --output appimage
+
+      - name: Verify the packaged AppImage
+        working-directory: upload
+        run: |
+          image="${{ matrix.qbt_gui == 'GUI=ON' && 'qBitRelay' || 'qbittorrent-nox' }}-CI_Ubuntu_x86_64.AppImage"
+          expected="${{ matrix.qbt_gui == 'GUI=ON' && 'qBitRelay' || 'qBittorrent' }}"
+          version=$(env -u QT_PLUGIN_PATH -u QT_QPA_PLATFORM_PLUGIN_PATH -u LD_LIBRARY_PATH \
+            APPIMAGE_EXTRACT_AND_RUN=1 QT_QPA_PLATFORM=offscreen timeout 60s \
+            "./$image" --profile="$RUNNER_TEMP/packaged-version" --version)
+          echo "$version"
+          [[ "$version" == "$expected v"* ]]
+          if [ "${{ matrix.qbt_gui }}" = "GUI=ON" ]; then
+            # Run the extracted binary so the fixture owns and can stop the server process.
+            stage=$(mktemp -d)
+            (cd "$stage" && "$GITHUB_WORKSPACE/upload/$image" --appimage-extract >/dev/null)
+            QBITRELAY_TEST_PACKAGED_DESKTOP="$stage/squashfs-root/usr/bin/qbitrelay" \
+              ../build/test/testremoteconnection localServer
+          fi
+          sha256sum "$image" > SHA256SUMS
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7

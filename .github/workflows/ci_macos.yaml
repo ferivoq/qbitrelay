@@ -167,9 +167,11 @@ jobs:
             "$appName.app/Contents/MacOS/$appName"
           codesign --verify --deep --strict -v "$appName.app"
           # create .dmg
+          stage=$(mktemp -d)
+          ditto "$appName.app" "$stage/$appName.app"
           PACKAGE_RETRY=0
           while [ "$PACKAGE_RETRY" -lt "3" ]; do
-            if hdiutil create -fs HFS+ -srcfolder "$appName.app" -volname "$appName" "$appName.dmg"; then
+            if hdiutil create -fs HFS+ -srcfolder "$stage" -volname "$appName" "$appName.dmg"; then
               break
             fi
             sleep 5
@@ -184,6 +186,27 @@ jobs:
           cp build/compile_commands.json upload/cmake
           mkdir upload/cmake/libtorrent
           cp ${{ env.libtorrent_path }}/build/compile_commands.json upload/cmake/libtorrent
+
+      - name: Verify the packaged disk image
+        working-directory: upload
+        run: |
+          appName="${{ matrix.qbt_gui == 'GUI=ON' && 'qBitRelay' || 'qbittorrent-nox' }}"
+          expected="${{ matrix.qbt_gui == 'GUI=ON' && 'qBitRelay' || 'qBittorrent' }}"
+          volume=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$volume" "$appName.dmg"
+          trap 'hdiutil detach "$volume"' EXIT
+          bundle="$volume/$appName.app"
+          codesign --verify --deep --strict "$bundle"
+          test "$(plutil -extract CFBundleExecutable raw "$bundle/Contents/Info.plist")" = "$appName"
+          version=$(env -u QT_PLUGIN_PATH -u QT_QPA_PLATFORM_PLUGIN_PATH -u DYLD_FRAMEWORK_PATH -u DYLD_LIBRARY_PATH \
+            "$bundle/Contents/MacOS/$appName" --profile="$RUNNER_TEMP/packaged-version" --version)
+          echo "$version"
+          [[ "$version" == "$expected v"* ]]
+          if [ "${{ matrix.qbt_gui }}" = "GUI=ON" ]; then
+            QBITRELAY_TEST_PACKAGED_DESKTOP="$bundle/Contents/MacOS/$appName" \
+              ../build/test/testremoteconnection localServer
+          fi
+          shasum -a 256 "$appName.dmg" > SHA256SUMS
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
