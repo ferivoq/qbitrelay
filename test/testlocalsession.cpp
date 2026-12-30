@@ -62,6 +62,8 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QPoint>
+#include <QPointF>
 #include <QShortcut>
 #include <QSpinBox>
 #include <QSplitter>
@@ -1037,11 +1039,16 @@ namespace
         drop.setUrls({url});
         auto *viewport = panel.remoteList()->viewport();
         const auto actions = Qt::CopyAction | Qt::MoveAction;
-        QDragEnterEvent enter({}, actions, &drop, Qt::LeftButton, Qt::NoModifier);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+        const QPointF position;
+#else
+        const QPoint position;
+#endif
+        QDragEnterEvent enter(position, actions, &drop, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(viewport, &enter);
         QVERIFY(enter.isAccepted() && (enter.dropAction() == Qt::CopyAction));
         QVERIFY(!panel.findChild<QDialog *>(u"remoteAddTorrent"_s));
-        QDropEvent dropped({}, actions, &drop, Qt::LeftButton, Qt::NoModifier);
+        QDropEvent dropped(position, actions, &drop, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(viewport, &dropped);
         QVERIFY(dropped.isAccepted() && (dropped.dropAction() == Qt::CopyAction));
         auto *dropReview = panel.findChild<QDialog *>(u"remoteAddTorrent"_s);

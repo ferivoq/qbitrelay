@@ -1155,6 +1155,11 @@ private slots:
         rename.text = u"renamed"_s;
         const auto moved = QByteArray(changed).replace("root/", "renamed/");
         run(rename, {info, {200, changed}, {200}, {200, R"({"rid":3})"}, {200, moved}}, Outcome::Confirmed);
+
+        QSignalSpy drained {&connection, &Connection::drained};
+        connection.shutdown();
+        QTRY_COMPARE(drained.size(), 1);
+        QTRY_VERIFY(f.server.findChildren<QTcpSocket *>().isEmpty());
     }
 
     void transferOptions_data()
@@ -2011,6 +2016,11 @@ private slots:
         QCOMPARE(f.server.requests.size(), 6);
         QCOMPARE(grants.size(), 1);
         QVERIFY(!connection.controlsEnabled());
+
+        QSignalSpy drained {&connection, &Connection::drained};
+        connection.shutdown();
+        QTRY_COMPARE(drained.size(), 1);
+        QTRY_VERIFY(f.server.findChildren<QTcpSocket *>().isEmpty());
     }
 
     void syncAcknowledgement()

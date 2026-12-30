@@ -111,7 +111,26 @@ With concurrent builds the original M19 50,000-row run reached 23.24 ms p95 and 
 | 10,000 | 250 | 1.89 | 2.26 | 191 | 115 | 142 |
 | 50,000 | 0 | 8.09 | 8.48 | 312 | 845 | 446 |
 
-A second Linux build used Qt 6.6.3 with warnings as errors and QtKeychain disabled. The desktop backend, affected GUI translation units and test objects compiled. The separately linked remote connection test passed 89 cases against a fixture with stock nox 5.3.2 and skipped the disposable keychain case. The stock nox 5.0.5 probe also passed. This covered the M19.1 string lifetime fix. A full desktop build with that Qt version remains part of CI.
+A second Linux build used Qt 6.6.3 with warnings as errors and QtKeychain disabled. The desktop backend, affected GUI translation units and test objects compiled. The separately linked remote connection test passed 89 cases against a fixture with stock nox 5.3.2 and skipped the disposable keychain case. The stock nox 5.0.5 probe also passed. This covered the M19.1 string lifetime fix. The subsequent full desktop build on Qt 6.6.3 passed all 27 CTest entries.
+
+### Shutdown and idle use
+
+The M19.1 AppImage and source archive correspond to [this revision](https://github.com/ferivoq/qbitrelay/tree/02c81a36c3b2729582fe33e2c126a283215a0cd3). A test-only follow-up makes the standalone rename and foreground recovery cases wait for the worker and socket shutdown that the desktop already requests. Previously, ending the test process immediately after the final rename could leave a Qt network allocation at exit. The drag-and-drop fixture also uses explicit coordinates to resolve a constructor ambiguity reported by the macOS Qt 6.12.1 build. The updated test translation unit passed a syntax check on Linux with Qt 6.12.1 and deprecated declarations treated as errors.
+
+```sh
+for options in '' 'GLIBC_TUNABLES=glibc.pthread.stack_cache_size=0'; do
+    run_qbitrelay_isolated env $options QT_NO_GLIB=1 QTEST_FUNCTION_TIMEOUT=240000 \
+        valgrind --leak-check=full --num-callers=28 --show-leak-kinds=definite,indirect,possible \
+        --errors-for-leak-kinds=definite,indirect,possible --error-exitcode=42 --track-fds=yes \
+        "$b/test/testremoteconnection" syncSwitching syncRecoveryCycles foregroundRecovery contentRename
+done
+```
+
+With those checks, Valgrind 3.26.0 reported zero errors, zero definitely, indirectly or possibly lost bytes and only the three inherited file descriptors in both runs. A separate [diagnostic build](REMOTE_SYNC.md#linux-results) counted 921 replies, 220 network managers and four workers over the same tests with a two-minute recovery interval. Peak live counts were two, two and one respectively. All returned to zero. The same run before the test changes ended with one of each still alive.
+
+The [sanitizer configuration](REMOTE_SYNC.md#linux-results) with stack-use-after-return detection passed all six main-data cases. Linking the regular connection test object against the instrumented desktop backend passed 89 cases including stock nox 5.3.2. The keychain case ran separately with a disposable keyring and again without a provider. Neither AddressSanitizer nor UndefinedBehaviorSanitizer reported an error.
+
+The [M1 idle comparison](REMOTE_SYNC.md#local-idle-comparison) was repeated with the same 30-second sampling window, one launch per cell and other compilations running. With no torrents, median resident memory was 65.66 MiB for M1 and 66.68 MiB for M19.1. With 1,000 stopped local torrents it was 91.61 and 93.69 MiB. Both builds used at most 0.1% of one core during the sample. The CPU differences are within a few scheduler ticks.
 
 ## Before wider distribution
 
