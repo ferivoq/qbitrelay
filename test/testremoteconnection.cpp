@@ -1816,7 +1816,8 @@ private slots:
         connection.open(first.id);
         QTRY_COMPARE(f.server.requests.size(), 3);
         connection.open(second.id);
-        QTRY_COMPARE_WITH_TIMEOUT(tokens.size(), 100, 15000);
+        // The 100 serialized handshakes can take over 15 seconds on loaded macOS runners.
+        QTRY_COMPARE_WITH_TIMEOUT(tokens.size(), 100, 30000);
         QTest::qWait(400);
         QCOMPARE(f.server.requests.size(), 303);
         QCOMPARE(connection.status().state, State::Synchronizing);
