@@ -193,9 +193,12 @@ jobs:
           appName="${{ matrix.qbt_gui == 'GUI=ON' && 'qBitRelay' || 'qbittorrent-nox' }}"
           expected="${{ matrix.qbt_gui == 'GUI=ON' && 'qBitRelay' || 'qBittorrent' }}"
           volume=$(mktemp -d)
+          installed=$(mktemp -d)
           hdiutil attach -nobrowse -readonly -mountpoint "$volume" "$appName.dmg"
-          trap 'hdiutil detach "$volume"' EXIT
-          bundle="$volume/$appName.app"
+          trap 'hdiutil detach "$volume"; rm -rf -- "$installed"' EXIT
+          # Exercise the same copy out of the disk image that a user would launch.
+          bundle="$installed/$appName.app"
+          ditto "$volume/$appName.app" "$bundle"
           codesign --verify --deep --strict "$bundle"
           test "$(plutil -extract CFBundleExecutable raw "$bundle/Contents/Info.plist")" = "$appName"
           version=$(env -u QT_PLUGIN_PATH -u QT_QPA_PLATFORM_PLUGIN_PATH -u DYLD_FRAMEWORK_PATH -u DYLD_LIBRARY_PATH \

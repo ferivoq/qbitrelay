@@ -34,8 +34,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QSslConfiguration>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -2332,17 +2334,20 @@ private slots:
 
     void localServer()
     {
-        // The packaged desktop smoke test stops after reads. Only the dedicated Linux
-        // fixtures below exercise mutations against synthetic files in an isolated home.
+        // The short smoke check limits writes to one stopped upload of fixture metadata.
+        // Only the isolated Linux matrix exercises moving and deleting content.
         const auto package = qEnvironmentVariable("QBITRELAY_TEST_PACKAGED_DESKTOP");
-#ifndef Q_OS_LINUX
-        if (package.isEmpty())
-            QSKIP("Set QBITRELAY_TEST_PACKAGED_DESKTOP to a disposable desktop server binary");
-#endif
         const auto desktop = package.isEmpty() ? qEnvironmentVariable("QBITRELAY_TEST_DESKTOP") : package;
         const auto binary = desktop.isEmpty() ? qEnvironmentVariable("QBITRELAY_TEST_NOX") : desktop;
         if (binary.isEmpty())
-            QSKIP("Set QBITRELAY_TEST_NOX or QBITRELAY_TEST_DESKTOP to a local server build for this integration case");
+            QSKIP("Set a disposable qBittorrent executable for the loopback integration case");
+        const auto proxyScript = qEnvironmentVariable("QBITRELAY_TEST_HTTPS_PROXY");
+#ifdef Q_OS_LINUX
+        const bool smoke = !package.isEmpty() || !proxyScript.isEmpty()
+                || (qEnvironmentVariableIntValue("QBITRELAY_TEST_STOCK_SMOKE") == 1);
+#else
+        const bool smoke = true;
+#endif
 
         QTemporaryDir root;
         QVERIFY(root.isValid());
@@ -2365,6 +2370,11 @@ private slots:
             settings.setValue(u"Address"_s, u"127.0.0.1"_s);
             settings.setValue(u"Port"_s, port);
             settings.setValue(u"UseUPnP"_s, false);
+            if (!proxyScript.isEmpty())
+            {
+                settings.setValue(u"ReverseProxySupportEnabled"_s, true);
+                settings.setValue(u"TrustedReverseProxiesList"_s, u"127.0.0.1"_s);
+            }
             settings.endGroup();
         }
         settings.setValue(u"Network/PortForwardingEnabled"_s, false);
@@ -2378,7 +2388,9 @@ private slots:
         if (!desktop.isEmpty())
         {
             password = QUuid::createUuid().toString(QUuid::WithoutBraces);
-            settings.setValue(u"WebUI/Password_PBKDF2"_s, Utils::Password::PBKDF2::generate(password));
+            const auto verifier = Utils::Password::PBKDF2::generate(password);
+            settings.setValue(u"WebUI/Password_PBKDF2"_s, verifier);
+            settings.setValue(u"Preferences/WebUI/Password_PBKDF2"_s, verifier);
         }
         settings.sync();
         QCOMPARE(settings.status(), QSettings::NoError);
@@ -2410,7 +2422,7 @@ private slots:
         QCOMPARE(torrent.write(bytes), bytes.size());
         torrent.close();
         const auto id = QString::fromLatin1(QCryptographicHash::hash(info, QCryptographicHash::Sha1).toHex());
-        const auto url = QUrl(u"http://127.0.0.1:%1"_s.arg(port));
+        auto url = QUrl(u"http://127.0.0.1:%1"_s.arg(port));
         reserve.close();
         process.start(binary, {u"--profile="_s + root.path(), u"--confirm-legal-notice"_s,
                 u"--skip-dialog=true"_s, u"--add-stopped=true"_s, u"--save-path="_s + root.path(),
@@ -2421,7 +2433,49 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(output.contains(marker) && output.sliced(output.indexOf(marker)).contains('\n'), 12000);
             password = QString::fromUtf8(output.sliced(output.indexOf(marker) + marker.size()).split('\n').first().trimmed());
             QVERIFY(!password.isEmpty());
-            QVERIFY(output.contains(url.toEncoded()));
+        }
+
+        QProcess proxy;
+        const auto stopProxy = qScopeGuard([&proxy]
+        {
+            if (proxy.state() != QProcess::NotRunning)
+            {
+                proxy.kill();
+                proxy.waitForFinished(5000);
+            }
+        });
+        const auto originalTls = QSslConfiguration::defaultConfiguration();
+        const auto restoreTls = qScopeGuard([&originalTls] { QSslConfiguration::setDefaultConfiguration(originalTls); });
+        const auto certificate = root.filePath(u"proxy.crt"_s);
+        const auto key = root.filePath(u"proxy.key"_s);
+        const auto startProxy = [&](const quint16 frontend)
+        {
+            proxy.start(u"python3"_s, {proxyScript, QString::number(port), QString::number(frontend), certificate, key});
+            QByteArray ready;
+            QTRY_VERIFY_WITH_TIMEOUT((ready += proxy.readAllStandardOutput()).contains('\n'), 5000);
+            bool parsed = false;
+            const auto runningPort = ready.trimmed().toUShort(&parsed);
+            QVERIFY(parsed && (runningPort != 0));
+            if (frontend != 0)
+                QCOMPARE(runningPort, frontend);
+            url = QUrl(u"https://127.0.0.1:%1/relay/qbt/"_s.arg(runningPort));
+        };
+        if (!proxyScript.isEmpty())
+        {
+            QVERIFY(QFileInfo(proxyScript).isAbsolute());
+            QProcess openssl;
+            openssl.start(u"openssl"_s, {u"req"_s, u"-x509"_s, u"-newkey"_s, u"rsa:2048"_s, u"-noenc"_s,
+                    u"-days"_s, u"1"_s, u"-subj"_s, u"/CN=qBitRelay loopback fixture"_s,
+                    u"-addext"_s, u"subjectAltName=IP:127.0.0.1"_s, u"-out"_s, certificate, u"-keyout"_s, key});
+            QVERIFY(openssl.waitForFinished(10000));
+            QCOMPARE(openssl.exitCode(), 0);
+            const auto certificates = QSslCertificate::fromPath(certificate);
+            QCOMPARE(certificates.size(), 1);
+            auto tls = originalTls;
+            tls.addCaCertificates(certificates);
+            QSslConfiguration::setDefaultConfiguration(tls);
+            startProxy(0);
+            QCOMPARE(url.scheme(), u"https"_s);
         }
 
         MemorySecrets secrets;
@@ -2450,8 +2504,13 @@ private slots:
         bool haveCategory = false;
         connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token, const MainDataUpdate &change)
         {
+            QCOMPARE(change.full, (frames == 0) || (committed.attempt != token.attempt));
             committed = token;
-            QCOMPARE(change.full, frames == 0);
+            if (change.full)
+            {
+                current.clear();
+                categories.clear();
+            }
             QVERIFY(change.serverState.downloadSpeed.has_value());
             if (change.torrents.contains(id))
             {
@@ -2493,9 +2552,78 @@ private slots:
                 QCOMPARE(response.rows.size(), 1);
         }
         connection.selectDetail();
-        if (!package.isEmpty())
+        if (smoke)
         {
+            const QByteArray addedInfo = QByteArray(info).replace("sample.bin", "upload.bin");
+            QFile upload {root.filePath(u"upload.torrent"_s)};
+            QVERIFY(upload.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+            const QByteArray uploadBytes = "d4:info" + addedInfo + "e";
+            QCOMPARE(upload.write(uploadBytes), uploadBytes.size());
+            upload.close();
+            const auto addedId = QString::fromLatin1(QCryptographicHash::hash(addedInfo, QCryptographicHash::Sha1).toHex());
+            const auto folder = root.filePath(u"server files"_s);
+            QVERIFY(QDir().mkpath(folder));
+            Command add {Action::UploadTorrent, {}, 0, upload.fileName(), {}, folder};
+            add.stopped = true;
             QVERIFY(!connection.controlsEnabled());
+            QVERIFY(!connection.submit(committed, add));
+            QVERIFY(!current.contains(addedId));
+            connection.setControlsEnabled(true);
+            QVERIFY(connection.controlsEnabled());
+            QSignalSpy operations {&connection, &Connection::commandChanged};
+            QVERIFY(connection.submit(committed, add));
+            QTRY_COMPARE_WITH_TIMEOUT(operations.size(), 2, 12000);
+            QCOMPARE(operations.last().first().value<CommandResult>().outcome, Outcome::Confirmed);
+            QVERIFY(current.contains(addedId));
+            const auto added = current.value(addedId);
+            QCOMPARE(added.name.value_or(QString()), u"upload.bin"_s);
+            QVERIFY((added.state == u"stoppedDL") || (added.state == u"pausedDL"));
+            const auto actualFolder = QFileInfo(added.savePath.value_or(QString())).canonicalFilePath();
+            QVERIFY(!actualFolder.isEmpty());
+            QCOMPARE(actualFolder, QFileInfo(folder).canonicalFilePath());
+            QVERIFY(upload.exists());
+            QVERIFY(!QFile::exists(QDir(folder).filePath(u"upload.bin"_s)));
+
+            if (!proxyScript.isEmpty())
+            {
+                QFile requestDrop {root.filePath(u"drop-upload-reply"_s)};
+                QVERIFY(requestDrop.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+                requestDrop.close();
+                const QByteArray lostInfo = QByteArray(info).replace("sample.bin", "unseen.bin");
+                const QByteArray lostBytes = "d4:info" + lostInfo + "e";
+                const auto lostId = QString::fromLatin1(QCryptographicHash::hash(lostInfo, QCryptographicHash::Sha1).toHex());
+                QVERIFY(upload.open(QIODevice::WriteOnly | QIODevice::Truncate));
+                QCOMPARE(upload.write(lostBytes), lostBytes.size());
+                upload.close();
+                operations.clear();
+                QVERIFY(connection.submit(committed, add));
+                QTRY_COMPARE_WITH_TIMEOUT(operations.size(), 2, 12000);
+                QCOMPARE(operations.last().first().value<CommandResult>().outcome, Outcome::Unknown);
+                QVERIFY(!requestDrop.exists());
+                connection.refresh();
+                QTRY_VERIFY_WITH_TIMEOUT(current.contains(lostId), 10000);
+
+                const auto attempt = committed.attempt;
+                const int frontend = url.port();
+                QVERIFY((frontend > 0) && (frontend <= 65535));
+                proxy.kill();
+                QVERIFY(proxy.waitForFinished(5000));
+                connection.refresh();
+                QTRY_VERIFY_WITH_TIMEOUT(connection.status().state == State::Backoff, 5000);
+                QVERIFY(!connection.controlsEnabled());
+                QVERIFY(!connection.submit(committed, add));
+                startProxy(static_cast<quint16>(frontend));
+                QTRY_VERIFY_WITH_TIMEOUT((connection.status().state == State::Ready)
+                        && (committed.attempt != attempt), 15000);
+                QVERIFY(!connection.controlsEnabled());
+                QCOMPARE(operations.size(), 2);
+                QVERIFY(current.contains(id) && current.contains(addedId) && current.contains(lostId));
+                QFile calls {root.filePath(u"upload-calls"_s)};
+                QVERIFY(calls.open(QIODevice::ReadOnly));
+                QCOMPARE(calls.readAll(), "add\nadd\n");
+                qInfo() << "TLS proxy lost an upload reply without replay and reconnected with controls revoked.";
+            }
+
             QSignalSpy drained {&connection, &Connection::drained};
             connection.shutdown();
             QTRY_COMPARE(drained.size(), 1);

@@ -248,6 +248,11 @@ jobs:
           $app = Join-Path $env:LOCALAPPDATA "Programs/qBitRelay"
           $setup = Start-Process dist/windows/qbitrelay_setup.exe -ArgumentList "/S" -Wait -PassThru
           if ($setup.ExitCode -or !(Test-Path "$app/qbitrelay.exe")) { throw "Installation failed" }
+          Set-Content "$app/keep.txt" "fixture"
+          $setup = Start-Process dist/windows/qbitrelay_setup.exe -ArgumentList "/S" -Wait -PassThru
+          if ($setup.ExitCode -or ((Get-Content -LiteralPath "$app/keep.txt") -ne "fixture")) {
+            throw "Reinstall did not preserve the unrelated file"
+          }
           # The GUI has no --version switch on Windows. Verify every installed payload file.
           $staged = (Get-Item "upload/qBitRelay").FullName
           $manifest = foreach ($file in (Get-ChildItem -LiteralPath $staged -Recurse -File | Sort-Object FullName)) {
@@ -264,9 +269,8 @@ jobs:
           $env:QBITRELAY_TEST_PACKAGED_DESKTOP = "$app/qbitrelay.exe"
           & ./build/test/testremoteconnection.exe localServer
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Set-Content "$app/keep.txt" "fixture"
           $remove = Start-Process "$app/Uninstall.exe" -ArgumentList "/S" -Wait -PassThru
-          if ($remove.ExitCode -or (Test-Path "$app/qbitrelay.exe") -or !(Test-Path "$app/keep.txt")) {
+          if ($remove.ExitCode -or (Test-Path "$app/qbitrelay.exe") -or ((Get-Content -LiteralPath "$app/keep.txt") -ne "fixture")) {
             throw "Uninstall did not preserve the expected files"
           }
           $installer = "qBitRelay-CI_Windows-${{ matrix.config.arch }}_libtorrent-${{ matrix.libtorrent.version }}-setup.exe"
