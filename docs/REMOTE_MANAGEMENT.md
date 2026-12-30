@@ -12,7 +12,7 @@ Select 1–100 remote torrents and right-click. The review shows the server name
 | --- | --- |
 | Remove torrents | **Remove and keep files** is the default, including for Delete and Shift+Delete. Local removal preferences have no effect. |
 | Also delete files on this server | Check this box, choose **Continue…**, then explicitly choose **Delete server files**. Cancel is the default. Shared files may be lost. An absent or root content path disables this option. |
-| Set location | Enter a new absolute server folder or use **Browse server…**. The server may create the directory and move data. This turns off automatic management for the selection. |
+| Set location | Enter a new absolute server folder or use the [server folder picker](DESKTOP_UX.md). The server may create the directory and move data. This turns off automatic management for the selection. |
 | Set category | Choose a reported category or **Uncategorized**. The server may move files or disable automatic management. |
 | Automatic management | Choose Enable or Disable. Enabling can move data according to server defaults and category rules. |
 

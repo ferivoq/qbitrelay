@@ -1,6 +1,6 @@
 # Implementation plan
 
-**[M13](TRANSFER_OPTIONS.md) is the current preview.** [M12](ORGANIZATION.md) covers folders, names, categories, tags and details. [M11](TRACKERS_AND_LIMITS.md) covers trackers, speed limits and server queueing. [M10](FILE_SELECTION.md) covers file selection before upload. [M9](DAILY_USE.md) covers sign-in, keychain integration and destinations. The [M8 record](RELEASE_QUALIFICATION.md) distinguishes the tested Linux preview from the remaining native release gates. The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [M7 record](REMOTE_MANAGEMENT.md) covers reviewed file operations and server preferences. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
+**[M14](DESKTOP_UX.md) is the current preview.** [M13](TRANSFER_OPTIONS.md) covers magnet routing and transfer options. [M12](ORGANIZATION.md) covers folders, names, categories, tags and details. [M11](TRACKERS_AND_LIMITS.md) covers trackers, speed limits and server queueing. [M10](FILE_SELECTION.md) covers file selection before upload. [M9](DAILY_USE.md) covers sign-in, keychain integration and destinations. The [M8 record](RELEASE_QUALIFICATION.md) distinguishes the tested Linux preview from the remaining native release gates. The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [M7 record](REMOTE_MANAGEMENT.md) covers reviewed file operations and server preferences. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
 
 ## Decisions for review
 
@@ -147,6 +147,16 @@ Build on M9's destination picker, the M6 add command and the reviewed writes int
 - Exercise cancellation, server switching, missing flags, conflicting updates, response loss and both directions on each supported API.
 
 **Exit.** A server-bound magnet creates no local torrent. Local preview is optional and cancelable. A pasted link requires confirmation. No stale or incomplete review writes to the server. No uncertain request is replayed. See [M13 verification](TRANSFER_OPTIONS.md#verification).
+
+### M14 · Consistent desktop controls
+
+Use the M9–M13 add and management commands. Keep local settings and active server state separate.
+
+- Put the file tree beside the settings for remote uploads. Use the same Start torrent wording, tag picker and file controls as Local. Preserve the stopped default and the selective upload lock.
+- Let users drop or paste one item to open a review. Make folder selection reversible until confirmation. Move server preferences to the settings gear and group torrent details like Local.
+- Exercise narrow windows, keyboard access, explicit destinations, read-only and disconnected sessions, stale results, cancellation and server-to-local switching.
+
+**Exit.** An add requires explicit confirmation. Custom selections stay stopped and retain their original file order. Canceling a folder choice preserves the previous path. Local tools return when the user selects Local. See [desktop verification](DESKTOP_UX.md#verification).
 
 ## Test matrix and proposed performance gates
 

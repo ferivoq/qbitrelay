@@ -1,10 +1,10 @@
 # M9 · Sign-in and torrent destinations
 
-This record describes M9. [M10](FILE_SELECTION.md) adds file selection before upload on supported servers. The [release checks](RELEASE_QUALIFICATION.md#release-decision) still apply. The Linux AppImage uses the same explicit profile as previews M5 through M8. Quit the old instance before opening this one.
+See [M14](DESKTOP_UX.md) for the current add form and shortcuts. This record describes M9. [M10](FILE_SELECTION.md) adds file selection before upload on supported servers. The [release checks](RELEASE_QUALIFICATION.md#release-decision) still apply. The Linux AppImage uses the same explicit profile as previews M5 through M8. Quit the old instance before opening this one.
 
 ## Sign in once
 
-1. From **Local**, choose **Servers… → Add server…**. Enter a name, the Web UI base URL with any proxy prefix, username and password. Choose **Save & connect**. Use **Connect without a password** only for servers that already allow it.
+1. From **Local**, choose **Add server…** (under **Servers…** if you have saved profiles). Enter a name, the Web UI base URL with any proxy prefix, username and password. Choose **Save & connect**. Use **Connect without a password** only for servers that already allow it.
 2. For HTTPS, choose **Ask every time**, **Remember until I quit** or **Save in system keychain**. The last choice requires a build with QtKeychain and a working OS keyring. HTTP still requires manual entry. A non-loopback HTTP address also requires explicit consent to unencrypted transport.
 3. For a server you manage regularly, check **Enable controls when I connect to this server**. You can make that choice in the profile editor or when entering a password. Existing profiles keep the read-only default. The checkbox in the session bar enables temporary access. Turning it off also clears the stored choice.
 4. To update a profile, return to **Local** and open its submenu under **Servers…**. **Edit…** allows saving profile changes without connecting. To replace a password, enter a new one and connect successfully. **Forget password and control preference** clears both choices.
@@ -13,12 +13,12 @@ The app starts on Local. An explicit connection can apply the saved controls cho
 
 ## Open a torrent file
 
-With at least one saved server and the interactive add dialog enabled, open a local `.torrent` from the file manager. The **Add to** picker starts on **Local**. Selecting a server connects the desktop to that session, or reuses the active session. It does not submit the torrent. If controls are off, enable them for this session in the dialog. Confirm the named target and click **Upload to server**.
+With at least one saved server and the interactive add dialog enabled, open a local `.torrent` from the file manager. The **Add to** picker starts on **Local**. Selecting a server connects the desktop to that session, or reuses the active session. It does not submit the torrent. If controls are off, enable them for this session in the dialog. Confirm the named target and click **Add to server**.
 
 - Switching back to Local restores the local form. Selecting a server protects the original file even when local auto-delete is set to Always. Canceling an upload leaves a completed server connection open.
 - The server gets the torrent metadata, including any private tracker data it contains. The client sends a generic filename. Only server paths, categories, tags and options from the remote form apply. A local duplicate is checked when you choose to add locally. The server checks its own list independently.
-- **Open** and **Open URL** on a remote session use the same options for a selected torrent or a magnet. You can rename, choose an existing category, enter comma-separated tags, choose a content layout, request automatic management, set download order or add at the top of an enabled queue. Leaving location and management untouched uses server defaults.
-- The M9 file-manager preview shows the original file list and sizes. Stock [multipart uploads](../src/webui/api/torrentscontroller.cpp) reject file priorities. Leave **Add stopped** checked, select the uploaded torrent and set priorities from the **Files** context menu before starting. Check the [M6 controls](REMOTE_CONTROLS.md) for available priorities.
+- **Add file** and **Add magnet** on a remote session use the same options for a selected torrent or a magnet. You can rename, choose an existing category, enter comma-separated tags, choose a content layout, request automatic management, set download order or add at the top of an enabled queue. Leaving location and management untouched uses server defaults.
+- The M9 file-manager preview shows the original file list and sizes. Stock [multipart uploads](../src/webui/api/torrentscontroller.cpp) reject file priorities. For older servers, leave **Start torrent** unchecked, select the uploaded torrent and set priorities from the **Files** context menu before starting. Check the [M6 controls](REMOTE_CONTROLS.md) for available priorities.
 - Direct magnet links and bare info hashes now use the [M13 picker](TRANSFER_OPTIONS.md). Silent adds, watched folders, automation, HTTP downloads and URL redirects stay local. Other open dialogs can block a session switch. Close them and retry in the picker. A failed connection never submits to Local.
 
 The session bar briefly displays the latest result. **History** opens up to 100 recent actions in memory across sessions. A warning icon draws attention to problems. If the result is uncertain, check the target before submitting again. The client never retries a write automatically.

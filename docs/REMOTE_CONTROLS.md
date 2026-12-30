@@ -1,6 +1,6 @@
 # M6 · Remote controls and adding torrents
 
-See [M10 file selection](FILE_SELECTION.md) for selective stopped uploads on supported servers. See [M11](TRACKERS_AND_LIMITS.md) for rate checks, trackers and server preferences. [M13](TRANSFER_OPTIONS.md) covers magnet routing and per-torrent transfer options. The direct add protocol below describes M6.
+See [M10 file selection](FILE_SELECTION.md) for selective stopped uploads on supported servers. See [M11](TRACKERS_AND_LIMITS.md) for rate checks, trackers and server preferences. [M13](TRANSFER_OPTIONS.md) covers magnet routing and per-torrent transfer options. See [M14](DESKTOP_UX.md) for the current toolbar, file picker and start checkbox. The direct add protocol below describes M6.
 
 ## Using the preview
 

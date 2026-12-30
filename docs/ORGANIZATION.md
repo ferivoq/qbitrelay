@@ -4,7 +4,7 @@ Quit any earlier preview before starting the new one. Saved profiles and control
 
 ## Select files and folders
 
-Open a local `.torrent` and choose a saved server, or use **Open** while managing that server. In the [upload preview](FILE_SELECTION.md), expand folders, check or uncheck a branch, or select rows and assign a priority. A partially checked folder contains both wanted and skipped files. Checking it keeps existing High and Maximum choices. **Reset** restores server defaults.
+Open a local `.torrent` and choose a saved server, or use [**Add file**](DESKTOP_UX.md) while managing that server. In the [upload preview](FILE_SELECTION.md), expand folders, check or uncheck a branch, or select rows and assign a priority. A partially checked folder contains both wanted and skipped files. Checking it keeps existing High and Maximum choices. **Reset** restores server defaults.
 
 Type part of a path to see matching files with their full relative paths. **Select visible** and **Clear visible** affect only those matches. Clearing the filter restores the tree and keeps your choices. The count and byte total always cover the entire selection.
 
