@@ -7,7 +7,7 @@ The desktop starts on **Local**. Selecting a saved server changes the native tra
 ## Try the preview
 
 1. From **Local**, choose **Servers… → Add server…**. Enter a unique display name, the server's Web UI base URL and its username. For example, use `https://example.org/qbt/` when the WebUI is mounted at that prefix. Leave the API suffix out.
-2. In [M9](DAILY_USE.md), enter the password and choose **Save & connect**. Use **Connect without a password** only for an endpoint that already accepts anonymous requests. HTTPS profiles can offer the system keychain. Check the per-server controls option if you want to make changes upon connecting.
+2. In [M9](DAILY_USE.md), enter the password and choose **Save & connect**. Use **Connect without a password** only for an endpoint that already accepts anonymous requests. M19.2 also offers the system keychain for HTTP profiles with explicit HTTP permission on supported builds. Check the per-server controls option if you want to make changes upon connecting.
 3. Check the target, connection state and last update above the table. Use the sidebar or the name filter to narrow the list. Choose a row and one of the six detail tabs. The bottom line reports rates, free space and DHT node count. Hover over it for the peer connection status.
 4. Use **Reconnect** to try a fresh connection. **Cancel** abandons an in-progress attempt. **Local** restores the existing local tabs, selection and actions. Return to Local to edit, remove or forget a saved connection. Close open dialogs before switching.
 

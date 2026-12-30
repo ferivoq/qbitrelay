@@ -2,11 +2,11 @@
 
 ![qBitRelay icon](assets/icon.svg)
 
-**[M19.1 beta preview](docs/BETA_PREVIEW.md)** · Linux x86-64 tested locally. Windows and macOS qualification is pending.
+**[M19.2 beta preview](docs/BETA_PREVIEW.md)** · Linux x86-64 tested locally. Windows and macOS qualification is pending.
 
 Created in [T3 Code](https://t3.codes).
 
-qBitRelay is a native C++/Qt fork of [qBittorrent 5.3.2](https://github.com/qbittorrent/qBittorrent/tree/release-5.3.2). The desktop starts on **Local**. Choose **Add server…** (under **Servers…** after your first connection) to enter a Web UI address and sign in. Select **Enable controls when I connect to this server** once to manage torrents on future connections. Leave it off for read-only access. HTTPS accounts can save a password in the system keychain on supported builds.
+qBitRelay is a native C++/Qt fork of [qBittorrent 5.3.2](https://github.com/qbittorrent/qBittorrent/tree/release-5.3.2). The desktop starts on **Local**. Choose **Add server…** (under **Servers…** after your first connection) to enter a Web UI address and sign in. Select **Enable controls when I connect to this server** once to manage torrents on future connections. Leave it off for read-only access. Use HTTPS when possible. The [password menu](docs/DAILY_USE.md#sign-in-once) supports session memory and the system keychain on supported builds. HTTP requires explicit permission to remember a password and sends it without encryption.
 
 Open a `.torrent` file or a magnet link and choose **Add to** in the [destination picker](docs/DAILY_USE.md#open-a-torrent-file). Select Local or a saved server, review its settings and confirm the add. Remote adds support categories, tags, names, content layout, download order and queue position. Local transfers continue running.
 

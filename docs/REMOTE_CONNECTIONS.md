@@ -15,10 +15,10 @@ The [desktop library](../src/desktop/CMakeLists.txt) builds under `GUI` with Qt 
 
 [ProfileStore](../src/desktop/profiles.cpp) uses `qBitRelay/servers.json` under the supplied directory, separate from local preferences and the server's own settings. The file contains a schema version and up to 256 profiles in 1 MiB. Version 2 records contain `id`, `label`, `url`, `username`, `authentication` and `allowInsecureHttp`. Version 1 lacks the final two fields and migrates to password authentication with insecure HTTP disabled. Validate the entire file before atomic replacement with `QSaveFile`. A failed load prevents edits. Future versions, unknown fields, duplicate IDs and invalid endpoints fail validation.
 
-- Prefer HTTPS. A numeric loopback address permits HTTP for tests. Other HTTP endpoints require explicit per-profile opt-in. The future editor must warn that credentials and cookies can be intercepted. Passwords on HTTP require manual entry on each open.
+- Prefer HTTPS. A numeric loopback address permits HTTP for tests. Other HTTP endpoints require explicit per-profile opt-in. The editor warns that HTTP exposes credentials and transfer data. M19.2 permits password reuse on HTTP only after explicit per-account HTTP consent and a separate storage choice. Both are required even on loopback.
 - Preserve reverse-proxy prefixes and normalize the trailing slash. Reject URL credentials, queries, fragments, ambiguous separators and traversal. Keep secrets out of the URL and profile label.
 - A label edit preserves the account. Changing the endpoint, username, authentication or HTTP policy invalidates the old connection and forgets its secret. Removal and explicit forget also invalidate it. Each provider must scope secrets to one local profile.
-- `MemorySecrets` offers opt-in, process-only reuse for HTTPS password profiles. It matches the UUID and account. A connection retains its supplied password in memory for bounded reauthentication. The asynchronous lookup callback runs on the receiver's event loop and expires with its context. Cookies, passwords and response bodies stay out of profile files and status events.
+- `MemorySecrets` offers opt-in, process-only reuse for eligible password profiles. It matches the UUID and account. A connection retains its supplied password in memory for bounded reauthentication. The asynchronous lookup callback runs on the receiver's event loop and expires with its context. Cookies, passwords and response bodies stay out of profile files and status events.
 
 ### Persistent storage decision
 

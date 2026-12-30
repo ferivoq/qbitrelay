@@ -1,6 +1,8 @@
 # qBitRelay M19 beta preview
 
-**Linux x86-64 preview M19.1.** Use the updated build for content renames. Ubuntu CI with Qt 6.6.3 caught temporary string references in the first M19 source. The client now owns the generated paths and request URL before using them.
+**Linux x86-64 preview M19.2.** [Password choices](DAILY_USE.md#sign-in-once) now work on explicitly approved HTTP connections. **Ask every time** remains the default. The profile editor reserves space for the full transport warning when switching from HTTPS to HTTP.
+
+M19.2 includes the M19.1 fix for content renames. Ubuntu CI with Qt 6.6.3 caught temporary string references in the first M19 source. The client now owns the generated paths and request URL before using them.
 
 Quit the previous preview before starting this one. The AppImage uses the same `$XDG_DATA_HOME/qbitrelay-m5` profile as earlier previews. The default is `~/.local/share/qbitrelay-m5`. Installed builds and explicit custom profiles keep their [existing layout](REMOTE_DESKTOP.md#desktop-identity-and-profiles). Keep a backup of a closed profile before testing upgrades.
 
@@ -65,6 +67,23 @@ test "$(git merge-tree --write-tree HEAD upstream/v5_3_x)" = "$(git rev-parse HE
 All three package workflows generate SHA-256 manifests. The [Linux job](../.github/workflows/ci_ubuntu.yaml) exercises the AppImage. The [macOS job](../.github/workflows/ci_macos.yaml) mounts the disk image read-only and checks the signature, executable identity and version. The [Windows job](../.github/workflows/ci_windows.yaml) compares the installed files to staging and checks that uninstall preserves an unrelated file. The installer has its own checksum.
 
 For GUI packages, [the fixture](../test/testremoteconnection.cpp) launches the packaged executable with its own temporary profile and synthetic stopped torrent. It authenticates over loopback, verifies the version, observes two sync frames and reads General, Files, Trackers, Peers, Web Seeds and Pieces with controls disabled. Only the fixture's own child process is closed. This checks packaged startup and the client's interaction with the built-in server. Stock server compatibility requires independent binaries.
+
+## M19.2 sign-in verification
+
+Run the following checks after the [Linux builds](DESKTOP_UX.md#verification) using [loopback isolation](LOCAL_REGRESSION.md#additional-network-isolation). Run the [two dedicated keyring checks](DAILY_USE.md#verification) in their own temporary profiles as well.
+
+```sh
+out="$HOME/Code/qbitrelay-build"
+b="$out/desktop"
+run_qbitrelay_isolated "$b/test/testremoteconnection" desktopAccess profileValidation passwordPrompt rememberedHttp negotiation
+run_qbitrelay_isolated "$b/test/testlocalsession" testResume
+run_qbitrelay_isolated env QBITRELAY_TEST_NOX="$HOME/Code/qbitrelay-research/build-nox/qbittorrent-nox" \
+    ctest --test-dir "$b/test" --output-on-failure --no-tests=error
+```
+
+On Ubuntu 26.04 with Qt 6.10.2, the standard desktop, assertions build and desktop without inbound Web UI or QtKeychain each passed 27/27 CTest entries. The HTTP fixture tests cover opt-in, reuse after switching sessions, revocation during lookup, account separation and clearing the remembered password without reconnecting. The widget test changes the URL of an open dialog and checks the warning height. The keyring tests cover both HTTPS and approved HTTP, including a failed keyring write with memory-only fallback.
+
+Under Xvfb with Openbox, a disposable GNOME Keyring and a stock nox 5.3.2 server on loopback, the M19.2 AppImage saved a password through **Edit server**. After a clean exit and restart, selecting the same server connected without another prompt. The client settings contained a keychain reference and no copy of the test password. Repeating the test with **Remember until I quit** left no credential reference and prompted again after restart. Dark-theme captures at 96 and 144 DPI showed the entire HTTP warning and the enabled menu for an approved profile. The packaged desktop also passed the loopback probe and a Wayland startup and exit check. The dependency inventory includes the host's updated SQLite package. Native Windows and macOS checks for M19.2 remain pending.
 
 ## Linux verification
 
