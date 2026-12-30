@@ -1,6 +1,6 @@
 # M6 · Remote controls and adding torrents
 
-See [M10 file selection](FILE_SELECTION.md) for selective stopped uploads on supported servers. See [M11](TRACKERS_AND_LIMITS.md) for rate checks, trackers and server preferences. The direct add protocol below describes M6.
+See [M10 file selection](FILE_SELECTION.md) for selective stopped uploads on supported servers. See [M11](TRACKERS_AND_LIMITS.md) for rate checks, trackers and server preferences. [M13](TRANSFER_OPTIONS.md) covers magnet routing and per-torrent transfer options. The direct add protocol below describes M6.
 
 ## Using the preview
 
@@ -17,7 +17,7 @@ The Linux M6 AppImage uses the M5 preview profile directory. Quit M5 before runn
 
 ## Dispatch and results
 
-- The [desktop binding](../src/gui/remotetransferfeed.cpp) checks the selected feed and row identities. The [connection](../src/desktop/connection.cpp) checks the acknowledged profile, generation, attempt and snapshot token. Switching revokes the permission associated with queued work. The worker repeats capability and incarnation checks against committed state before sending. It refuses to dispatch during a pending snapshot. The local session, IPC, paste, drag and drop, automatic adds and file associations have no route to this sender.
+- The [desktop binding](../src/gui/remotetransferfeed.cpp) checks the selected feed and row identities. The [connection](../src/desktop/connection.cpp) checks the acknowledged profile, generation, attempt and snapshot token. Switching revokes the permission associated with queued work. The worker repeats capability and incarnation checks against committed state before sending. It refuses to dispatch during a pending snapshot. Silent IPC and automated adds stay local. The [destination picker](DAILY_USE.md) and [remote list paste](TRANSFER_OPTIONS.md) require confirmation before they send anything to a server.
 - The [command encoder](../src/desktop/commands.cpp) accepts a fixed set of actions. It uses explicit canonical torrent IDs, validates the entire selection and groups matching parameters in one bounded POST. Larger selections are refused in full. An empty tag would clear all tags on some servers, so each tag change requires one nonempty name without commas. A file command needs an index from the current torrent's complete, ordered Files response and the current selection generation.
 - The worker reads a deliberately selected local file of at most 16 MiB and uses the existing libtorrent metadata parser without a local session. It checks the add against the current IDs and reported info hashes. A known duplicate sends nothing. Concurrent changes by another client can still race this check. Uploads use a generic filename. Magnets are form-encoded. The client never forwards arbitrary source URLs, opens a server path locally or stores the input in the history.
 - One operation may be outstanding per connection. The upload is sequential and cannot be rewound. Commands share the authenticated manager, origin, proxy prefix, TLS checks and manual redirect policy. A lost response, timeout, redirect, ambiguous response or interrupted operation yields an unknown outcome. Reconnection retries reads only. A 4xx rejection other than 408 or an explicit failure body reports rejection.

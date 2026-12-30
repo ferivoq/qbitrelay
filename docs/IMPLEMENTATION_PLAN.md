@@ -1,6 +1,6 @@
 # Implementation plan
 
-**[M12](ORGANIZATION.md) is the current preview.** [M11](TRACKERS_AND_LIMITS.md) covers trackers, speed limits and server queueing. [M10](FILE_SELECTION.md) covers file selection before upload. [M9](DAILY_USE.md) covers sign-in, keychain integration and destinations. The [M8 record](RELEASE_QUALIFICATION.md) distinguishes the tested Linux preview from the remaining native release gates. The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [M7 record](REMOTE_MANAGEMENT.md) covers reviewed file operations and server preferences. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
+**[M13](TRANSFER_OPTIONS.md) is the current preview.** [M12](ORGANIZATION.md) covers folders, names, categories, tags and details. [M11](TRACKERS_AND_LIMITS.md) covers trackers, speed limits and server queueing. [M10](FILE_SELECTION.md) covers file selection before upload. [M9](DAILY_USE.md) covers sign-in, keychain integration and destinations. The [M8 record](RELEASE_QUALIFICATION.md) distinguishes the tested Linux preview from the remaining native release gates. The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [M7 record](REMOTE_MANAGEMENT.md) covers reviewed file operations and server preferences. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
 
 ## Decisions for review
 
@@ -137,6 +137,16 @@ The order reflects technical dependencies. M3 and M4 can be developed independen
 - Show a fixed set of torrent properties with native units. Keep local sessions, profiles and filesystem operations unchanged.
 
 **Exit.** Confirm the new commands on all four supported Web API versions and verify a remote upload against the server's stored priorities. A stale review, a changed definition or a new assignment blocks the affected write. Verify cancellation, response loss and local isolation. See [M12 verification](ORGANIZATION.md#verification).
+
+### M13 · Magnet destinations and transfer options
+
+Build on M9's destination picker, the M6 add command and the reviewed writes introduced in M7.
+
+- Route direct magnet links and bare hashes through the interactive picker. Require an explicit action to fetch local metadata. Keep automation local. Accept one pasted magnet or hash in a writable remote list and review before submission.
+- Change force start and piece ordering for one selected torrent. Read the relevant flag from sync and verify it against a fresh server record before dispatch. Confirm from a later sync. Disable unavailable settings.
+- Exercise cancellation, server switching, missing flags, conflicting updates, response loss and both directions on each supported API.
+
+**Exit.** A server-bound magnet creates no local torrent. Local preview is optional and cancelable. A pasted link requires confirmation. No stale or incomplete review writes to the server. No uncertain request is replayed. See [M13 verification](TRANSFER_OPTIONS.md#verification).
 
 ## Test matrix and proposed performance gates
 

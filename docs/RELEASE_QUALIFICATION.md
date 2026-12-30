@@ -30,8 +30,8 @@ Quit all preview instances. Set `QBITRELAY_DISABLE_REMOTE` for one launch. The d
 | `all` | Stay on Local and skip loading saved servers. |
 | `controls` | Keep remote viewing and prevent writes, adds, management and preference changes. |
 | `details` | Disable selection detail reads, file-priority changes and tracker edits. |
-| `adds` | Prevent magnet and torrent uploads. |
-| `management` | Prevent removal, relocation, renaming, category and tag management, category assignment, automatic management changes and tracker edits. Per-torrent tag assignment uses the separate controls gate. |
+| `adds` | Disable remote adds, including the interactive destination picker and paste into the remote list. |
+| `management` | Prevent transfer option changes on existing torrents, removal, relocation, renaming, category and tag management, category assignment, automatic management changes and tracker edits. Per-torrent tag assignment uses the separate controls gate. |
 | `preferences` | Disable the server speed and queueing editor and its requests. |
 | `browsing` | Disable server directory lookup. Server paths remain server-side strings. |
 
