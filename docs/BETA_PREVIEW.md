@@ -111,7 +111,32 @@ With concurrent builds the original M19 50,000-row run reached 23.24 ms p95 and 
 | 10,000 | 250 | 1.89 | 2.26 | 191 | 115 | 142 |
 | 50,000 | 0 | 8.09 | 8.48 | 312 | 845 | 446 |
 
-A second Linux build used Qt 6.6.3 with warnings as errors and QtKeychain disabled. The desktop backend, affected GUI translation units and test objects compiled. The separately linked remote connection test passed 89 cases against a fixture with stock nox 5.3.2 and skipped the disposable keychain case. The stock nox 5.0.5 probe also passed. This covered the M19.1 string lifetime fix. The subsequent full desktop build on Qt 6.6.3 passed all 27 CTest entries.
+### Qt compatibility
+
+Full Linux desktop builds with Qt 6.6.3 and 6.12.1 each passed 27/27 CTest entries. Together with the four system configurations above this gives 159 successful CTest entries across six builds. The suites repeat tests across configurations. Keychain access was disabled for the two additional SDKs. Qt 6.6.3 exercised the string lifetime fix. Qt 6.12.1 required an explicit element type for two batch input list appends on GCC. The SHA-256 hashes of the Qt 6.10.2 Release executable and add dialog object file were unchanged after the fix.
+
+Clients compiled with all three Qt versions passed the packaged loopback probe against the same extracted M19.1 AppImage. The two additional builds also passed separate stock nox 5.0.5 and 5.3.2 tests and the read-only loopback check against their own desktop executable. These are Linux results.
+
+Use the matching Linux desktop kits and the same isolated wrapper as above. Adjust the kit directory to your installation.
+
+```sh
+for version in 6.6.3 6.12.1; do
+    kit="$out/m19/qt/$version/gcc_64"
+    if test "$version" = 6.6.3; then
+        flags="-O2"
+        build="$out/desktop-qt66"
+    else
+        flags="-O1 -Wno-error=deprecated-declarations"
+        build="$out/desktop-qt612"
+    fi
+    flags="$flags -g0 -DNDEBUG -DQT_FORCE_ASSERTS -Werror -D_GLIBCXX_ASSERTIONS -D_FORTIFY_SOURCE=3"
+    "$kit/bin/qt-cmake" -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+        -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="$flags" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+        -DGUI=ON -DTESTING=ON -DWEBUI=ON -DCMAKE_DISABLE_FIND_PACKAGE_Qt6Keychain=TRUE
+    cmake --build "$build" --parallel 3
+    run_qbitrelay_isolated ctest --test-dir "$build/test" --output-on-failure --no-tests=error
+done
+```
 
 ### Shutdown and idle use
 
@@ -130,7 +155,13 @@ With those checks, Valgrind 3.26.0 reported zero errors, zero definitely, indire
 
 The [sanitizer configuration](REMOTE_SYNC.md#linux-results) with stack-use-after-return detection passed all six main-data cases. Linking the regular connection test object against the instrumented desktop backend passed 89 cases including stock nox 5.3.2. The keychain case ran separately with a disposable keyring and again without a provider. Neither AddressSanitizer nor UndefinedBehaviorSanitizer reported an error.
 
+The [30-minute recovery test](REMOTE_SYNC.md#reproduction-on-linux) at the archive revision completed 1,739 HTTP 503 recovery cycles in 1,800.32 seconds. Every recovery required a new login and full snapshot. The worker drained and no fixture sockets survived shutdown. CPU time was 18.01 seconds with a peak resident size of 34,096 KiB. Sampling the test process every ten seconds from 33 seconds after launch gave 177 readings, three to four threads and seven to nine open file descriptors. All 30 final memory samples were 32,508 KiB. This checks repeated controlled failures on loopback. Real sleep, WAN conditions and longer runs still need separate testing.
+
 The [M1 idle comparison](REMOTE_SYNC.md#local-idle-comparison) was repeated with the same 30-second sampling window, one launch per cell and other compilations running. With no torrents, median resident memory was 65.66 MiB for M1 and 66.68 MiB for M19.1. With 1,000 stopped local torrents it was 91.61 and 93.69 MiB. Both builds used at most 0.1% of one core during the sample. The CPU differences are within a few scheduler ticks.
+
+## Native package checks
+
+All three [Windows x64 jobs for the M19.1 archive revision](https://github.com/ferivoq/qbitrelay/actions/runs/52654566110) passed with libtorrent 1.2.20, 2.0.16 and 2.1.3. Each built the installer, compared installed files to staging, exercised the installed desktop over loopback, preserved the unrelated file on uninstall and uploaded checksums. These results cover the archive revision. The macOS build of that revision stopped on the drag test above. Verify the corrected tests and package on the current revision before claiming macOS support.
 
 ## Before wider distribution
 

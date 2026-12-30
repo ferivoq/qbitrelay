@@ -133,7 +133,7 @@ QDialog *RemoteControls::chooseBatch(SessionPanel *panel, const QStringList &sou
         if ((!url.scheme().isEmpty() && !url.isLocalFile() && !QDir::isAbsolutePath(path))
                 || !path.endsWith(u".torrent", Qt::CaseInsensitive) || path.startsWith(u"//") || path.contains(QChar::Null))
             return nullptr;
-        inputs.append({QFileInfo(path).absoluteFilePath(), {}, {}});
+        inputs.append(AddPreview {QFileInfo(path).absoluteFilePath(), {}, {}});
     }
 
     auto *dialog = new QDialog(panel->window());
@@ -327,7 +327,7 @@ void RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QStrin
             }
             QList<AddPreview> inputs;
             for (const auto &path : paths)
-                inputs.append({path, {}, {}});
+                inputs.append(AddPreview {path, {}, {}});
             auto *dialog = (inputs.size() == 1) ? addForm(parent, feed, server, true, inputs.first(), false)
                                                 : addForm(parent, feed, server, true, {}, false, inputs);
             if (dialog)
