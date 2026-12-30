@@ -1,6 +1,6 @@
 # Implementation plan
 
-**[M14](DESKTOP_UX.md) is the current preview.** [M13](TRANSFER_OPTIONS.md) covers magnet routing and transfer options. [M12](ORGANIZATION.md) covers folders, names, categories, tags and details. [M11](TRACKERS_AND_LIMITS.md) covers trackers, speed limits and server queueing. [M10](FILE_SELECTION.md) covers file selection before upload. [M9](DAILY_USE.md) covers sign-in, keychain integration and destinations. The [M8 record](RELEASE_QUALIFICATION.md) distinguishes the tested Linux preview from the remaining native release gates. The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [M7 record](REMOTE_MANAGEMENT.md) covers reviewed file operations and server preferences. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
+**[M19](BETA_PREVIEW.md) is the current preview.** M15–M18 build on the [M14 desktop controls](DESKTOP_UX.md). [M13](TRANSFER_OPTIONS.md) covers magnet routing and transfer options. [M12](ORGANIZATION.md) covers folders, names, categories, tags and details. [M11](TRACKERS_AND_LIMITS.md) covers trackers, speed limits and server queueing. [M10](FILE_SELECTION.md) covers file selection before upload. [M9](DAILY_USE.md) covers sign-in, keychain integration and destinations. The [M8 record](RELEASE_QUALIFICATION.md) distinguishes the tested Linux preview from the remaining native release gates. The [M1 baseline](LOCAL_REGRESSION.md) preserves the [upstream release](UPSTREAM_ANALYSIS.md) and its history. The [M2 implementation record](LOCAL_TRANSFERS.md) covers the feed, action inventory, verification and outstanding platform checks. The [M3 connection record](REMOTE_CONNECTIONS.md) covers profiles, authentication and API negotiation. The [M4 synchronization record](REMOTE_SYNC.md) covers cursor handling, stock servers and scale measurements. The [M5 record](REMOTE_DESKTOP.md) covers read-only switching and the six detail tabs. The [M6 record](REMOTE_CONTROLS.md) covers controls, adds, connection safety and confirmation. The [M7 record](REMOTE_MANAGEMENT.md) covers reviewed file operations and server preferences. The [fork review](REMOTE_FORK_ANALYSIS.md) provides regression cases.
 
 ## Decisions for review
 
@@ -157,6 +157,36 @@ Use the M9–M13 add and management commands. Keep local settings and active ser
 - Exercise narrow windows, keyboard access, explicit destinations, read-only and disconnected sessions, stale results, cancellation and server-to-local switching.
 
 **Exit.** An add requires explicit confirmation. Custom selections stay stopped and retain their original file order. Canceling a folder choice preserves the previous path. Local tools return when the user selects Local. See [desktop verification](DESKTOP_UX.md#verification).
+
+### M15 · Preferences and add defaults
+
+Use the M7 settings allowlist and M14 native form. Show supported server settings, including defaults for new transfers, connection limits and discovery. Keep path history isolated by account and opt in to persistence. Avoid modifying live save locations indirectly.
+
+**Exit.** Check [server preferences](SERVER_PREFERENCES.md) against stock servers. Reject a stale edit. Preserve typed values while hints arrive and clear remembered folders on account changes.
+
+### M16 · Batch destinations and transfer options
+
+Use the M9 and M13 destination picker rules and M10 metadata checks. Review up to 100 inputs at once. Serialize submissions, track results per entry and change only the torrents that need a selected option.
+
+**Exit.** [Batch tests](BATCH_ADDS.md) cover duplicates, invalid input, cancellation and uncertain writes. Verify mixed options with fresh reads and unchanged local automation. No queued submission survives a disconnect.
+
+### M17 · Remote content management
+
+Extend the M12 file tree and M7 reviewed commands with availability, piece ranges and [file and folder renaming](CONTENT_MANAGEMENT.md). Distinguish renames on disk from changing the display name.
+
+**Exit.** Exercise changing selections, collisions, stale paths and ambiguous replies. Match every indexed path and size on readback. Verify the resulting file names and bytes with disposable stock servers.
+
+### M18 · Foreground recovery and large lists
+
+Use the M4 acknowledgement path to expire old snapshots, refresh on return, reduce background reads and suppress redundant row updates. Keep the one-poll limit and invalidate reviews on recovery.
+
+**Exit.** Exercise delayed reads, stale commands, repeated refresh, reconnection, background transitions, incremental frames, large sorted lists and session replacement. Record [scale results](BETA_PREVIEW.md#linux-verification) separately from long-duration qualification.
+
+### M19 · Stable base and beta qualification
+
+Check the latest stable ancestry before integrating upstream changes. Run all configurations and the stock matrix. Smoke-test the packaged binaries, create checksums and verify the corresponding source. Follow the [preview checklist](BETA_PREVIEW.md) and [release gates](RELEASE_QUALIFICATION.md#release-decision).
+
+**Exit.** Publish preview evidence and outstanding checks with the exact source. Promote binaries only after clean native CI, installed client checks, signing and dependency review. Keep the last working package available for rollback.
 
 ## Test matrix and proposed performance gates
 

@@ -2,6 +2,8 @@
 
 qBitRelay can authenticate to a stock qBittorrent server and maintain an in-memory copy of its transfer list through `GET api/v2/sync/maindata`. [M3](REMOTE_CONNECTIONS.md) owns the profile, login, cookies and version checks. M4 adds an opt-in stream of validated changes. The [M5 desktop](REMOTE_DESKTOP.md) starts the stream on explicit server selection. Startup remains local.
 
+See [M18 recovery and responsiveness](BETA_PREVIEW.md#m18-recovery-and-responsiveness) for foreground refresh, snapshot expiry and unchanged row suppression.
+
 ## Consumer contract
 
 1. Subscribe to [Connection](../src/desktop/connection.h) on the GUI thread before calling `open`. When the selected connection reports `Negotiated`, call `startSync()` once. A reconnect resumes synchronization automatically after repeating the protected probes.

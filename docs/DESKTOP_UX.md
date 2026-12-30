@@ -1,5 +1,7 @@
 # M14 · Desktop controls and torrent destinations
 
+See the [M19 preview](BETA_PREVIEW.md) for current behavior, including [batch adds](BATCH_ADDS.md), [server preferences](SERVER_PREFERENCES.md) and [content renames](CONTENT_MANAGEMENT.md). The following record describes the earlier milestone.
+
 ## Add a torrent
 
 Open a `.torrent` from your file manager. With a saved server and the interactive add dialog enabled, **Add to** starts on **Local**. Pick a server to see its settings, then confirm with **Add to server**. Switch back to **Local** for the original form and **Add locally**. Changing the destination never sends an add. Closing the dialog leaves the selected server connected.

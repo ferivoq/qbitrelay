@@ -1,5 +1,7 @@
 # M13 · Magnet destinations and transfer options
 
+See the [M19 preview](BETA_PREVIEW.md) for current behavior, including [batch adds](BATCH_ADDS.md), [server preferences](SERVER_PREFERENCES.md) and [content renames](CONTENT_MANAGEMENT.md). The following record describes the earlier milestone.
+
 Quit the previous preview before launching M13. The Linux AppImage uses the same profile directory as M5–M12. Startup stays on **Local**. Saved accounts and their control settings carry over.
 
 ## Open a magnet

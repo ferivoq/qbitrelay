@@ -1,5 +1,7 @@
 # M8 · Release qualification
 
+See the [M19 preview](BETA_PREVIEW.md) for current behavior, including [batch adds](BATCH_ADDS.md), [server preferences](SERVER_PREFERENCES.md) and [content renames](CONTENT_MANAGEMENT.md). The following record describes the earlier milestone.
+
 ## Release decision
 
 **Linux x86-64 preview.** The application revision is [c227c19bc](https://github.com/ferivoq/qbitrelay/commit/c227c19bc3a91bfad7e63d4e5bce2152f1f7856c), based on qBittorrent 5.3.2. Keep stable distribution on hold. The following gates remain open.
