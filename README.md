@@ -26,6 +26,8 @@ Press **Ctrl+F** (**⌘F** on macOS) to search the remote list. **Esc** clears t
 
 The Linux GUI executable is `qbitrelay`. The desktop uses its own default settings and data directories. Explicit profiles retain their original layout, including the M5–M24 Linux preview AppImages. Quit the old preview before opening the new one. The headless executable remains `qbittorrent-nox`.
 
+The [AppImage upgrade guide](docs/APPIMAGE_UPDATES.md) explains how to replace an AppImageLauncher-managed preview and apply stable GitHub updates in place.
+
 [Compare main with upstream master](https://github.com/ferivoq/qbitrelay/compare/qbittorrent:master...ferivoq:main). GitHub counts commits unique to the stable release branch alongside qBitRelay changes.
 
 - [M24 preview, server workflows and release checks](docs/BETA_PREVIEW.md)

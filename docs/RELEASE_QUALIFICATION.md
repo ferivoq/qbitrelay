@@ -1,6 +1,14 @@
 # M8 · Release qualification
 
-See the [M19 preview](BETA_PREVIEW.md) for current behavior, including [batch adds](BATCH_ADDS.md), [server preferences](SERVER_PREFERENCES.md) and [content renames](CONTENT_MANAGEMENT.md). The following record describes the earlier milestone.
+See the [M24 preview](BETA_PREVIEW.md) for current behavior and [native package results](BETA_PREVIEW.md#native-package-checks). The earlier M8 record follows the current release checklist.
+
+## M26 signing and sources
+
+- **Linux.** Use the [stable AppImage packager](APPIMAGE_UPDATES.md#build-the-stable-release-assets) with the project's release GPG key. Sign before generating the zsync index. The M24 payload maps 111 bundled ELF files to 78 Ubuntu binary packages. All 52 distinct source name and version pairs resolved in signed Ubuntu source indexes. Record the exact runtime and static dependency sources separately from the AppDir inventory.
+- **Windows.** Sign the staged executable before creating the installer, then sign and timestamp the installer. Compare the signed staged payload with the installed files and verify Authenticode using `signtool verify /pa`. See [Microsoft SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
+- **macOS.** Use the project's Developer ID Application identity and `macdeployqt -sign-for-notarization=<identity>` for the release bundle. Submit the disk image with `notarytool`, staple and validate the ticket, and launch the installed copy through Gatekeeper. See [Qt deployment](https://doc.qt.io/qt-6/macos-deployment.html) and [Apple notarization](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/).
+
+CI uses ad hoc signing for the macOS smoke test. The test-signed Linux assets use a disposable key. Stable promotion requires the project's signing identities, notarization access and the remaining native and source checks.
 
 ## Release decision
 

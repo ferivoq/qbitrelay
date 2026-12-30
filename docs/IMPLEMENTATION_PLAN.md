@@ -218,6 +218,18 @@ Exercise upgrade and rollback with a closed preview profile, archive the corresp
 
 **Exit.** Package one verified preview and record outstanding platform, signing and dependency source checks. Release publicly once those checks pass.
 
+### M25 · Qualify the native packages
+
+Start with one macOS GUI job and verify the app copied from its disk image. Run the full native matrix after that smoke test. Use pinned official qBittorrent 5.0.5 and 5.3.2 binaries for the stock server probes. Check the installed desktop on each supported platform, including sign-in and sleep and wake.
+
+**Exit.** Record package, stock server and installed client results on all claimed platforms. A canceled or skipped job leaves that configuration unverified.
+
+### M26 · Package and update the stable release
+
+Complete the source and license inventory for every shipped dependency. Sign the installers, notarize the macOS image, and keep the previous package available for rollback. Exercise the [AppImageLauncher replacement and GitHub update flows](APPIMAGE_UPDATES.md) with the signed release pair.
+
+**Exit.** Verify the signed assets and checksums, upgrade on each claimed platform, and confirm one active launcher entry after updating the integrated AppImage. Publish only after the [release checks](BETA_PREVIEW.md#before-wider-distribution) pass.
+
 ## Test matrix and proposed performance gates
 
 | Layer | Required coverage |
