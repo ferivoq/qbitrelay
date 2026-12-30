@@ -96,6 +96,7 @@ UploadMetadata Remote::readUpload(const QString &path, QByteArray *contents)
 #else
     const auto &files = info.orig_files();
 #endif
+    metadata.name = QString::fromStdString(files.name());
     for (const auto index : files.file_range())
     {
         if (files.pad_file_at(index))

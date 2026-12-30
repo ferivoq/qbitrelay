@@ -64,6 +64,7 @@ public:
     TransferListWidget *remoteList() const;
     RemoteTransferFeed *remoteFeed() const;
     void addRemote(bool upload);
+    void showServerPreferences();
     const QList<Remote::ServerProfile> &profiles() const { return m_profiles.profiles(); }
     void selectForUpload(QDialog *host, const QUuid &id);
     void cancelUploadSelection(QDialog *host);
@@ -100,7 +101,6 @@ private:
     Remote::ProfileStore m_profiles;
     QComboBox *m_selector;
     QCheckBox *m_controls;
-    QPushButton *m_preferences;
     QMenu *m_results;
     QLabel *m_activity;
     QTimer *m_clearActivity;

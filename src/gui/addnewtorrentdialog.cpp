@@ -74,6 +74,7 @@
 #include "remotetransferfeed.h"
 #include "sessionpanel.h"
 #include "torrenttagsdialog.h"
+#include "uithememanager.h"
 
 #include "ui_addnewtorrentdialog.h"
 
@@ -218,14 +219,29 @@ AddNewTorrentDialog::AddNewTorrentDialog(const BitTorrent::TorrentDescriptor &to
     const auto *focusSearchHotkey = new QShortcut(QKeySequence::Find, this);
     connect(focusSearchHotkey, &QShortcut::activated, this, [this]()
     {
-        m_filterLine->setFocus();
-        m_filterLine->selectAll();
+        auto *filter = m_remoteDestination
+                ? (m_upload ? m_upload->findChild<QLineEdit *>(u"uploadFilter"_s) : nullptr)
+                : m_filterLine;
+        if (filter && filter->isVisible())
+        {
+            filter->setFocus();
+            filter->selectAll();
+        }
     });
 
     loadState();
 
+    auto *header = m_ui->contentTreeView->header();
     if (const QByteArray state = m_storeTreeHeaderState; !state.isEmpty())
-        m_ui->contentTreeView->header()->restoreState(state);
+        header->restoreState(state);
+    else
+    {
+        // Give the file name the spare width instead of stretching the priority column.
+        header->setStretchLastSection(false);
+        header->setSectionResizeMode(TorrentContentWidget::Name, QHeaderView::Stretch);
+        header->resizeSection(TorrentContentWidget::Size, fontMetrics().horizontalAdvance(u"999.99 GiB"_s) + 16);
+        header->resizeSection(TorrentContentWidget::Priority, fontMetrics().horizontalAdvance(tr("Download Priority")) + 16);
+    }
     // Hide useless columns after loading the header state
     m_ui->contentTreeView->hideColumn(TorrentContentWidget::Progress);
     m_ui->contentTreeView->hideColumn(TorrentContentWidget::Remaining);
@@ -281,7 +297,6 @@ void AddNewTorrentDialog::setupMagnetPreview()
     m_ui->checkBoxNeverShow->setToolTip(tr("Skipping the add dialog also skips the server choice. Future links will go to Local."));
     m_ui->lblMetaLoading->hide();
     m_ui->progMetaLoading->hide();
-    m_ui->buttonBox->button(QDialogButtonBox::Ok)->setText(tr("Add locally"));
     m_localPreview = new QPushButton(tr("Load files locally"), this);
     m_localPreview->setObjectName(u"localMagnetPreview"_s);
     m_localPreview->setAutoDefault(false);
@@ -322,18 +337,22 @@ void AddNewTorrentDialog::setDestinations(SessionPanel *panel, const QString &so
     const RemoteControls::AddPreview preview {source, descriptor.infoHash().toTorrentID().toString(), descriptor.name()};
     if (!upload)
         setupMagnetPreview();
+    m_ui->buttonBox->button(QDialogButtonBox::Ok)->setText(tr("Add locally"));
     auto *bar = new QHBoxLayout;
     auto *destination = new QComboBox(this);
     destination->setObjectName(u"addDestination"_s);
-    destination->addItem(tr("Local"), QUuid {});
+    destination->setMinimumContentsLength(16);
+    destination->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    destination->addItem(style()->standardIcon(QStyle::SP_ComputerIcon), tr("Local"), QUuid {});
     for (const auto &profile : panel->profiles())
-        destination->addItem(profile.label, profile.id);
+        destination->addItem(UIThemeManager::instance()->getIcon(u"network-server"_s), profile.label, profile.id);
     auto *label = new QLabel(tr("Add &to"), this);
     label->setBuddy(destination);
     auto *status = new QLabel(this);
     status->setTextFormat(Qt::PlainText);
     status->setWordWrap(true);
     auto *connectButton = new QPushButton(this);
+    connectButton->setObjectName(u"connectDestination"_s);
     connectButton->setAutoDefault(false);
     connectButton->hide();
     bar->addWidget(label);
@@ -380,7 +399,7 @@ void AddNewTorrentDialog::setDestinations(SessionPanel *panel, const QString &so
         status->setText(upload ? tr("The original .torrent will stay on this computer.")
                                : tr("The server will receive the magnet link, including its trackers."));
         m_ui->buttonBox->hide();
-        m_ui->verticalLayout_6->addWidget(m_upload);
+        m_ui->AddNewTorrentDialogLayout->insertWidget(1, m_upload, 1);
         connect(m_upload, &QDialog::accepted, this, [this] { done(QDialog::Accepted); });
         connect(m_upload, &QDialog::rejected, this, &AddNewTorrentDialog::reject);
         m_upload->show();
@@ -394,8 +413,9 @@ void AddNewTorrentDialog::setDestinations(SessionPanel *panel, const QString &so
     {
         panel->cancelUploadSelection(this);
     });
-    if (!upload)
-        status->setText(tr("Choose a server or load the file list from peers on this computer."));
+    const auto localHint = upload ? tr("Save on this computer or choose a server.")
+                                  : tr("Choose a server or load the file list from peers on this computer.");
+    status->setText(localHint);
     connect(destination, &QComboBox::currentIndexChanged, panel, [=, this]
     {
         m_remoteDestination = false;
@@ -409,7 +429,7 @@ void AddNewTorrentDialog::setDestinations(SessionPanel *panel, const QString &so
         }
         const auto id = destination->currentData().toUuid();
         m_remoteDestination = !id.isNull();
-        m_ui->splitter->setVisible(!m_remoteDestination);
+        m_ui->scrollArea_2->setVisible(!m_remoteDestination);
         m_ui->checkBoxNeverShow->setVisible(!m_remoteDestination);
         if (m_localPreview)
         {
@@ -421,7 +441,7 @@ void AddNewTorrentDialog::setDestinations(SessionPanel *panel, const QString &so
         m_ui->buttonSave->setVisible(!m_remoteDestination && m_currentContext->torrentDescr.info().has_value());
         m_ui->buttonBox->button(QDialogButtonBox::Ok)->setVisible(!m_remoteDestination);
         m_ui->buttonBox->show();
-        status->clear();
+        status->setText(m_remoteDestination ? QString() : localHint);
         connectButton->hide();
         if (m_remoteDestination)
         {

@@ -45,6 +45,7 @@ class TorrentTagsDialog final : public QDialog
 
 public:
     explicit TorrentTagsDialog(const TagSet &initialTags, QWidget *parent = nullptr);
+    TorrentTagsDialog(const TagSet &initialTags, const TagSet &availableTags, QWidget *parent);
     ~TorrentTagsDialog() override;
 
     TagSet tags() const;
@@ -54,4 +55,5 @@ private:
 
     Ui::TorrentTagsDialog *m_ui = nullptr;
     SettingValue<QSize> m_storeDialogSize;
+    TagSet m_availableTags;
 };

@@ -39,6 +39,7 @@ class QTabBar;
 class QTableView;
 class QTreeView;
 class RemoteFileTree;
+class RemoteGeneral;
 class TransferListWidget;
 class RemoteDetailsModel;
 
@@ -60,7 +61,6 @@ public:
 private:
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
-    void resizeEvent(QResizeEvent *event) override;
     void select();
     void populateTrackers(QMenu *menu);
     void editTracker(Remote::Action action, int row);
@@ -76,6 +76,7 @@ private:
     QTreeView *m_files;
     RemoteFileTree *m_tree;
     QLabel *m_message;
+    RemoteGeneral *m_general;
     TransferTarget m_target;
     int m_tab = -1;
     bool m_online = false;

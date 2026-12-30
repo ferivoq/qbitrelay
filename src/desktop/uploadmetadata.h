@@ -45,6 +45,7 @@ namespace Remote
     {
         static constexpr int MAX_SELECTION = 20000;
 
+        QString name;
         QString v1;
         QString v2;
         bool isPrivate = false;

@@ -53,14 +53,18 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QPushButton>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QShortcut>
 #include <QSpinBox>
+#include <QSplitter>
 #include <QTabBar>
 #include <QTableView>
 #include <QTabWidget>
@@ -88,6 +92,7 @@
 #include "gui/remotefiletree.h"
 #include "gui/remoteupload.h"
 #include "gui/sessionpanel.h"
+#include "gui/torrenttagsdialog.h"
 #include "gui/transferlistfilters/categoryfiltermodel.h"
 #include "gui/transferlistfilters/categoryfilterwidget.h"
 #include "gui/transferlistfilters/tagfilterwidget.h"
@@ -378,7 +383,8 @@ namespace
         QVERIFY(first->feed().categories().contains(u"Media"_s));
         QVERIFY(first->feed().tags().contains(Tag(u"preview"_s)));
         QCOMPARE(first->feed().rows().first().trackers.size(), 1);
-        QVERIFY(status->text().contains(u"Updated"));
+        QVERIFY(status->text().contains(u"Read only"));
+        QVERIFY(status->toolTip().contains(u"Updated"));
         QVERIFY(!panel.remoteTitle().contains(u"Updated"));
         auto *filter = panel.findChild<QLineEdit *>(u"remoteFilter"_s);
         auto *count = panel.findChild<QLabel *>(u"remoteResultCount"_s);
@@ -427,11 +433,22 @@ namespace
         auto *table = details->findChild<QTableView *>();
         QVERIFY(tabs && table);
         const auto cell = [table](const int col = 0) { return table->model()->index(0, col).data().toString(); };
-        QTRY_COMPARE(cell(1), u"new"_s);
-        QCOMPARE(table->model()->rowCount() * table->model()->columnCount(), 2 * Remote::generalFields().size());
+        auto *serverPath = details->findChild<QLabel *>(u"remoteProperty_save_path"_s);
+        QVERIFY(serverPath);
+        QTRY_COMPARE(serverPath->text(), u"new"_s);
+        QVERIFY(serverPath->isVisible());
+        QVERIFY(!table->isVisible());
+        for (const auto &field : Remote::generalFields())
+        {
+            const auto *value = details->findChild<QLabel *>(u"remoteProperty_%1"_s.arg(field.key));
+            QVERIFY(value && value->isVisible());
+            QCOMPARE(value->textFormat(), Qt::PlainText);
+            QVERIFY(value->textInteractionFlags().testFlag(Qt::TextSelectableByMouse));
+        }
         QTest::qWait(800);
-        QCOMPARE(cell(1), u"new"_s);
+        QCOMPARE(serverPath->text(), u"new"_s);
         tabs->setCurrentIndex(1);
+        QVERIFY(serverPath->text().isEmpty() && !serverPath->isVisible());
         auto *files = details->findChild<QTreeView *>(u"remoteFiles"_s);
         QVERIFY(files);
         QTRY_COMPARE(files->model()->index(0, 0).data().toString(), u"file.bin"_s);
@@ -447,7 +464,7 @@ namespace
         tabs->setCurrentIndex(3);
         QTRY_COMPARE(b.requests.size(), 10);
         QVERIFY(b.requests.last().line.contains("&rid=0 "));
-        QTRY_COMPARE(details->findChild<QLabel *>()->text(), u"Unavailable"_s);
+        QTRY_COMPARE(details->findChild<QLabel *>(u"detailStatus"_s)->text(), u"Unavailable"_s);
 
         auto *connection = panel.findChild<Remote::Connection *>();
         QVERIFY(connection);
@@ -501,8 +518,7 @@ namespace
         QVERIFY(!list->feed().supports(TransferAction::QueueTop));
         QVERIFY(!list->feed().dispatch(TransferAction::Stop, {target}));
         QVERIFY(!list->feed().dispatch(TransferAction::Remove, {list->feed().target(0)}));
-        auto *preferences = panel.findChild<QPushButton *>(u"serverPreferences"_s);
-        QVERIFY(preferences && preferences->isEnabled());
+        QVERIFY(!status->text().contains(u"Read only"));
         list->permDeleteSelectedTorrents();
         auto *review = list->findChild<QDialog *>(u"remoteReview"_s);
         QVERIFY(review && review->isVisible());
@@ -538,10 +554,22 @@ namespace
         QVERIFY(!add->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->isEnabled());
         auto *path = add->findChild<QLineEdit *>(u"serverPath"_s);
         auto *browse = add->findChild<QPushButton *>(u"browseServer"_s);
-        const QPointer<QListWidget> directories = add->findChild<QListWidget *>();
-        QVERIFY(path && browse && directories);
+        auto *mode = add->findChild<QComboBox *>(u"remoteManagementMode"_s);
+        auto *submit = add->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+        QVERIFY(path && browse && mode && (mode->currentIndex() == 0));
+        input->setText(QString(40, u'c'));
+        QVERIFY(submit->isEnabled());
+        mode->setCurrentIndex(1);
+        QVERIFY(!submit->isEnabled());
+        mode->setCurrentIndex(2);
+        QVERIFY(!path->isEnabled() && !browse->isEnabled() && submit->isEnabled());
+        mode->setCurrentIndex(0);
+        QVERIFY(path->isEnabled() && browse->isEnabled());
         a.responses.prepend({200, R"(["/media"])"});
         browse->click();
+        auto *folderPicker = add->findChild<QDialog *>(u"serverFolderPicker"_s);
+        QVERIFY(folderPicker && folderPicker->isVisible());
+        const QPointer<QListWidget> directories = folderPicker->findChild<QListWidget *>(u"serverFolders"_s);
         QTRY_VERIFY(!directories || (directories->count() == 1));
         QVERIFY(directories);
         QVERIFY(path->text().isEmpty());
@@ -549,7 +577,23 @@ namespace
         a.responses.prepend({200, "[]"});
         directories->itemActivated(directories->item(0));
         QTRY_COMPARE(a.requests.size(), controlsIndex + 7);
+        auto *select = folderPicker->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+        QTRY_VERIFY(select->isEnabled());
+        QVERIFY(path->text().isEmpty());
+        select->click();
         QCOMPARE(path->text(), u"/media"_s);
+        QCOMPARE(mode->currentIndex(), 1);
+        QTRY_VERIFY(!directories);
+        a.responses.prepend({200, "[]"});
+        browse->click();
+        QTRY_COMPARE(a.requests.size(), controlsIndex + 8);
+        folderPicker = add->findChild<QDialog *>(u"serverFolderPicker"_s);
+        QVERIFY(folderPicker);
+        folderPicker->findChild<QLineEdit *>(u"serverFolderPath"_s)->setText(u"/other"_s);
+        folderPicker->reject();
+        QCOMPARE(path->text(), u"/media"_s);
+        mode->setCurrentIndex(0);
+        QVERIFY(path->text().isEmpty());
         add->reject();
         const auto startIndex = a.requests.size();
         list->startSelectedTorrents();
@@ -571,7 +615,7 @@ namespace
         a.responses.prepend({204});
         a.responses.prepend({200, baseline});
         a.responses.prepend({200, baseline});
-        preferences->click();
+        panel.showServerPreferences();
         auto *editor = panel.findChild<QDialog *>(u"remotePreferences"_s);
         QVERIFY(editor && editor->isVisible());
         auto *upload = editor->findChild<QSpinBox *>(u"up_limit"_s);
@@ -808,13 +852,29 @@ namespace
         QTRY_COMPARE(preview->model()->rowCount(), 1);
         auto *fileEditor = picker.findChild<RemoteUpload *>();
         QVERIFY(fileEditor && fileEditor->ready() && !fileEditor->selective());
-        auto *stopped = picker.findChild<QCheckBox *>(u"addStopped"_s);
-        QVERIFY(stopped && stopped->isChecked() && stopped->isEnabled());
-        stopped->click();
+        auto *split = picker.findChild<QSplitter *>(u"remoteAddSplit"_s);
+        QVERIFY(split && (split->orientation() == Qt::Horizontal) && (split->count() == 2));
+        QCOMPARE(split->widget(1), fileEditor);
+        auto *start = picker.findChild<QCheckBox *>(u"remoteStartTorrent"_s);
+        QVERIFY(start && !start->isChecked() && start->isEnabled());
+        QVERIFY(split->widget(0)->isAncestorOf(start));
+        auto *chooseTags = picker.findChild<QToolButton *>(u"remoteChooseTags"_s);
+        auto *remoteTags = picker.findChild<QLineEdit *>(u"remoteTags"_s);
+        QVERIFY(chooseTags && remoteTags);
+        chooseTags->click();
+        auto *tagsDialog = picker.findChild<TorrentTagsDialog *>();
+        QVERIFY(tagsDialog && tagsDialog->isVisible());
+        const auto available = tagsDialog->findChildren<QCheckBox *>();
+        QCOMPARE(available.size(), 1);
+        QCOMPARE(available.first()->text(), u"preview"_s);
+        available.first()->click();
+        tagsDialog->accept();
+        QCOMPARE(remoteTags->text(), u"preview"_s);
+        start->click();
         const auto firstFile = preview->model()->index(0, 0);
         QVERIFY(preview->model()->setData(firstFile, Qt::Unchecked, Qt::CheckStateRole));
         QVERIFY(!fileEditor->ready() && fileEditor->selective());
-        QVERIFY(stopped->isChecked() && !stopped->isEnabled());
+        QVERIFY(!start->isChecked() && !start->isEnabled());
         QVERIFY(preview->model()->setData(firstFile, Qt::Checked, Qt::CheckStateRole));
         QVERIFY(fileEditor->ready());
         preview->setCurrentIndex(firstFile);
@@ -833,7 +893,7 @@ namespace
         auto *rename = picker.findChild<QLineEdit *>(u"remoteName"_s);
         QVERIFY(rename);
         rename->setText(u"Custom name"_s);
-        auto *form = qobject_cast<QDialog *>(rename->parentWidget());
+        auto *form = picker.findChild<QDialog *>(u"remoteAddTorrent"_s);
         QVERIFY(form);
         auto *uploadButton = form->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
         QTRY_VERIFY(uploadButton->isEnabled());
@@ -877,8 +937,8 @@ namespace
         auto *identifier = link.findChild<QLineEdit *>(u"remoteSource"_s);
         QVERIFY(identifier && identifier->isReadOnly() && (identifier->text() == magnetId));
         QVERIFY(!link.findChild<RemoteUpload *>());
-        auto *linkForm = qobject_cast<QDialog *>(identifier->parentWidget());
-        QVERIFY(linkForm && linkForm->findChild<QCheckBox *>(u"addStopped"_s)->isChecked());
+        auto *linkForm = link.findChild<QDialog *>(u"remoteAddTorrent"_s);
+        QVERIFY(linkForm && !linkForm->findChild<QCheckBox *>(u"remoteStartTorrent"_s)->isChecked());
         const auto beforeLink = a.requests.size();
         a.responses.prepend({409});
         linkForm->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
@@ -894,14 +954,43 @@ namespace
         auto *uploadFeed = panel.uploadFeed(linkTarget->currentData().toUuid());
         QVERIFY(uploadFeed);
         QWidget pasteParent;
-        RemoteControls::add(&pasteParent, *uploadFeed, u"Server"_s, false, u"https://example.invalid"_s);
-        RemoteControls::add(&pasteParent, *uploadFeed, u"Server"_s, false, magnet + u'\n' + magnet);
+        QMimeData paste;
+        paste.setText(u"https://example.invalid"_s);
+        QVERIFY(!RemoteControls::reviewInput(&pasteParent, *uploadFeed, paste, true));
+        paste.setText(magnet + u'\n' + magnet);
+        QVERIFY(!RemoteControls::reviewInput(&pasteParent, *uploadFeed, paste, true));
         QVERIFY(!pasteParent.findChild<QDialog *>());
-        RemoteControls::add(&pasteParent, *uploadFeed, u"Server"_s, false, magnetId);
+        paste.setText(magnetId);
+        QVERIFY(RemoteControls::reviewInput(&pasteParent, *uploadFeed, paste, true));
         auto *pasteReview = pasteParent.findChild<QDialog *>();
         QVERIFY(pasteReview && pasteReview->isVisible());
         QCOMPARE(pasteReview->findChild<QLineEdit *>(u"remoteSource"_s)->text(), magnetId);
         pasteReview->reject();
+
+        QMimeData drop;
+        const auto url = QUrl::fromLocalFile(file.fileName());
+        drop.setUrls({url, url});
+        QVERIFY(!RemoteControls::reviewInput(&panel, *uploadFeed, drop, true));
+        drop.setUrls({QUrl(u"file://example.invalid/file.torrent"_s)});
+        QVERIFY(!RemoteControls::reviewInput(&panel, *uploadFeed, drop, true));
+        drop.setUrls({QUrl(u"file:relative.torrent"_s)});
+        QVERIFY(!RemoteControls::reviewInput(&panel, *uploadFeed, drop, true));
+        drop.setUrls({url});
+        auto *viewport = panel.remoteList()->viewport();
+        const auto actions = Qt::CopyAction | Qt::MoveAction;
+        QDragEnterEvent enter({}, actions, &drop, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(viewport, &enter);
+        QVERIFY(enter.isAccepted() && (enter.dropAction() == Qt::CopyAction));
+        QVERIFY(!panel.findChild<QDialog *>(u"remoteAddTorrent"_s));
+        QDropEvent dropped({}, actions, &drop, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(viewport, &dropped);
+        QVERIFY(dropped.isAccepted() && (dropped.dropAction() == Qt::CopyAction));
+        auto *dropReview = panel.findChild<QDialog *>(u"remoteAddTorrent"_s);
+        QVERIFY(dropReview && dropReview->isVisible());
+        QCOMPARE(dropReview->findChild<QLineEdit *>(u"remoteSource"_s)->text(), file.fileName());
+        QTRY_VERIFY(dropReview->findChild<RemoteUpload *>()->ready());
+        dropReview->reject();
+        QVERIFY(file.exists());
         QCOMPARE(a.requests.size(), beforeLink + 1);
         selector->activated(0);
         QTRY_VERIFY(panel.findChildren<Remote::Connection *>().isEmpty());

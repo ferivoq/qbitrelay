@@ -104,8 +104,8 @@ QVariant RemoteFileTree::data(const QModelIndex &index, const int role) const
     {
         if (m_editable && (role == Qt::CheckStateRole))
             return !node.wanted ? Qt::Unchecked : ((node.wanted == node.count) ? Qt::Checked : Qt::PartiallyChecked);
-        if ((role == Qt::DecorationRole) && folder)
-            return QApplication::style()->standardIcon(QStyle::SP_DirIcon);
+        if (role == Qt::DecorationRole)
+            return QApplication::style()->standardIcon(folder ? QStyle::SP_DirIcon : QStyle::SP_FileIcon);
         if ((role == Qt::ToolTipRole) && !folder)
             return QStringLiteral("<qt>%1</qt>").arg(m_metadata.files.at(node.file).path.toHtmlEscaped());
     }

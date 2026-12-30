@@ -44,9 +44,15 @@
 #define SETTINGS_KEY(name) u"GUI/TorrentTagsDialog/" name
 
 TorrentTagsDialog::TorrentTagsDialog(const TagSet &initialTags, QWidget *parent)
+    : TorrentTagsDialog(initialTags, BitTorrent::Session::instance()->tags(), parent)
+{
+}
+
+TorrentTagsDialog::TorrentTagsDialog(const TagSet &initialTags, const TagSet &availableTags, QWidget *parent)
     : QDialog(parent)
     , m_ui {new Ui::TorrentTagsDialog}
     , m_storeDialogSize {SETTINGS_KEY(u"Size"_s)}
+    , m_availableTags {initialTags.united(availableTags)}
 {
     m_ui->setupUi(this);
 
@@ -54,7 +60,7 @@ TorrentTagsDialog::TorrentTagsDialog(const TagSet &initialTags, QWidget *parent)
     connect(m_ui->buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
     auto *tagsLayout = new FlowLayout(m_ui->scrollArea->widget());
-    for (const Tag &tag : asConst(initialTags.united(BitTorrent::Session::instance()->tags())))
+    for (const Tag &tag : asConst(m_availableTags))
     {
         auto *tagWidget = new QCheckBox(Utils::Gui::tagToWidgetText(tag));
         if (initialTags.contains(tag))
@@ -106,12 +112,13 @@ void TorrentTagsDialog::addNewTag()
         {
             QMessageBox::warning(this, tr("Invalid tag name"), tr("Tag name '%1' is invalid.").arg(tag.toString()));
         }
-        else if (BitTorrent::Session::instance()->tags().contains(tag))
+        else if (m_availableTags.contains(tag))
         {
             QMessageBox::warning(this, tr("Tag exists"), tr("Tag name already exists."));
         }
         else
         {
+            m_availableTags.insert(tag);
             auto *layout = m_ui->scrollArea->widget()->layout();
             auto *btn = layout->takeAt(layout->count() - 1);
             auto *tagWidget = new QCheckBox(Utils::Gui::tagToWidgetText(tag));

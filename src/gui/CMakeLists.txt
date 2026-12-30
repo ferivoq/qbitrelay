@@ -183,6 +183,7 @@ add_library(qbt_gui STATIC
     localtransferfeed.cpp
     remotetransferfeed.cpp
     remoteupload.cpp
+    remoteadd.cpp
     remotecontrols.cpp
     remotemanagement.cpp
     remotedetails.cpp

@@ -44,6 +44,7 @@
 #include <QDesktopServices>
 #include <QFileDialog>
 #include <QFileSystemWatcher>
+#include <QItemSelectionModel>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
@@ -307,6 +308,31 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
 
     m_sessions = new SessionPanel(app, m_tabs, this);
     m_ui->centralWidgetLayout->addWidget(m_sessions);
+    // Keep the application preferences action and its native macOS menu role local.
+    m_serverPreferences = new QAction(m_ui->actionOptions->icon(), tr("Server &preferences…"), this);
+    m_serverPreferences->setObjectName(u"serverPreferences"_s);
+    m_serverPreferences->setMenuRole(QAction::NoRole);
+    m_serverPreferences->setVisible(false);
+    m_ui->toolBar->insertAction(m_ui->actionCreateTorrent, m_serverPreferences);
+    m_ui->menuOptions->insertAction(m_ui->actionOptions, m_serverPreferences);
+    connect(m_serverPreferences, &QAction::triggered, m_sessions, &SessionPanel::showServerPreferences);
+
+    // File menu, tray and toolbar share the same actions. Restore the original
+    // translated names and icons when returning to the local session.
+    const auto bindAddAction = [this](QAction *action, const QString &text, const QString &iconText, const QIcon &icon)
+    {
+        connect(m_sessions, &SessionPanel::bindingChanged, action, [this, action, text, iconText, icon,
+                localText = action->text(), localIconText = action->iconText(), localIcon = action->icon()]
+        {
+            const bool remote = m_sessions->remoteList();
+            action->setText(remote ? text : localText);
+            action->setIconText(remote ? iconText : localIconText);
+            action->setIcon(remote ? icon : localIcon);
+        });
+    };
+    bindAddAction(m_ui->actionOpen, tr("Add torrent &file to server…"), tr("Add file"), m_ui->actionOpen->icon());
+    bindAddAction(m_ui->actionDownloadFromURL, tr("Add &magnet to server…"), tr("Add magnet"),
+            UIThemeManager::instance()->getIcon(u"torrent-magnet"_s, u"kt-magnet"_s));
     connect(m_sessions, &SessionPanel::controlsChanged, this, &MainWindow::updateRemoteActions);
     connect(m_sessions, &SessionPanel::bindingChanged, this, &MainWindow::updateSessionActions);
     connect(m_sessions, &SessionPanel::drained, this, [] { QCoreApplication::exit(); });
@@ -982,6 +1008,7 @@ void MainWindow::createKeyboardShortcuts()
 
     m_ui->actionDocumentation->setShortcut(QKeySequence::HelpContents);
     m_ui->actionOptions->setShortcut(Qt::ALT | Qt::Key_O);
+    m_serverPreferences->setShortcut(m_ui->actionOptions->shortcut());
     m_ui->actionStatistics->setShortcut(Qt::CTRL | Qt::Key_I);
     m_ui->actionStart->setShortcut(Qt::CTRL | Qt::Key_S);
     m_ui->actionStop->setShortcut(Qt::CTRL | Qt::Key_P);
@@ -1887,24 +1914,39 @@ void MainWindow::updateRemoteActions()
     using Remote::Action;
     const bool paused = feed->statistics().paused.value_or(false);
     const bool queue = feed->statistics().queueing.value_or(false);
-    const auto update = [feed](QAction *item, const Action action)
+    const bool selected = m_sessions->remoteList()->selectionModel()->hasSelection();
+    const auto updateSelection = [feed, selected](QAction *item, const Action action)
     {
-        item->setEnabled(feed->canSubmit(action));
+        item->setEnabled(selected && feed->canSubmit(action));
     };
-    update(m_ui->actionDelete, Action::Remove);
-    update(m_ui->actionStart, Action::Start);
-    update(m_ui->actionStop, Action::Stop);
-    update(m_ui->actionOpen, Action::UploadTorrent);
-    update(m_ui->actionDownloadFromURL, Action::AddMagnet);
-    if (!Remote::isEnabled(Remote::Feature::Adds))
+    updateSelection(m_ui->actionDelete, Action::Remove);
+    updateSelection(m_ui->actionStart, Action::Start);
+    updateSelection(m_ui->actionStop, Action::Stop);
+    const auto updateServer = [this, feed](QAction *item, const Action action, QString hint)
     {
-        m_ui->actionOpen->setToolTip(tr("Remote adds are disabled for this launch."));
-        m_ui->actionDownloadFromURL->setToolTip(m_ui->actionOpen->toolTip());
-    }
+        const auto *connection = feed->connection();
+        const bool preferences = (action == Action::SetPreferences);
+        item->setEnabled(!m_sessions->connecting() && feed->canSubmit(action));
+        if (!Remote::isEnabled(preferences ? Remote::Feature::Preferences : Remote::Feature::Adds))
+            hint = preferences ? tr("Server preferences are disabled for this launch.") : tr("Remote adds are disabled for this launch.");
+        else if (!connection || m_sessions->connecting())
+            hint = tr("Wait for the server to connect.");
+        else if (!Remote::supportsControls(connection->status().server.apiVersion))
+            hint = tr("Controls are unavailable for this server.");
+        else if (!connection->controlsEnabled())
+            hint = tr("Enable controls for this server first.");
+        else if (connection->commandPending())
+            hint = tr("Wait for the previous command to finish.");
+        item->setToolTip(hint);
+        item->setStatusTip(hint);
+    };
+    updateServer(m_ui->actionOpen, Action::UploadTorrent, tr("Choose a .torrent file to add to this server"));
+    updateServer(m_ui->actionDownloadFromURL, Action::AddMagnet, tr("Add a magnet link to this server"));
+    updateServer(m_serverPreferences, Action::SetPreferences, tr("Edit the server's speed limits and queueing settings"));
     if (!Remote::isEnabled(Remote::Feature::Management))
         m_ui->actionDelete->setToolTip(tr("Torrent management is disabled for this launch."));
-    update(m_ui->actionPauseSession, Action::PauseSession);
-    update(m_ui->actionResumeSession, Action::ResumeSession);
+    m_ui->actionPauseSession->setEnabled(feed->canSubmit(Action::PauseSession));
+    m_ui->actionResumeSession->setEnabled(feed->canSubmit(Action::ResumeSession));
     const auto tip = feed->statistics().paused ? tr("Affects the entire server session. Confirmation required.")
             : tr("Session controls require Web API 2.16.2 and a reported session state.");
     m_ui->actionPauseSession->setToolTip(tip);
@@ -1915,7 +1957,7 @@ void MainWindow::updateRemoteActions()
             m_ui->actionIncreaseQueuePos, m_ui->actionDecreaseQueuePos})
     {
         action->setVisible(queue);
-        update(action, Action::QueueUp);
+        updateSelection(action, Action::QueueUp);
     }
     m_queueSeparator->setVisible(queue);
     m_queueSeparatorMenu->setVisible(queue);
@@ -1934,18 +1976,24 @@ void MainWindow::updateSessionActions()
             m_ui->actionUseAlternativeSpeedLimits, m_ui->actionStatistics, m_ui->actionSearchWidget, m_ui->actionRSSReader,
             m_ui->actionExecutionLogs, m_ui->actionShowStatusbar, m_ui->actionShowFiltersSidebar, m_ui->actionSpeedInTitleBar,
             m_ui->actionManageCookies, m_ui->actionManagePlugins, m_ui->menuPlugins->menuAction(),
+            m_ui->menuLog->menuAction(), m_ui->menuAutoShutdownOnDownloadsCompletion->menuAction(),
             m_ui->actionAutoExit, m_ui->actionAutoShutdown, m_ui->actionAutoReboot, m_ui->actionAutoShutdownDisabled,
             m_ui->actionAutoSuspend, m_ui->actionAutoHibernate
         };
-        for (auto *action : actions)
+        // Preserve the initial state across server-to-server switches as well.
+        if (m_suspendedActions.isEmpty())
         {
-            if (action->isEnabled())
+            for (auto *action : actions)
             {
-                m_suspendedActions.append(action);
+                m_suspendedActions.append({action, action->isEnabled(), action->isVisible()});
                 action->setEnabled(false);
+                action->setVisible(false);
             }
         }
+        m_serverPreferences->setVisible(true);
         m_columnFilterAction->setVisible(false);
+        connect(m_sessions->remoteList()->selectionModel(), &QItemSelectionModel::selectionChanged,
+                this, &MainWindow::updateRemoteActions);
         updateRemoteActions();
     }
     else
@@ -1953,10 +2001,11 @@ void MainWindow::updateSessionActions()
         for (auto *action : {m_ui->actionOpen, m_ui->actionDownloadFromURL, m_ui->actionDelete, m_ui->actionStart, m_ui->actionStop,
                 m_ui->actionPauseSession, m_ui->actionResumeSession})
             action->setEnabled(true);
-        if (!Remote::isEnabled(Remote::Feature::Adds))
+        m_serverPreferences->setVisible(false);
+        for (auto *action : {m_ui->actionOpen, m_ui->actionDownloadFromURL})
         {
-            m_ui->actionOpen->setToolTip({});
-            m_ui->actionDownloadFromURL->setToolTip({});
+            action->setToolTip({});
+            action->setStatusTip({});
         }
         if (!Remote::isEnabled(Remote::Feature::Management))
             m_ui->actionDelete->setToolTip({});
@@ -1973,8 +2022,11 @@ void MainWindow::updateSessionActions()
         }
         m_queueSeparator->setVisible(session->isQueueingSystemEnabled());
         m_queueSeparatorMenu->setVisible(session->isQueueingSystemEnabled());
-        for (auto *action : std::as_const(m_suspendedActions))
-            action->setEnabled(true);
+        for (const auto &state : std::as_const(m_suspendedActions))
+        {
+            state.action->setVisible(state.visible);
+            state.action->setEnabled(state.enabled);
+        }
         m_suspendedActions.clear();
         tabChanged(m_tabs->currentIndex());
     }

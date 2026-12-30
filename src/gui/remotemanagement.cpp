@@ -31,20 +31,25 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QVBoxLayout>
 
 #include "remotetransferfeed.h"
 #include "transferlistwidget.h"
+#include "uithememanager.h"
 
 using namespace Qt::Literals::StringLiterals;
 using Remote::Action;
@@ -72,89 +77,180 @@ namespace
         QObject::connect(feed.connection(), &Connection::controlsRevoked, dialog, &QDialog::reject);
         return dialog;
     }
+
+    class ServerFolderPicker final : public QDialog
+    {
+        Q_DISABLE_COPY_MOVE(ServerFolderPicker)
+        Q_DECLARE_TR_FUNCTIONS(ServerFolderPicker)
+
+    public:
+        ServerFolderPicker(QDialog *parent, Connection *connection, const QString &path)
+            : QDialog(parent)
+            , m_connection {connection}
+            , m_address {new QLineEdit(this)}
+            , m_folders {new QListWidget(this)}
+            , m_status {plainLabel(this, {})}
+        {
+            setObjectName(u"serverFolderPicker"_s);
+            setAttribute(Qt::WA_DeleteOnClose);
+            setWindowTitle(tr("Select a folder on the server"));
+            resize(560, 380);
+
+            auto *layout = new QVBoxLayout(this);
+            layout->addWidget(plainLabel(this, connection->serverLabel()));
+            auto *navigation = new QHBoxLayout;
+            auto *up = new QPushButton(UIThemeManager::instance()->getIcon(u"go-up"_s), tr("Up"), this);
+            up->setObjectName(u"serverFolderUp"_s);
+            up->setToolTip(tr("Open the parent folder"));
+            up->setShortcut(Qt::ALT | Qt::Key_Up);
+            up->setAutoDefault(false);
+            navigation->addWidget(up);
+            m_address->setObjectName(u"serverFolderPath"_s);
+            m_address->setAccessibleName(tr("Server folder path"));
+            m_address->setMaxLength(4097);
+            navigation->addWidget(m_address, 1);
+            auto *go = new QPushButton(tr("Go"), this);
+            go->setDefault(true);
+            navigation->addWidget(go);
+            layout->addLayout(navigation);
+
+            m_folders->setObjectName(u"serverFolders"_s);
+            m_folders->setAccessibleName(tr("Server folders"));
+            m_folders->setUniformItemSizes(true);
+            layout->addWidget(m_folders, 1);
+            layout->addWidget(m_status);
+            auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+            m_select = buttons->button(QDialogButtonBox::Ok);
+            m_select->setText(tr("Select folder"));
+            layout->addWidget(buttons);
+
+            connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+            connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+            connect(parent, &QDialog::finished, this, &QDialog::reject);
+            connect(connection, &QObject::destroyed, this, &QDialog::reject);
+            connect(connection, &Connection::inspected, this, &ServerFolderPicker::showFolders);
+            connect(this, &QDialog::finished, this, &ServerFolderPicker::cancelRead);
+            connect(m_address, &QLineEdit::textChanged, this, [this, up, go](const QString &text)
+            {
+                cancelRead();
+                m_select->setEnabled(false);
+                m_folders->clear();
+                const ServerPath entered {text};
+                up->setEnabled(!entered.parent().isEmpty());
+                go->setEnabled(entered.valid());
+                m_status->setText(go->isEnabled() ? tr("Press Enter to open this folder.")
+                        : tr("Enter an absolute server path, such as /data or D:\\Data."));
+            });
+            connect(go, &QPushButton::clicked, this, [this] { load(m_address->text()); });
+            connect(up, &QPushButton::clicked, this, [this] { load(ServerPath {m_address->text()}.parent()); });
+            connect(m_folders, &QListWidget::itemActivated, this, [this](const QListWidgetItem *item)
+            {
+                load(item->data(Qt::UserRole).toString());
+            });
+
+            // Opening the browser must not replace a blank server default with the root.
+            load(ServerPath {path}.valid() ? path : u"/"_s);
+            m_address->setFocus();
+        }
+
+        ~ServerFolderPicker() override
+        {
+            cancelRead();
+        }
+
+        QString selectedPath() const
+        {
+            const auto selection = m_folders->selectedItems();
+            return selection.isEmpty() ? m_address->text() : selection.first()->data(Qt::UserRole).toString();
+        }
+
+    private:
+        void cancelRead()
+        {
+            if (m_connection && !m_request.isNull())
+                m_connection->cancelInspection(m_request);
+            m_request = {};
+        }
+
+        void load(const QString &path)
+        {
+            if (!m_connection || (!m_request.isNull() && (m_address->text() == path)))
+                return;
+
+            m_address->setText(path);
+            m_select->setEnabled(false);
+            m_folders->clear();
+            m_request = m_connection->inspect(Remote::Query::Directories, {path});
+            m_status->setText(m_request.isNull() ? tr("Browsing unavailable.") : tr("Reading server folders…"));
+        }
+
+        void showFolders(const QUuid &id, const Remote::Inspection &result)
+        {
+            if (id != m_request)
+                return;
+            m_request = {};
+            if (!result.available)
+            {
+                m_status->setText(tr("Cannot browse this folder. Try another path or cancel and enter a server path manually."));
+                return;
+            }
+
+            const auto icon = UIThemeManager::instance()->getIcon(u"folder-documents"_s);
+            for (const auto &folder : result.directories)
+            {
+                const QString name = ServerPath {folder}.comparable().section(u'/', -1);
+                auto *item = new QListWidgetItem(icon, name, m_folders);
+                item->setData(Qt::UserRole, folder);
+            }
+            m_status->setText(result.directories.isEmpty() ? tr("No subfolders.") : tr("Select a subfolder or use the current folder."));
+            m_select->setEnabled(true);
+        }
+
+        QPointer<Connection> m_connection;
+        QUuid m_request;
+        QLineEdit *m_address;
+        QListWidget *m_folders;
+        QLabel *m_status;
+        QPushButton *m_select = nullptr;
+    };
 }
 
-QLineEdit *RemoteControls::serverPath(QDialog *dialog, QFormLayout *form, RemoteTransferFeed &feed)
+QLineEdit *RemoteControls::serverPath(QDialog *dialog, QFormLayout *form, RemoteTransferFeed &feed, const bool showLabel)
 {
-    auto *connection = feed.connection();
+    auto *row = new QHBoxLayout;
     auto *path = new QLineEdit(dialog);
     path->setObjectName(u"serverPath"_s);
+    path->setAccessibleName(tr("Server save path"));
     // Keep an extra character so an oversized paste cannot silently become a valid destination.
     path->setMaxLength(4097);
     path->setClearButtonEnabled(true);
-    form->addRow(tr("Server save path"), path);
-    auto *browse = new QPushButton(tr("Browse server…"), dialog);
+    row->addWidget(path, 1);
+
+    auto *browse = new QPushButton(UIThemeManager::instance()->getIcon(u"folder-documents"_s), {}, dialog);
     browse->setObjectName(u"browseServer"_s);
+    browse->setAccessibleName(tr("Browse server folders"));
     browse->setAutoDefault(false);
-    const bool browsing = Remote::isEnabled(Remote::Feature::Browsing);
-    browse->setEnabled(browsing);
-    if (!browsing)
-        browse->setToolTip(tr("Server browsing is disabled for this launch. Enter the path manually."));
-    auto *up = new QPushButton(tr("Parent folder"), dialog);
-    up->setAutoDefault(false);
-    up->setEnabled(false);
-    form->addRow(browse, up);
-    auto *status = plainLabel(dialog, {});
-    auto *directories = new QListWidget(dialog);
-    directories->setAccessibleName(tr("Server folders"));
-    directories->setMaximumHeight(160);
+    browse->setEnabled(Remote::isEnabled(Remote::Feature::Browsing));
+    browse->setToolTip(browse->isEnabled() ? tr("Browse folders on the server")
+            : tr("Server browsing is disabled for this launch. Enter the path manually."));
+    row->addWidget(browse);
+    if (showLabel)
+        form->addRow(tr("Server save path"), row);
+    else
+        form->addRow(row);
+
+    auto *status = plainLabel(dialog, tr("Enter an absolute server path, such as /data or D:\\Data."));
     form->addRow(status);
-    form->addRow(directories);
-    directories->hide();
     status->hide();
-
-    const auto cancel = [connection, path]
+    QObject::connect(path, &QLineEdit::textChanged, status, [status](const QString &text)
     {
-        connection->cancelInspection(path->property("requestId").toUuid());
-        path->setProperty("requestId", QUuid());
-    };
-    QObject::connect(dialog, &QDialog::finished, connection, cancel);
-    QObject::connect(path, &QLineEdit::textChanged, dialog, [=](const QString &text)
-    {
-        cancel();
-        directories->hide();
-        directories->clear();
-        const ServerPath entered {text};
-        const bool valid = text.isEmpty() || entered.valid();
-        up->setEnabled(browsing && !entered.parent().isEmpty());
-        browse->setEnabled(browsing && valid);
-        status->setText(tr("Enter an absolute path on the server, such as /data or D:\\Data."));
-        status->setVisible(!valid);
+        status->setVisible(!text.isEmpty() && !ServerPath {text}.valid());
     });
-    QObject::connect(browse, &QPushButton::clicked, dialog, [=]
+    QObject::connect(browse, &QPushButton::clicked, feed.connection(), [dialog, path, connection = feed.connection()]
     {
-        // Browsing from an empty field must preserve the server default for adds.
-        const ServerPath root {path->text().isEmpty() ? u"/"_s : path->text()};
-        const auto id = connection->inspect(Remote::Query::Directories, root);
-        path->setProperty("requestId", id);
-        directories->hide();
-        directories->clear();
-        status->setText(id.isNull() ? tr("Browsing unavailable.") : tr("Reading server folders…"));
-        status->show();
-    });
-    QObject::connect(up, &QPushButton::clicked, dialog, [path, browse]
-    {
-        path->setText(ServerPath {path->text()}.parent());
-        browse->click();
-    });
-    QObject::connect(connection, &Connection::inspected, dialog, [=](const QUuid &id, const Remote::Inspection &result)
-    {
-        if (id != path->property("requestId").toUuid())
-            return;
-
-        if (!result.available)
-        {
-            status->setText(tr("Cannot browse this folder. You can enter a server path manually."));
-            return;
-        }
-        directories->addItems(result.directories);
-        directories->setVisible(!result.directories.isEmpty());
-        status->setText(result.directories.isEmpty() ? tr("No folders reported.") : tr("Open a folder below to set the server save path."));
-    });
-    QObject::connect(directories, &QListWidget::itemActivated, dialog, [path, browse](const QListWidgetItem *item)
-    {
-        path->setText(item->text());
-        browse->click();
+        auto *picker = new ServerFolderPicker(dialog, connection, path->text());
+        QObject::connect(picker, &QDialog::accepted, path, [picker, path] { path->setText(picker->selectedPath()); });
+        picker->open();
     });
     return path;
 }

@@ -45,6 +45,8 @@ public:
     RemoteUpload(const QVersionNumber &api, const QString &expectedId, QWidget *parent);
 
     void load(const QString &path);
+    const Remote::UploadMetadata &metadata() const;
+    void focusFilter();
     bool ready() const;
     bool selective() const;
     void apply(Remote::AddOptions &options) const;

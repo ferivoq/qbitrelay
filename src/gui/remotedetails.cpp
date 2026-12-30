@@ -28,6 +28,8 @@
 #include "remotedetails.h"
 
 #include <algorithm>
+#include <initializer_list>
+#include <utility>
 
 #include <QAbstractProxyModel>
 #include <QCheckBox>
@@ -35,12 +37,18 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QGridLayout>
+#include <QGroupBox>
+#include <QHash>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QResizeEvent>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTabBar>
 #include <QTableView>
 #include <QTreeView>
@@ -68,19 +76,6 @@ public:
 
     const QByteArray &trackerRevision() const { return m_revision; }
 
-    bool general() const { return m_tab == Detail::General; }
-
-    void setPropertyColumns(const int pairs)
-    {
-        if (m_pairs == pairs)
-            return;
-        if (general())
-            beginResetModel();
-        m_pairs = pairs;
-        if (general())
-            endResetModel();
-    }
-
     void replace(const Detail tab, const Remote::DetailRows &data)
     {
         // Preserve the viewport while a large peers tab refreshes.
@@ -98,7 +93,7 @@ public:
         switch (tab)
         {
         case Detail::General:
-            m_headers = {tr("Property"), tr("Value")};
+            m_headers.clear();
             break;
         case Detail::Files:
             Q_UNREACHABLE();
@@ -122,20 +117,20 @@ public:
     {
         if (parent.isValid())
             return 0;
-        return general() ? ((m_rows.size() + m_pairs - 1) / m_pairs) : m_rows.size();
+        return m_rows.size();
     }
 
     int columnCount(const QModelIndex &parent = {}) const override
     {
         if (parent.isValid())
             return 0;
-        return general() ? (2 * m_pairs) : m_headers.size();
+        return m_headers.size();
     }
 
     QVariant headerData(const int section, const Qt::Orientation orientation, const int role) const override
     {
         if ((role == Qt::DisplayRole) && (orientation == Qt::Horizontal))
-            return m_headers.value(general() ? (section % 2) : section);
+            return m_headers.value(section);
         return {};
     }
 
@@ -145,18 +140,6 @@ public:
             return {};
         const int row = index.row();
         const int column = index.column();
-        if (general())
-        {
-            const int field = (row * m_pairs) + (column / 2);
-            if ((field >= m_rows.size()) || ((role != Qt::DisplayRole) && (role != Qt::ToolTipRole)))
-                return {};
-            const auto &property = Remote::generalFields().at(field);
-            if ((column % 2) == 0)
-                return tr(property.label);
-            const auto &value = m_rows.at(field).first();
-            const auto text = value.isValid() ? propertyValue(property.format, value) : tr("Unavailable");
-            return (role == Qt::ToolTipRole) ? u"<qt>%1</qt>"_s.arg(text.toHtmlEscaped()) : text;
-        }
         if (role != Qt::DisplayRole)
             return {};
         const auto value = m_rows.at(row).value(column);
@@ -177,6 +160,162 @@ public:
     }
 
 private:
+    Detail m_tab = Detail::General;
+    QStringList m_headers;
+    QList<QVariantList> m_rows;
+    QByteArray m_revision;
+};
+
+class RemoteGeneral final : public QScrollArea
+{
+    Q_OBJECT
+
+public:
+    explicit RemoteGeneral(QWidget *parent)
+        : QScrollArea(parent)
+    {
+        setWidgetResizable(true);
+        setFrameShape(QFrame::NoFrame);
+        auto *content = new QWidget;
+        auto *layout = new QVBoxLayout(content);
+        for (const auto &field : Remote::generalFields())
+        {
+            const QString title = RemoteDetailsModel::tr(field.label);
+            auto *caption = new QLabel(title + u':', content);
+            caption->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            auto *value = new QLabel(content);
+            value->setObjectName(u"remoteProperty_%1"_s.arg(field.key));
+            value->setAccessibleName(title);
+            value->setTextFormat(Qt::PlainText);
+            value->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+            if ((field.format == Remote::GeneralField::Format::Path) || (field.format == Remote::GeneralField::Format::Hash))
+            {
+                value->setWordWrap(true);
+                value->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            }
+            m_fields.insert(field.key, {caption, value});
+        }
+
+        auto *progress = new QHBoxLayout;
+        const auto field = m_fields.value(u"progress");
+        m_progress = new QProgressBar(content);
+        m_progress->setAccessibleName(field.caption->text());
+        m_progress->setRange(0, 1000);
+        m_progress->setTextVisible(false);
+        progress->addWidget(field.caption);
+        progress->addWidget(m_progress, 1);
+        progress->addWidget(field.value);
+        layout->addLayout(progress);
+        auto *transfer = new QGroupBox(tr("Transfer"), content);
+        auto *information = new QGroupBox(tr("Information"), content);
+        m_transfer = new QGridLayout(transfer);
+        m_information = new QGridLayout(information);
+        layout->addWidget(transfer);
+        layout->addWidget(information);
+        layout->addStretch();
+        setColumns(1);
+        setWidget(content);
+    }
+
+    void setValues(const Remote::DetailRows &data)
+    {
+        const auto &fields = Remote::generalFields();
+        for (qsizetype i = 0; i < fields.size(); ++i)
+        {
+            const auto &field = fields.at(i);
+            const auto value = data.rows.value(i).value(0);
+            auto *label = m_fields.value(field.key).value;
+            const auto text = value.isValid() ? propertyValue(field.format, value) : tr("Unavailable");
+            if (label->text() != text)
+            {
+                label->setText(text);
+                label->setToolTip(u"<qt>%1</qt>"_s.arg(text.toHtmlEscaped()));
+            }
+            if (field.format == Remote::GeneralField::Format::Progress)
+            {
+                m_progress->setVisible(value.isValid());
+                if (value.isValid())
+                    m_progress->setValue(qRound(std::clamp(value.toDouble(), 0.0, 1.0) * m_progress->maximum()));
+            }
+        }
+        show();
+    }
+
+    void clear()
+    {
+        hide();
+        for (const auto &field : std::as_const(m_fields))
+        {
+            field.value->clear();
+            field.value->setToolTip({});
+        }
+        m_progress->reset();
+        verticalScrollBar()->setValue(0);
+        horizontalScrollBar()->setValue(0);
+    }
+
+private:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QScrollArea::resizeEvent(event);
+        const int columnWidth = 42 * std::max(1, fontMetrics().averageCharWidth());
+        setColumns(std::clamp(viewport()->width() / columnWidth, 1, 3));
+    }
+
+    void setColumns(const int columns)
+    {
+        if (columns == m_columns)
+            return;
+        m_columns = columns;
+        // Match the local properties panel. Keep paths and hashes on full rows.
+        const auto arrange = [this, columns](QGridLayout *grid, const std::initializer_list<QStringView> keys)
+        {
+            while (auto *item = grid->takeAt(0))
+                delete item;
+            for (int i = 0; i < 3; ++i)
+                grid->setColumnStretch(2 * i + 1, (i < columns) ? 1 : 0);
+
+            int index = 0;
+            for (const auto key : keys)
+            {
+                const auto field = m_fields.value(key);
+                const int row = index / columns;
+                const int column = 2 * (index % columns);
+                grid->addWidget(field.caption, row, column);
+                grid->addWidget(field.value, row, column + 1);
+                ++index;
+            }
+            return (index + columns - 1) / columns;
+        };
+        arrange(m_transfer, {u"time_elapsed", u"eta", u"nb_connections",
+            u"total_downloaded", u"total_uploaded", u"seeds",
+            u"dl_speed", u"up_speed", u"peers",
+            u"dl_limit", u"up_limit", u"total_wasted",
+            u"total_downloaded_session", u"total_uploaded_session", u"share_ratio",
+            u"seeding_time", u"last_seen"});
+        int row = arrange(m_information, {u"total_size", u"pieces_have", u"pieces_num",
+            u"piece_size", u"private", u"creation_date", u"addition_date", u"completion_date"});
+        for (const auto key : {u"save_path", u"download_path", u"infohash_v1", u"infohash_v2"})
+        {
+            const auto field = m_fields.value(key);
+            m_information->addWidget(field.caption, row, 0);
+            m_information->addWidget(field.value, row, 1, 1, -1);
+            ++row;
+        }
+    }
+
+    struct Field
+    {
+        QLabel *caption;
+        QLabel *value;
+    };
+
+    QHash<QStringView, Field> m_fields;
+    QProgressBar *m_progress;
+    QGridLayout *m_transfer;
+    QGridLayout *m_information;
+    int m_columns = 0;
+
     static QString propertyValue(const Remote::GeneralField::Format format, const QVariant &value)
     {
         using Format = Remote::GeneralField::Format;
@@ -211,12 +350,6 @@ private:
         }
         Q_UNREACHABLE();
     }
-
-    int m_pairs = 1;
-    Detail m_tab = Detail::General;
-    QStringList m_headers;
-    QList<QVariantList> m_rows;
-    QByteArray m_revision;
 };
 
 RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget &list, QWidget *parent)
@@ -231,6 +364,7 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
     , m_files {new QTreeView(this)}
     , m_tree {new RemoteFileTree(this)}
     , m_message {new QLabel(this)}
+    , m_general {new RemoteGeneral(this)}
 {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -248,6 +382,7 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
     m_trackers->setMenu(trackerMenu);
     connect(trackerMenu, &QMenu::aboutToShow, this, [this, trackerMenu] { populateTrackers(trackerMenu); });
     layout->addWidget(m_message, 1);
+    layout->addWidget(m_general, 1);
     layout->addWidget(m_table, 1);
     layout->addWidget(m_files, 1);
     m_files->setObjectName(u"remoteFiles"_s);
@@ -328,34 +463,7 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
     m_table->verticalHeader()->hide();
     m_table->horizontalHeader()->setStretchLastSection(true);
     m_table->horizontalHeader()->setDefaultSectionSize(135);
-    connect(m_model, &QAbstractItemModel::modelReset, this, [this]
-    {
-        if (!m_model->rowCount())
-            return;
-        const bool general = m_model->general();
-        auto *header = m_table->horizontalHeader();
-        header->setVisible(!general);
-        header->setStretchLastSection(!general);
-        header->setSectionResizeMode(QHeaderView::Interactive);
-        m_table->setAlternatingRowColors(general);
-        m_table->setShowGrid(!general);
-        m_table->setSelectionBehavior(general ? QAbstractItemView::SelectItems : QAbstractItemView::SelectRows);
-        if (general)
-        {
-            m_table->verticalHeader()->setDefaultSectionSize(m_table->fontMetrics().height() + 6);
-            for (int i = 0; i < m_model->columnCount(); i += 2)
-            {
-                header->setSectionResizeMode(i, QHeaderView::ResizeToContents);
-                header->setSectionResizeMode(i + 1, QHeaderView::Stretch);
-            }
-        }
-        else
-        {
-            m_table->verticalHeader()->resetDefaultSectionSize();
-            for (int i = 0; i < m_model->columnCount(); ++i)
-                header->resizeSection(i, header->defaultSectionSize());
-        }
-    });
+    m_message->setObjectName(u"detailStatus"_s);
     m_message->setAlignment(Qt::AlignCenter);
     clear(tr("Select a torrent to see details."));
 
@@ -371,6 +479,8 @@ RemoteDetails::RemoteDetails(Remote::Connection &connection, TransferListWidget 
             return clear(data.available ? tr("No entries") : tr("Unavailable"));
 
         m_message->hide();
+        if (m_tab == static_cast<int>(Detail::General))
+            return m_general->setValues(data);
         if (m_tab == static_cast<int>(Detail::Files))
         {
             m_tree->updateFiles(data);
@@ -512,13 +622,6 @@ void RemoteDetails::editTracker(const Action action, const int row)
     dialog->open();
 }
 
-void RemoteDetails::resizeEvent(QResizeEvent *event)
-{
-    QWidget::resizeEvent(event);
-    const int pairWidth = 48 * std::max(1, fontMetrics().averageCharWidth());
-    m_model->setPropertyColumns(std::clamp(event->size().width() / pairWidth, 1, 3));
-}
-
 void RemoteDetails::setOnline(const bool online)
 {
     m_online = online;
@@ -546,6 +649,7 @@ void RemoteDetails::clear(const QString &message)
 {
     m_trackers->hide();
     m_table->hide();
+    m_general->clear();
     m_fileFilter->hide();
     m_fileFilter->clear();
     m_files->hide();

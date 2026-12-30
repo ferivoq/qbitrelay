@@ -36,6 +36,7 @@ class QDialog;
 class QFormLayout;
 class QLineEdit;
 class QMenu;
+class QMimeData;
 
 class RemoteTransferFeed;
 class TransferListWidget;
@@ -56,8 +57,8 @@ public:
     static QString actionName(Remote::Action action);
     static QString describe(const Remote::CommandResult &result);
     static void menu(TransferListWidget &list, RemoteTransferFeed &feed);
-    static void add(QWidget *parent, RemoteTransferFeed &feed, const QString &server, bool upload,
-            const QString &pastedMagnet = {});
+    static void add(QWidget *parent, RemoteTransferFeed &feed, const QString &server, bool upload);
+    static bool reviewInput(QWidget *parent, RemoteTransferFeed &feed, const QMimeData &data, bool open);
     static QDialog *addForm(QWidget *parent, RemoteTransferFeed &feed, const QString &server, bool upload,
             const AddPreview &preview, bool embedded);
     static void review(TransferListWidget &list, RemoteTransferFeed &feed, const QList<TransferTarget> &targets, Remote::Action action);
@@ -70,5 +71,5 @@ private:
     static void editLabel(QWidget *parent, RemoteTransferFeed &feed, Remote::Action action, const QString &name);
     static QString rateSummary(const QMap<QString, int> &rates);
     static void rateLimit(TransferListWidget &list, RemoteTransferFeed &feed, const QList<TransferTarget> &targets, Remote::Action action);
-    static QLineEdit *serverPath(QDialog *dialog, QFormLayout *form, RemoteTransferFeed &feed);
+    static QLineEdit *serverPath(QDialog *dialog, QFormLayout *form, RemoteTransferFeed &feed, bool showLabel = true);
 };

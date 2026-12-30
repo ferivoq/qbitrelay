@@ -233,7 +233,14 @@ private:
     QFileSystemWatcher *m_executableWatcher = nullptr;
     // GUI related
     SessionPanel *m_sessions = nullptr;
-    QList<QAction *> m_suspendedActions;
+    QAction *m_serverPreferences = nullptr;
+    struct LocalActionState
+    {
+        QAction *action;
+        bool enabled;
+        bool visible;
+    };
+    QList<LocalActionState> m_suspendedActions;
     QPointer<QTabWidget> m_tabs;
     QPointer<StatusBar> m_statusBar;
     QPointer<OptionsDialog> m_options;

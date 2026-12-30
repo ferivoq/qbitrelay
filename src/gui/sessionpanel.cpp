@@ -34,11 +34,14 @@
 #include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QPushButton>
 #include <QShortcut>
 #include <QSplitter>
@@ -182,15 +185,16 @@ private:
             if (m_online)
                 m_connection.invalidateReview();
         });
+        m_list->viewport()->setAcceptDrops(true);
+        m_list->viewport()->installEventFilter(this);
         auto *paste = new QShortcut(QKeySequence::Paste, m_list);
         paste->setContext(Qt::WidgetShortcut);
         connect(paste, &QShortcut::activated, this, [this]
         {
             if (!m_online || !m_feed.canSubmit(Action::AddMagnet))
                 return;
-            const auto link = QApplication::clipboard()->text().trimmed();
-            if (!link.isEmpty())
-                RemoteControls::add(this, m_feed, m_connection.serverLabel(), false, link);
+            if (const auto *mime = QApplication::clipboard()->mimeData())
+                RemoteControls::reviewInput(this, m_feed, *mime, true);
         });
         const auto *find = new QShortcut(QKeySequence::Find, this);
         connect(find, &QShortcut::activated, search, [search]
@@ -210,7 +214,7 @@ private:
         connect(model, &QAbstractItemModel::rowsRemoved, this, &RemotePage::updateCount);
         connect(model, &QAbstractItemModel::modelReset, this, &RemotePage::updateCount);
         m_details = new RemoteDetails(m_connection, *m_list, vertical);
-        vertical->setSizes({450, 180});
+        vertical->setSizes({390, 240});
         vertical->setCollapsible(0, false);
         m_splitter.addWidget(new TransferListFiltersWidget(nullptr, m_list, false));
         m_splitter.addWidget(right);
@@ -222,6 +226,26 @@ private:
         });
         m_stats = plainLabel(this);
         layout->addWidget(m_stats);
+    }
+
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if ((event->type() != QEvent::DragEnter) && (event->type() != QEvent::DragMove) && (event->type() != QEvent::Drop))
+            return QWidget::eventFilter(watched, event);
+
+        // Only the remote list viewport installs this filter. A drop opens a review
+        // for the active account and can never move the original file.
+        auto *drop = static_cast<QDropEvent *>(event);
+        if (m_online && drop->possibleActions().testFlag(Qt::CopyAction)
+                && ((event->type() == QEvent::DragMove)
+                    || RemoteControls::reviewInput(this, m_feed, *drop->mimeData(), event->type() == QEvent::Drop)))
+        {
+            drop->setDropAction(Qt::CopyAction);
+            drop->accept();
+        }
+        else
+            drop->ignore();
+        return true;
     }
 
     void updateCount()
@@ -266,7 +290,6 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
     , m_profiles {specialFolderLocation(SpecialFolder::Config).data(), m_secrets}
     , m_selector {new QComboBox(this)}
     , m_controls {new QCheckBox(tr("Enable controls"), this)}
-    , m_preferences {new QPushButton(tr("Server preferences…"), this)}
     , m_results {new QMenu(this)}
     , m_activity {plainLabel(this)}
     , m_clearActivity {new QTimer(this)}
@@ -288,6 +311,11 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
     bar->addWidget(sessionLabel);
     bar->addWidget(m_selector);
     m_manage->setObjectName(u"manageServers"_s);
+    connect(m_manage, &QPushButton::clicked, this, [this]
+    {
+        if (m_profiles.profiles().isEmpty())
+            editProfile({});
+    });
     bar->addWidget(m_manage);
     m_status->setWordWrap(false);
     m_status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -297,7 +325,7 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
     m_activity->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_activity->setObjectName(u"remoteActivity"_s);
     m_activity->hide();
-    bar->addWidget(m_activity, 1);
+    bar->addWidget(m_activity, 3);
     m_clearActivity->setSingleShot(true);
     connect(m_clearActivity, &QTimer::timeout, m_activity, &QWidget::hide);
     m_history->setMenu(m_results);
@@ -313,14 +341,7 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
         m_activity->hide();
         m_history->setIcon({});
     });
-    bar->addWidget(m_preferences);
     bar->addWidget(m_controls);
-    m_preferences->setObjectName(u"serverPreferences"_s);
-    connect(m_preferences, &QPushButton::clicked, this, [this]
-    {
-        if (m_page && !m_candidate)
-            RemoteControls::preferences(m_page, m_page->feed());
-    });
     bar->addWidget(m_retry);
     bar->addWidget(m_cancel);
     layout->addWidget(m_notice);
@@ -351,6 +372,7 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
     m_selector->setAccessibleName(tr("Session"));
     m_selector->setMinimumContentsLength(14);
     m_retry->setIcon(UIThemeManager::instance()->getIcon(u"view-refresh"_s));
+    m_retry->setToolTip(tr("Reconnect to the selected server"));
     m_selector->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_status->setObjectName(u"sessionStatus"_s);
     m_notice->setObjectName(u"sessionNotice"_s);
@@ -394,12 +416,23 @@ SessionPanel::~SessionPanel()
 void SessionPanel::rebuildSelector()
 {
     m_selector->clear();
-    m_selector->addItem(tr("Local"), QUuid {});
+    m_selector->addItem(style()->standardIcon(QStyle::SP_ComputerIcon), tr("Local"), QUuid {});
+    const bool first = m_profiles.profiles().isEmpty();
+    m_manage->setText(first ? tr("Add server…") : tr("Servers…"));
+    m_manage->setIcon(UIThemeManager::instance()->getIcon(first ? u"list-add"_s : u"network-server"_s));
+    if (auto *old = m_manage->menu())
+    {
+        m_manage->setMenu(nullptr);
+        old->deleteLater();
+    }
+    if (first)
+        return refresh();
+
     auto *menu = new QMenu(m_manage);
     menu->addAction(tr("Add server…"), this, [this] { editProfile({}); });
     for (const auto &profile : m_profiles.profiles())
     {
-        m_selector->addItem(profile.label, profile.id);
+        m_selector->addItem(UIThemeManager::instance()->getIcon(u"network-server"_s), profile.label, profile.id);
         auto *entry = menu->addMenu(QString(profile.label).replace(u'&', u"&&"_s));
         entry->addAction(tr("Edit…"), this, [this, profile] { editProfile(profile); });
         entry->addAction(tr("Forget password and control preference"), this, [this, profile] { m_profiles.forget(profile.id); });
@@ -414,8 +447,6 @@ void SessionPanel::rebuildSelector()
                 QMessageBox::warning(this, tr("Remove server"), tr("Could not save server profiles."));
         });
     }
-    if (auto *old = m_manage->menu())
-        old->deleteLater();
     m_manage->setMenu(menu);
     refresh();
 }
@@ -855,15 +886,9 @@ void SessionPanel::refresh()
 {
     m_retry->setVisible(m_active && !m_candidate);
     m_cancel->setVisible(m_candidate);
-    m_preferences->setVisible(m_active);
-    if (!Remote::isEnabled(Feature::Preferences))
-        m_preferences->setToolTip(tr("Server preferences are disabled for this launch."));
-    else
-        m_preferences->setToolTip(m_active && m_active->controlsEnabled() ? tr("Edit the server's speed limits and queueing settings.")
-                : tr("Enable controls to edit the server's speed limits."));
-    m_preferences->setEnabled(m_page && !m_candidate && m_page->feed().canSubmit(Action::SetPreferences));
     m_controls->setVisible(m_active);
     m_controls->setChecked(m_active && m_active->controlsEnabled());
+    m_controls->setText(m_controls->isChecked() ? tr("Controls enabled") : tr("Enable controls"));
     const bool ready = m_active && !m_candidate && (m_active->status().state == State::Ready);
     m_controls->setEnabled(ready && supportsControls(m_active->status().server.apiVersion));
     if (!Remote::isEnabled(Feature::Controls))
@@ -884,10 +909,10 @@ void SessionPanel::refresh()
         const auto &status = m_active->status();
         const auto state = (status.state == State::Ready) ? tr("Connected")
                 : ((status.state == State::Failed) ? tr("Stale — %1").arg(failureText(status.failure)) : tr("Stale — reconnecting"));
-        m_status->setText(tr("%1 · Updated %2").arg(state, m_page->lastUpdate()));
+        m_status->setText((ready && !m_controls->isChecked()) ? tr("Connected · Read only") : state);
         m_status->setToolTip(status.state == State::Ready
-                ? tr("qBittorrent %1 · Web API %2\nLocal transfers continue running. Select Local to manage saved servers.")
-                        .arg(status.server.applicationVersion.toHtmlEscaped(), status.server.apiVersion.toString())
+                ? tr("qBittorrent %1 · Web API %2 · Updated %3\nLocal transfers continue running. Select Local to manage saved servers.")
+                        .arg(status.server.applicationVersion.toHtmlEscaped(), status.server.apiVersion.toString(), m_page->lastUpdate())
                 : tr("Updates have stopped. Changes are disabled until reconnection."));
     }
     if (m_candidate)
@@ -936,6 +961,12 @@ void SessionPanel::cancelUploadSelection(QDialog *host)
 {
     if (host && (host == m_addHost))
         m_cancel->click();
+}
+
+void SessionPanel::showServerPreferences()
+{
+    if (m_page && !m_candidate && m_page->feed().canSubmit(Action::SetPreferences))
+        RemoteControls::preferences(m_page, m_page->feed());
 }
 
 void SessionPanel::addRemote(const bool upload)
