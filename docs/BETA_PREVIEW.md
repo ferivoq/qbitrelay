@@ -1,6 +1,8 @@
 # qBitRelay M19 beta preview
 
-**Linux x86-64 preview.** Quit the previous preview before starting this one. The AppImage uses the same `$XDG_DATA_HOME/qbitrelay-m5` profile as earlier previews. The default is `~/.local/share/qbitrelay-m5`. Installed builds and explicit custom profiles keep their [existing layout](REMOTE_DESKTOP.md#desktop-identity-and-profiles). Keep a backup of a closed profile before testing upgrades.
+**Linux x86-64 preview M19.1.** Use the updated build for content renames. Ubuntu CI with Qt 6.6.3 caught temporary string references in the first M19 source. The client now owns the generated paths and request URL before using them.
+
+Quit the previous preview before starting this one. The AppImage uses the same `$XDG_DATA_HOME/qbitrelay-m5` profile as earlier previews. The default is `~/.local/share/qbitrelay-m5`. Installed builds and explicit custom profiles keep their [existing layout](REMOTE_DESKTOP.md#desktop-identity-and-profiles). Keep a backup of a closed profile before testing upgrades.
 
 ## Daily use
 
@@ -12,6 +14,8 @@
 
 ## Desktop behavior and limits
 
+This audit follows the [original action inventory](LOCAL_TRANSFERS.md#action-inventory), [window routing](../src/gui/mainwindow.cpp), [list shortcuts](../src/gui/transferlistwidget.cpp), [server menus](../src/gui/remotecontrols.cpp) and [detail actions](../src/gui/remotedetails.cpp). The table describes available interactions. The Linux verification section lists the checks actually run.
+
 | Task | Local | Server |
 | --- | --- | --- |
 | Open several sources together | Review individually | Up to 100 sources with shared settings and per-item results. File selection and custom names require a single upload. |
@@ -21,6 +25,19 @@
 | Settings | Existing local preferences | Five sections with 28 editable settings. The global save path is read-only. Changing it could move existing downloads. |
 | Files | Local integration and file access | File priorities, availability, piece ranges, copy relative path and same-parent rename. No local open, shell action or automatic path mapping. |
 | Magnets | Optional local metadata discovery | Preview the ID and name before submission. The server needs metadata before files can be edited. |
+| Startup and accounts | The local engine starts with the desktop | One selected server at a time. Profiles are saved independently. A failed switch leaves the existing target intact. |
+| Search, sort and filters | Native multi-column search and filter menus | Name search with **Ctrl+F**, category, tag, status and tracker filters, native column controls. The desktop never requests tracker favicons on a server's behalf. |
+| Start, stop and queue | Native toolbar, list and shortcuts | Selected transfers only. Queue actions require server queueing. **Ctrl+M** force starts one transfer on Linux. Use the menu for groups. |
+| Recheck and reannounce | Local engine actions | Confirm recheck for the selected IDs. Reannounce uses the server endpoint. No independent DHT action. |
+| Double-click and Enter | Run the configured local action for the transfer | Select the transfer to see details. Local double-click actions are disabled. |
+| Delete and permanent delete | Follow local confirmation preferences | Both shortcuts start with keeping content. Check the target and confirm separately to delete server files. No whole-filter deletion. |
+| Move and management | Native location and management dialogs | Review **Set location**, category or automatic management with the current paths. Category changes can move files. |
+| Categories and tags | Native registry and torrent menus | Manage labels in the sidebar. Only empty leaf categories may be deleted or have their paths edited. Only unused tags may be deleted. Apply tags to transfers by name. |
+| Limits and queueing | Local speed and queue controls | Per-torrent download and upload limits, including mixed selections. Server-wide limits and queueing use the gear. Some local scheduling and rate-mode controls are absent. |
+| Trackers and peers | Native tracker, peer and web seed tools | Manage trackers on one transfer. Peer, piece and web seed details are read-only. Private tracker URLs stay out of the list and history. |
+| Advanced torrent tools | Options, preview, export, creation and copy commands | No server super seeding, torrent creation, export or local file launch. Copy a relative path from Files or select a value in General. |
+| Session and tray | Local pause and resume, tray, statistics and completion behavior | Pause and resume require a supported API with reported state and a confirmation. Window and tray identify the target. Quitting the desktop leaves the server running. |
+| Search plugins, RSS, logs and automation | Configured on this computer | Local tools are hidden while using a server. History shows commands from this desktop. Local watched folders, incoming Web UI adds, resume files, hooks and power decisions remain local. |
 
 M15 reads allowlisted add hints asynchronously. A successful response is reused for up to one minute on the same feed. Submitting a preferences change invalidates that cache. Late hints preserve typed paths, explicit layout and queue choices. The history arrow appears after using a manual folder. Up to eight recent paths are kept per account in memory. **Remember this folder after quitting** saves that specific path in the profile's `qBitRelay/folders.ini` in plain text. Paths can reveal private information. **Clear recent folders** removes stored and in-memory entries. Forgetting the account or changing its identity clears them too.
 
@@ -65,7 +82,7 @@ for rows in 10000 50000; do
     run_qbitrelay_isolated env QBITRELAY_SCALE_ROWS="$rows" QBITRELAY_SCALE_STEPS=60 \
         "$b/test/testsyncscale" sortedList
 done
-image="$out/m19-appimage/qBitRelay-M19-preview-x86_64.AppImage"
+image="$out/m19-appimage/qBitRelay-M19.1-preview-x86_64.AppImage"
 stage=$(mktemp -d)
 (cd "$stage" && "$image" --appimage-extract >/dev/null)
 run_qbitrelay_isolated env QBITRELAY_TEST_PACKAGED_DESKTOP="$stage/squashfs-root/usr/bin/qbitrelay" \
@@ -77,16 +94,24 @@ Ubuntu 26.04, Qt 6.10.2, libtorrent 2.0.12, four CPU cores and 7.7 GiB RAM. Rele
 - Stock nox 5.0.5, 5.1.4, 5.2.4 and 5.3.2 plus Web UI enabled desktop 5.3.2 passed the isolated integration suite. Content checks verified the renamed files and bytes on disk.
 - 100 session switches per resume format passed. The two-minute recovery test completed 116 cycles. A simulated clock-age test rejected a stale command without a POST and required fresh controls after recovery.
 - Xvfb and Openbox covered the AppImage with a stock nox 5.3.2 fixture. Two files opened together reached the server stopped with zero bytes downloaded. A selective upload preserved Skip, Maximum, Skip. A separate upload started in a manual folder. Direct and forwarded magnets arrived once. On a selection of three torrents with one already using first and last piece priority, **Enable for 2** left all three enabled and stopped. Local state stayed empty and source files survived. The add controls remained visible at 910 × 710 and 790 × 560. The gear followed the selected session. Headless Weston verified Wayland startup and exit.
-- The packaged loopback probe and AppImage version and checksum checks passed locally. The bundle dependency inventory matched 111 artifacts to 78 packages. This inventory alone does not establish redistribution readiness.
+- The packaged loopback probe and AppImage version and checksum checks passed locally. A disposable M14 profile opened in M19 with its server file byte-for-byte unchanged. The packaged client recovered read-only after a 33-second process suspension and remained read-only after F5. The Files shortcut copied the expected relative path and F2 renamed a real fixture file with its original bytes intact. The bundle dependency inventory matched 111 artifacts to 78 packages. This inventory alone does not establish redistribution readiness.
 
-The offscreen scale fixture used a sorted, category-filtered table, 60 ordinary frames of 100 rows, a 5,000-row burst, removals and a full replacement. Times below are milliseconds from the repeat after compilation.
+The M19.1 offscreen scale fixture used a sorted, category-filtered table, 60 ordinary frames of 100 rows, a 5,000-row burst, removals and a full replacement. Times below are milliseconds from the repeat after compilation.
 
 | Rows | First delivery and apply | Ordinary GUI p95 | Event delay p95 | Burst | Removal | Replacement |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 10,000 | 303 | 2.03 | 2.14 | 185 | 15 | 140 |
-| 50,000 | 2,023 | 5.94 | 6.00 | 372 | 81 | 802 |
+| 10,000 | 290 | 1.92 | 1.98 | 216 | 16 | 128 |
+| 50,000 | 1,897 | 5.09 | 5.16 | 351 | 61 | 807 |
 
-With concurrent builds the 50,000-row run reached 23.24 ms p95 and 2,594 ms for initial delivery. Large bursts and full replacements remain visible costs. Short runs cannot establish sustained performance or memory stability.
+With concurrent builds the original M19 50,000-row run reached 23.24 ms p95 and 2,594 ms for initial delivery. Large bursts and full replacements remain visible costs. To measure ordinary updates over ten minutes, three M19 fixtures ran concurrently while other builds ran. Each completed 600 paced updates and 606 requests in total. The synchronization and table code stayed the same in M19.1. Times are milliseconds. Peak resident memory is for the test process and does not establish long-term memory stability.
+
+| Rows | Simulated delay | Ordinary GUI p95 | Event delay p95 | Burst | Replacement | Peak RSS (MiB) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 0 | 1.80 | 1.93 | 178 | 116 | 139 |
+| 10,000 | 250 | 1.89 | 2.26 | 191 | 115 | 142 |
+| 50,000 | 0 | 8.09 | 8.48 | 312 | 845 | 446 |
+
+A second Linux build used Qt 6.6.3 with warnings as errors and QtKeychain disabled. The desktop backend, affected GUI translation units and test objects compiled. The separately linked remote connection test passed 89 cases against a fixture with stock nox 5.3.2 and skipped the disposable keychain case. The stock nox 5.0.5 probe also passed. This covered the M19.1 string lifetime fix. A full desktop build with that Qt version remains part of CI.
 
 ## Before wider distribution
 

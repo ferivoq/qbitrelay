@@ -2,7 +2,7 @@
 
 ![qBitRelay icon](assets/icon.svg)
 
-**[M19 beta preview](docs/BETA_PREVIEW.md)** · Linux x86-64 tested locally. Windows and macOS qualification is pending.
+**[M19.1 beta preview](docs/BETA_PREVIEW.md)** · Linux x86-64 tested locally. Windows and macOS qualification is pending.
 
 Created in [T3 Code](https://t3.codes).
 
