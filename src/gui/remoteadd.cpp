@@ -541,7 +541,20 @@ QDialog *RemoteControls::addForm(QWidget *parent, RemoteTransferFeed &feed, cons
     checks->addWidget(start, 0, 0);
     auto *top = new QCheckBox(tr("Add to top of queue"), options);
     top->setObjectName(u"remoteQueueTop"_s);
-    top->setVisible(feed.statistics().queueing.value_or(false));
+    const auto updateQueueOption = [top, &feed]
+    {
+        const auto queueing = feed.statistics().queueing;
+        top->setEnabled(queueing.value_or(false));
+        top->setText(queueing.value_or(false) ? tr("Add to top of queue")
+                : (queueing ? tr("Server queueing is off") : tr("Server queueing unavailable")));
+        if (!top->isEnabled())
+        {
+            top->setChecked(false);
+            top->setProperty("explicitChoice", false);
+        }
+    };
+    QObject::connect(&feed, &RemoteTransferFeed::applied, top, updateQueueOption);
+    updateQueueOption();
     QObject::connect(top, &QCheckBox::clicked, top, [top] { top->setProperty("explicitChoice", true); });
     checks->addWidget(top, 0, 1);
     auto *sequential = new QCheckBox(tr("Download in sequential order"), options);
@@ -557,9 +570,16 @@ QDialog *RemoteControls::addForm(QWidget *parent, RemoteTransferFeed &feed, cons
     layout->setObjectName(u"remoteLayout"_s);
     fields->addRow(tr("Content layout:"), layout);
 
+    auto *destination = readOnlyField(dialog);
+    destination->setObjectName(u"remoteAddFolderSummary"_s);
+    destination->setAccessibleName(tr("Server folder"));
+    auto *review = new QFormLayout;
+    review->addRow(tr("Server folder:"), destination);
+    main->addLayout(review);
+
     // Empty values inherit the live server configuration. Hints never turn
     // into explicit save paths or overwrite changes made during the read.
-    const auto updateFolderHint = [path, mode, category, &feed]
+    const auto updateFolderHint = [path, mode, category, destination, &feed]
     {
         const QString base = path->property("defaultFolder").toString();
         QString hint = base;
@@ -573,17 +593,44 @@ QDialog *RemoteControls::addForm(QWidget *parent, RemoteTransferFeed &feed, cons
         }
         path->setPlaceholderText(hint.isEmpty() ? tr("Use the server's default folder") : hint);
         path->setToolTip(base.isEmpty() ? QString() : tr("<qt>Server default: %1</qt>").arg(base.toHtmlEscaped()));
+
+        QString folder;
+        if (mode->currentIndex() == Manual)
+            folder = path->text().isEmpty() ? tr("Choose a folder on the server") : path->text();
+        else if (mode->currentIndex() == Automatic)
+            folder = tr("Chosen by the server using automatic management");
+        else if (!category->currentData().toString().isEmpty())
+            folder = tr("Chosen by the server using the category and its defaults");
+        else if (path->property("defaultAutomatic").toBool())
+            folder = tr("Chosen by the server using automatic management");
+        else if (base.isEmpty())
+            folder = tr("Use the server's default folder");
+        else
+            folder = tr("Default: %1").arg(base);
+
+        if (destination->text() != folder)
+        {
+            destination->setText(folder);
+            destination->setCursorPosition(0);
+            destination->setToolTip(tr("<qt>%1</qt>").arg(folder.toHtmlEscaped()));
+        }
     };
     QObject::connect(mode, &QComboBox::currentIndexChanged, path, updateFolderHint);
     QObject::connect(category, &QComboBox::currentIndexChanged, path, updateFolderHint);
+    QObject::connect(path, &QLineEdit::textChanged, path, updateFolderHint);
+    QObject::connect(&feed, &RemoteTransferFeed::applied, destination, updateFolderHint);
+    updateFolderHint();
     QObject::connect(&feed, &RemoteTransferFeed::addDefaultsReady, dialog,
             [mode, layout, top, path, updateFolderHint](const Remote::Inspection &defaults)
     {
         if (const auto it = defaults.limits.constFind(u"auto_tmm_enabled"_s); it != defaults.limits.cend())
+        {
             mode->setItemText(ServerDefault, *it ? tr("Default (Automatic)") : tr("Default (Manual)"));
+            path->setProperty("defaultAutomatic", (*it != 0));
+        }
         if (const int index = layout->findData(defaults.contentLayout); index > 0)
             layout->setItemText(0, tr("Default (%1)").arg(layout->itemText(index)));
-        if (!top->property("explicitChoice").toBool())
+        if (top->isEnabled() && !top->property("explicitChoice").toBool())
             top->setChecked(defaults.limits.value(u"add_to_top_of_queue"_s));
         path->setProperty("defaultFolder", defaults.savePath);
         updateFolderHint();
@@ -731,7 +778,7 @@ QDialog *RemoteControls::addForm(QWidget *parent, RemoteTransferFeed &feed, cons
         add.automatic = (mode->currentIndex() == Automatic);
         add.sequential = sequential->isChecked();
         add.firstLast = firstLast->isChecked();
-        if (top->property("explicitChoice").toBool())
+        if (top->isEnabled() && top->property("explicitChoice").toBool())
             add.top = top->isChecked();
         if (batch)
         {

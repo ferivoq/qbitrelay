@@ -515,7 +515,9 @@ namespace
         QCOMPARE(second->feed().counts().statuses[TorrentFilter::All], 0);
         QTRY_VERIFY(!table->isVisible());
         connection->refresh();
-        QTRY_VERIFY(status->text().contains(u"Stale"));
+        QTRY_VERIFY(status->text().startsWith(u"Stale · "));
+        QVERIFY(QTime::fromString(status->text().sliced(QStringView(u"Stale · ").size()), Qt::ISODate).isValid());
+        QVERIFY(status->toolTip().contains(u"Changes are disabled"));
         QVERIFY(!second->isEnabled());
         selector->activated(0);
         QCOMPARE(switches.size(), 3);
@@ -598,10 +600,15 @@ namespace
         auto *path = add->findChild<QLineEdit *>(u"serverPath"_s);
         auto *browse = add->findChild<QPushButton *>(u"browseServer"_s);
         auto *mode = add->findChild<QComboBox *>(u"remoteManagementMode"_s);
+        auto *folderSummary = add->findChild<QLineEdit *>(u"remoteAddFolderSummary"_s);
+        auto *queueTop = add->findChild<QCheckBox *>(u"remoteQueueTop"_s);
         auto *submit = add->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
         QVERIFY(path && browse && mode && (mode->currentIndex() == 0));
+        QVERIFY(folderSummary && folderSummary->isReadOnly() && folderSummary->isVisible());
+        QVERIFY(queueTop && !queueTop->isEnabled() && queueTop->text().contains(u"unavailable"));
         QTRY_COMPARE(path->placeholderText(), u"/downloads"_s);
         QVERIFY(path->text().isEmpty() && mode->currentText().contains(u"Automatic"));
+        QVERIFY(folderSummary->text().contains(u"automatic management"));
         auto *contentLayout = add->findChild<QComboBox *>(u"remoteLayout"_s);
         QVERIFY(contentLayout && contentLayout->currentText().contains(u"subfolder"));
         QVERIFY(!add->findChild<QCheckBox *>(u"remoteStartTorrent"_s)->isChecked());
@@ -609,6 +616,7 @@ namespace
         QVERIFY(submit->isEnabled());
         mode->setCurrentIndex(1);
         QVERIFY(!submit->isEnabled());
+        QCOMPARE(folderSummary->text(), u"Choose a folder on the server"_s);
         mode->setCurrentIndex(2);
         QVERIFY(!path->isEnabled() && !browse->isEnabled() && submit->isEnabled());
         mode->setCurrentIndex(0);
@@ -631,6 +639,7 @@ namespace
         select->click();
         QCOMPARE(path->text(), u"/media"_s);
         QCOMPARE(mode->currentIndex(), 1);
+        QCOMPARE(folderSummary->text(), u"/media"_s);
         QTRY_VERIFY(!directories);
         a.responses.prepend({200, "[]"});
         browse->click();

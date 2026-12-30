@@ -843,8 +843,9 @@ void SessionPanel::select(const QUuid &id, const QString &password, const Deskto
         const bool warning = (icon == QStyle::SP_MessageBoxWarning) || (result.outcome == Outcome::Pending);
         if (warning)
             m_history->setIcon(style()->standardIcon(QStyle::SP_MessageBoxWarning));
-        m_activity->setText(tr("%1 · %2 — %3").arg(label, RemoteControls::actionName(result.action), RemoteControls::describe(result)));
-        m_activity->setToolTip(message);
+        m_activity->setText((result.outcome == Outcome::Unknown) ? tr("Outcome unknown · See History")
+                : tr("%1 · %2 — %3").arg(label, RemoteControls::actionName(result.action), RemoteControls::describe(result)));
+        m_activity->setToolTip(u"<qt>%1</qt>"_s.arg(message.toHtmlEscaped()));
         m_activity->show();
         m_clearActivity->start(warning ? 12000 : 3500);
         refresh();
@@ -1038,11 +1039,13 @@ void SessionPanel::refresh()
             state = tr("Stale — refreshing the full list");
         else if (status.state == State::Backoff)
             state = tr("Stale — retry in %1 s").arg((status.retryAfterMs + 999) / 1000);
-        m_status->setText((ready && !m_controls->isChecked()) ? tr("Connected · Read only") : state);
+        m_status->setText(status.state == State::Ready
+                ? (m_controls->isChecked() ? state : tr("Connected · Read only"))
+                : tr("Stale · %1").arg(m_page->lastUpdate()));
         m_status->setToolTip(status.state == State::Ready
                 ? tr("qBittorrent %1 · Web API %2 · Updated %3\nLocal transfers continue running. Select Local to manage saved servers.")
                         .arg(status.server.applicationVersion.toHtmlEscaped(), status.server.apiVersion.toString(), m_page->lastUpdate())
-                : tr("Last update %1. Changes are disabled until reconnection.").arg(m_page->lastUpdate()));
+                : tr("%1\nLast update %2. Changes are disabled until reconnection.").arg(state, m_page->lastUpdate()));
     }
     if (m_candidate)
     {
