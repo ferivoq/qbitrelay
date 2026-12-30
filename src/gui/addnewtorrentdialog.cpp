@@ -275,9 +275,53 @@ AddNewTorrentDialog::~AddNewTorrentDialog()
     delete m_ui;
 }
 
-void AddNewTorrentDialog::setDestinations(SessionPanel *panel, const QString &inputFile)
+void AddNewTorrentDialog::setupMagnetPreview()
 {
-    Q_ASSERT(m_currentContext && m_currentContext->torrentDescr.info());
+    m_ui->doNotDeleteTorrentCheckBox->hide();
+    m_ui->checkBoxNeverShow->setToolTip(tr("Skipping the add dialog also skips the server choice. Future links will go to Local."));
+    m_ui->lblMetaLoading->hide();
+    m_ui->progMetaLoading->hide();
+    m_ui->buttonBox->button(QDialogButtonBox::Ok)->setText(tr("Add locally"));
+    m_localPreview = new QPushButton(tr("Load files locally"), this);
+    m_localPreview->setObjectName(u"localMagnetPreview"_s);
+    m_localPreview->setAutoDefault(false);
+    m_localPreview->setToolTip(tr("Fetch metadata from peers on this computer so you can choose files before adding locally."));
+    m_ui->metadataLayout->insertWidget(0, m_localPreview);
+    connect(m_localPreview, &QPushButton::clicked, this, [this]
+    {
+        const auto &descriptor = m_currentContext->torrentDescr;
+        if (m_remoteDestination || descriptor.info() || m_previewPending)
+            return;
+
+        auto *session = BitTorrent::Session::instance();
+        if (const auto *existing = session->findTorrent(descriptor.infoHash()); existing && existing->hasMetadata())
+            return updateMetadata(existing->info());
+
+        m_previewPending = session->downloadMetadata(descriptor);
+        m_localPreview->setVisible(!m_previewPending);
+        setMetadataProgressIndicator(m_previewPending, m_previewPending
+                ? tr("Retrieving metadata locally…") : tr("Local preview unavailable."));
+    });
+}
+
+void AddNewTorrentDialog::cancelMagnetPreview()
+{
+    if (!m_previewPending)
+        return;
+
+    m_previewPending = false;
+    BitTorrent::Session::instance()->cancelDownloadMetadata(m_currentContext->torrentDescr.infoHash().toTorrentID());
+}
+
+void AddNewTorrentDialog::setDestinations(SessionPanel *panel, const QString &source)
+{
+    Q_ASSERT(m_currentContext && !source.isEmpty());
+    const bool upload = m_currentContext->torrentDescr.info().has_value();
+    const auto action = upload ? Remote::Action::UploadTorrent : Remote::Action::AddMagnet;
+    const auto &descriptor = m_currentContext->torrentDescr;
+    const RemoteControls::AddPreview preview {source, descriptor.infoHash().toTorrentID().toString(), descriptor.name()};
+    if (!upload)
+        setupMagnetPreview();
     auto *bar = new QHBoxLayout;
     auto *destination = new QComboBox(this);
     destination->setObjectName(u"addDestination"_s);
@@ -300,7 +344,7 @@ void AddNewTorrentDialog::setDestinations(SessionPanel *panel, const QString &in
     setTabOrder(destination, m_ui->comboTMM);
     destination->setFocus();
 
-    const auto refresh = [this, panel, destination, inputFile, status, connectButton]
+    const auto refresh = [this, panel, destination, preview, upload, action, status, connectButton]
     {
         if (!m_remoteDestination || m_upload)
             return;
@@ -313,9 +357,9 @@ void AddNewTorrentDialog::setDestinations(SessionPanel *panel, const QString &in
             connectButton->setVisible(!panel->connecting());
             return;
         }
-        if (!Remote::supportsCommand(Remote::Action::UploadTorrent, feed->connection()->status().server.apiVersion, feed->statistics()))
+        if (!Remote::supportsCommand(action, feed->connection()->status().server.apiVersion, feed->statistics()))
         {
-            status->setText(tr("This server does not support uploads."));
+            status->setText(tr("This server does not support remote adds."));
             connectButton->hide();
             return;
         }
@@ -327,14 +371,14 @@ void AddNewTorrentDialog::setDestinations(SessionPanel *panel, const QString &in
             return;
         }
         connectButton->hide();
-        if (!feed->canSubmit(Remote::Action::UploadTorrent))
+        if (!feed->canSubmit(action))
         {
             status->setText(tr("Waiting for the previous command to finish…"));
             return;
         }
-        m_upload = RemoteControls::add(this, *feed, destination->currentText(), true,
-                {inputFile, m_currentContext->torrentDescr.infoHash().toTorrentID().toString()});
-        status->setText(tr("The original .torrent will stay on this computer."));
+        m_upload = RemoteControls::addForm(this, *feed, destination->currentText(), upload, preview, true);
+        status->setText(upload ? tr("The original .torrent will stay on this computer.")
+                               : tr("The server will receive the magnet link, including its trackers."));
         m_ui->buttonBox->hide();
         m_ui->verticalLayout_6->addWidget(m_upload);
         connect(m_upload, &QDialog::accepted, this, [this] { done(QDialog::Accepted); });
@@ -350,7 +394,8 @@ void AddNewTorrentDialog::setDestinations(SessionPanel *panel, const QString &in
     {
         panel->cancelUploadSelection(this);
     });
-    const bool showSave = !m_ui->buttonSave->isHidden();
+    if (!upload)
+        status->setText(tr("Choose a server or load the file list from peers on this computer."));
     connect(destination, &QComboBox::currentIndexChanged, panel, [=, this]
     {
         m_remoteDestination = false;
@@ -366,7 +411,14 @@ void AddNewTorrentDialog::setDestinations(SessionPanel *panel, const QString &in
         m_remoteDestination = !id.isNull();
         m_ui->splitter->setVisible(!m_remoteDestination);
         m_ui->checkBoxNeverShow->setVisible(!m_remoteDestination);
-        m_ui->buttonSave->setVisible(!m_remoteDestination && showSave);
+        if (m_localPreview)
+        {
+            cancelMagnetPreview();
+            m_localPreview->setVisible(!m_remoteDestination && !m_currentContext->torrentDescr.info());
+            m_ui->lblMetaLoading->hide();
+            m_ui->progMetaLoading->hide();
+        }
+        m_ui->buttonSave->setVisible(!m_remoteDestination && m_currentContext->torrentDescr.info().has_value());
         m_ui->buttonBox->button(QDialogButtonBox::Ok)->setVisible(!m_remoteDestination);
         m_ui->buttonBox->show();
         status->clear();
@@ -829,7 +881,9 @@ void AddNewTorrentDialog::reject()
 
     const BitTorrent::TorrentDescriptor &torrentDescr = m_currentContext->torrentDescr;
     const bool hasMetadata = torrentDescr.info().has_value();
-    if (!hasMetadata)
+    if (m_localPreview)
+        cancelMagnetPreview();
+    else if (!hasMetadata)
     {
         setMetadataProgressIndicator(false);
         BitTorrent::Session::instance()->cancelDownloadMetadata(torrentDescr.infoHash().toTorrentID());
@@ -863,6 +917,13 @@ void AddNewTorrentDialog::updateMetadata(const BitTorrent::TorrentInfo &metadata
     if (!metadata.matchesInfoHash(torrentDescr.infoHash())) [[unlikely]]
         return;
 
+    if (m_localPreview)
+    {
+        if (m_remoteDestination)
+            return;
+        cancelMagnetPreview();
+        m_localPreview->hide();
+    }
     torrentDescr.setTorrentInfo(metadata);
     setMetadataProgressIndicator(true, tr("Parsing metadata..."));
 

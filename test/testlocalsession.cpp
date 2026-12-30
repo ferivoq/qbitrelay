@@ -83,6 +83,7 @@
 #include "desktop/connection.h"
 #include "gui/addnewtorrentdialog.h"
 #include "gui/localtransferfeed.h"
+#include "gui/remotecontrols.h"
 #include "gui/remotedetails.h"
 #include "gui/remotefiletree.h"
 #include "gui/remoteupload.h"
@@ -853,6 +854,55 @@ namespace
         QVERIFY(!uploadRequest().contains("external.torrent"));
         QVERIFY(!picker.isVisible() && localAdds.isEmpty() && file.exists());
         QTRY_VERIFY(history->actions().first()->text().contains(u"rejected"));
+
+        // An external magnet stays private until the user chooses local discovery or submits to a server.
+        const QString magnetId(40, u'c');
+        const auto magnet = u"magnet:?xt=urn:btih:"_s + magnetId + u"&dn=Sample&tr=https%3A%2F%2Ftracker.invalid%2Fannounce";
+        const auto parsed = TorrentDescriptor::parse(magnet);
+        QVERIFY(parsed);
+        AddNewTorrentDialog link(parsed.value(), {}, nullptr);
+        link.setDestinations(&panel, parsed.value().source());
+        QSignalSpy localLinks(&link, &AddNewTorrentDialog::torrentAccepted);
+        link.show();
+        auto *localPreview = link.findChild<QPushButton *>(u"localMagnetPreview"_s);
+        auto *linkTarget = link.findChild<QComboBox *>(u"addDestination"_s);
+        QVERIFY(localPreview && localPreview->isVisible() && linkTarget && (linkTarget->currentIndex() == 0));
+        QVERIFY(!Session::instance()->isKnownTorrent(parsed.value().infoHash()));
+        localPreview->click();
+        QVERIFY(Session::instance()->isKnownTorrent(parsed.value().infoHash()));
+        linkTarget->setCurrentIndex(1);
+        QVERIFY(!Session::instance()->isKnownTorrent(parsed.value().infoHash()));
+        link.accept();
+        QVERIFY(link.isVisible() && localLinks.isEmpty());
+        auto *identifier = link.findChild<QLineEdit *>(u"remoteSource"_s);
+        QVERIFY(identifier && identifier->isReadOnly() && (identifier->text() == magnetId));
+        QVERIFY(!link.findChild<RemoteUpload *>());
+        auto *linkForm = qobject_cast<QDialog *>(identifier->parentWidget());
+        QVERIFY(linkForm && linkForm->findChild<QCheckBox *>(u"addStopped"_s)->isChecked());
+        const auto beforeLink = a.requests.size();
+        a.responses.prepend({409});
+        linkForm->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        QTRY_COMPARE(a.requests.size(), beforeLink + 1);
+        QCOMPARE(a.requests.last().line, "POST /prefix/api/v2/torrents/add HTTP/1.1");
+        QVERIFY(a.requests.last().body.startsWith(QByteArray("urls=" + QUrl::toPercentEncoding(magnet) + "&stopped=true")));
+        QTRY_VERIFY(history->actions().first()->text().contains(u"rejected"));
+        QVERIFY(!history->actions().first()->text().contains(u"tracker.invalid"));
+        QVERIFY(!link.isVisible() && localLinks.isEmpty());
+        QVERIFY(!Session::instance()->isKnownTorrent(parsed.value().infoHash()));
+
+        // Pasting one bare hash opens a review. URLs, lists and cancellation send nothing.
+        auto *uploadFeed = panel.uploadFeed(linkTarget->currentData().toUuid());
+        QVERIFY(uploadFeed);
+        QWidget pasteParent;
+        RemoteControls::add(&pasteParent, *uploadFeed, u"Server"_s, false, u"https://example.invalid"_s);
+        RemoteControls::add(&pasteParent, *uploadFeed, u"Server"_s, false, magnet + u'\n' + magnet);
+        QVERIFY(!pasteParent.findChild<QDialog *>());
+        RemoteControls::add(&pasteParent, *uploadFeed, u"Server"_s, false, magnetId);
+        auto *pasteReview = pasteParent.findChild<QDialog *>();
+        QVERIFY(pasteReview && pasteReview->isVisible());
+        QCOMPARE(pasteReview->findChild<QLineEdit *>(u"remoteSource"_s)->text(), magnetId);
+        pasteReview->reject();
+        QCOMPARE(a.requests.size(), beforeLink + 1);
         selector->activated(0);
         QTRY_VERIFY(panel.findChildren<Remote::Connection *>().isEmpty());
         QVERIFY(local->isVisible() && torrent->isRunning());

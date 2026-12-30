@@ -29,6 +29,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDialog>
@@ -180,6 +181,16 @@ private:
         {
             if (m_online)
                 m_connection.invalidateReview();
+        });
+        auto *paste = new QShortcut(QKeySequence::Paste, m_list);
+        paste->setContext(Qt::WidgetShortcut);
+        connect(paste, &QShortcut::activated, this, [this]
+        {
+            if (!m_online || !m_feed.canSubmit(Action::AddMagnet))
+                return;
+            const auto link = QApplication::clipboard()->text().trimmed();
+            if (!link.isEmpty())
+                RemoteControls::add(this, m_feed, m_connection.serverLabel(), false, link);
         });
         const auto *find = new QShortcut(QKeySequence::Find, this);
         connect(find, &QShortcut::activated, search, [search]

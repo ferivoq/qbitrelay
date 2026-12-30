@@ -41,6 +41,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 
+#include "base/bittorrent/torrentdescriptor.h"
 #include "remotetransferfeed.h"
 #include "remoteupload.h"
 #include "transferlistwidget.h"
@@ -301,23 +302,42 @@ void RemoteControls::menu(TransferListWidget &list, RemoteTransferFeed &feed)
     menu->popup(QCursor::pos());
 }
 
-QDialog *RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QString &server, const bool upload,
-        const UploadPreview &preview)
+void RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QString &server, const bool upload,
+        const QString &pastedMagnet)
+{
+    AddPreview preview;
+    if (!pastedMagnet.isEmpty())
+    {
+        if (upload || !feed.canSubmit(Action::AddMagnet) || (pastedMagnet.size() > 32768)
+                || pastedMagnet.contains(u'\n') || pastedMagnet.contains(u'\r') || pastedMagnet.contains(QChar::Null))
+            return;
+        // Parse just one magnet or bare info hash. Never fetch the clipboard as a URL.
+        const auto parsed = BitTorrent::TorrentDescriptor::parse(pastedMagnet);
+        if (!parsed || !parsed.value().source().startsWith(u"magnet:?"))
+            return;
+        preview = {parsed.value().source(), parsed.value().infoHash().toTorrentID().toString(), parsed.value().name()};
+    }
+    if (auto *dialog = addForm(parent, feed, server, upload, preview, false))
+        dialog->open();
+}
+
+QDialog *RemoteControls::addForm(QWidget *parent, RemoteTransferFeed &feed, const QString &server, const bool upload,
+        const AddPreview &preview, const bool embedded)
 {
     const auto action = upload ? Action::UploadTorrent : Action::AddMagnet;
     if (!feed.canSubmit(action))
         return nullptr;
 
     auto *dialog = new QDialog(parent);
-    if (preview.path.isEmpty())
-        dialog->setAttribute(Qt::WA_DeleteOnClose);
-    else
+    if (embedded)
         dialog->setWindowFlags(Qt::Widget);
+    else
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(tr("%1 — %2").arg(actionName(action), server));
     QObject::connect(&feed, &RemoteTransferFeed::retired, dialog, &QDialog::reject);
     QObject::connect(feed.connection(), &Remote::Connection::controlsRevoked, dialog, &QDialog::reject);
     auto *form = new QFormLayout(dialog);
-    if (preview.path.isEmpty())
+    if (!embedded)
     {
         auto *target = new QLabel(dialog);
         target->setTextFormat(Qt::PlainText);
@@ -327,12 +347,15 @@ QDialog *RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QS
     auto *source = new QLineEdit(dialog);
     source->setObjectName(u"remoteSource"_s);
     source->setMinimumWidth(360);
-    if (!preview.path.isEmpty())
+    if (!preview.source.isEmpty())
     {
         source->setReadOnly(true);
-        source->setText(preview.path);
-        source->setCursorPosition(source->text().size());
-        form->addRow(tr("Torrent file"), source);
+        // Keep private tracker URLs out of the preview.
+        source->setText(upload ? preview.source : preview.torrentId);
+        source->setCursorPosition(upload ? source->text().size() : 0);
+        form->addRow(upload ? tr("Torrent file") : tr("Torrent ID"), source);
+        if (!embedded && !upload)
+            form->addRow(new QLabel(tr("The server will receive the magnet link, including its trackers."), dialog));
     }
     else if (upload)
     {
@@ -350,12 +373,13 @@ QDialog *RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QS
     }
     else
     {
+        source->setMaxLength(32769); // Reject an oversized paste instead of truncating it to a valid link.
         source->setPlaceholderText(u"magnet:?xt=urn:btih:…"_s);
         form->addRow(tr("Magnet link"), source);
     }
     auto *name = new QLineEdit(dialog);
     name->setObjectName(u"remoteName"_s);
-    name->setPlaceholderText(tr("Use the original name"));
+    name->setPlaceholderText(preview.name.isEmpty() ? tr("Use the original name") : preview.name.simplified());
     name->setMaxLength(255);
     form->addRow(tr("Name"), name);
     auto *category = new QComboBox(dialog);
@@ -415,14 +439,14 @@ QDialog *RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QS
     form->addRow(buttons);
     auto *send = buttons->button(QDialogButtonBox::Ok);
     send->setText(upload ? tr("Upload to server") : tr("Add to server"));
-    const auto validate = [send, source, path, automatic, files, stopped]
+    const auto validate = [send, source, path, automatic, files, stopped, preview]
     {
-        const auto text = source->text();
+        const auto text = preview.source.isEmpty() ? source->text().trimmed() : preview.source;
         const bool selective = files && files->selective();
         if (selective)
             stopped->setChecked(true);
         stopped->setEnabled(!selective);
-        send->setEnabled((files ? files->ready() : text.trimmed().startsWith(u"magnet:?"))
+        send->setEnabled((files ? files->ready() : (text.startsWith(u"magnet:?") && (text.size() <= 32768)))
                 && (automatic->isChecked() || path->text().isEmpty() || Remote::ServerPath {path->text()}.valid()));
     };
     if (files)
@@ -435,7 +459,7 @@ QDialog *RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QS
     QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=, &feed]
     {
         Remote::Command command {action};
-        command.text = upload ? source->text() : source->text().trimmed();
+        command.text = upload ? source->text() : (preview.source.isEmpty() ? source->text().trimmed() : preview.source);
         command.stopped = stopped->isChecked();
         if (!automatic->isChecked())
             command.serverPath = path->text();
@@ -446,6 +470,8 @@ QDialog *RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QS
                 return;
             files->apply(options);
         }
+        else
+            options.previewId = preview.torrentId;
         options.name = name->text().trimmed();
         options.category = category->currentData().toString();
         for (const auto &tag : tags->text().split(u',', Qt::SkipEmptyParts))
@@ -464,8 +490,6 @@ QDialog *RemoteControls::add(QWidget *parent, RemoteTransferFeed &feed, const QS
         else
             QMessageBox::warning(dialog, tr("Not sent"), tr("Check the server connection and enable controls."));
     });
-    if (preview.path.isEmpty())
-        dialog->open();
     return dialog;
 }
 

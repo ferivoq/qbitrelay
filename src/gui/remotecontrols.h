@@ -46,17 +46,20 @@ class RemoteControls
     Q_DECLARE_TR_FUNCTIONS(RemoteControls)
 
 public:
-    struct UploadPreview
+    struct AddPreview
     {
-        QString path;
+        QString source;
         QString torrentId;
+        QString name;
     };
 
     static QString actionName(Remote::Action action);
     static QString describe(const Remote::CommandResult &result);
     static void menu(TransferListWidget &list, RemoteTransferFeed &feed);
-    static QDialog *add(QWidget *parent, RemoteTransferFeed &feed, const QString &server, bool upload,
-            const UploadPreview &preview = {});
+    static void add(QWidget *parent, RemoteTransferFeed &feed, const QString &server, bool upload,
+            const QString &pastedMagnet = {});
+    static QDialog *addForm(QWidget *parent, RemoteTransferFeed &feed, const QString &server, bool upload,
+            const AddPreview &preview, bool embedded);
     static void review(TransferListWidget &list, RemoteTransferFeed &feed, const QList<TransferTarget> &targets, Remote::Action action);
     static void labelMenu(QWidget *parent, RemoteTransferFeed &feed, bool tag, const QString &name);
     static void preferences(QWidget *parent, RemoteTransferFeed &feed);

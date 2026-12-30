@@ -51,6 +51,7 @@ namespace Ui
     class AddNewTorrentDialog;
 }
 
+class QPushButton;
 class SessionPanel;
 
 class AddNewTorrentDialog final : public QDialog
@@ -63,7 +64,7 @@ public:
             , const BitTorrent::AddTorrentParams &inParams, QWidget *parent);
     ~AddNewTorrentDialog() override;
 
-    void setDestinations(SessionPanel *panel, const QString &inputFile);
+    void setDestinations(SessionPanel *panel, const QString &source);
     bool isDoNotDeleteTorrentChecked() const;
     void updateMetadata(const BitTorrent::TorrentInfo &metadata);
 
@@ -99,6 +100,8 @@ private:
     void saveState();
     void setMetadataProgressIndicator(bool visibleIndicator, const QString &labelText = {});
     void setupTreeview();
+    void setupMagnetPreview();
+    void cancelMagnetPreview();
     void saveTorrentFile();
     void showContentFilterContextMenu();
     void setContentFilterPattern();
@@ -113,6 +116,8 @@ private:
     std::shared_ptr<Context> m_currentContext;
     bool m_remoteDestination = false;
     QDialog *m_upload = nullptr;
+    QPushButton *m_localPreview = nullptr;
+    bool m_previewPending = false;
 
     SettingValue<QSize> m_storeDialogSize;
     SettingValue<QString> m_storeDefaultCategory;

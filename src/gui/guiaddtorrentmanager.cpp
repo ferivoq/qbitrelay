@@ -128,7 +128,9 @@ bool GUIAddTorrentManager::addTorrent(const QString &source, const BitTorrent::A
 
     if (const auto parseResult = BitTorrent::TorrentDescriptor::parse(source))
     {
-        return processTorrent(source, parseResult.value(), params);
+        // Pass only the parsed magnet, including the canonical URI for a bare info hash.
+        // URLs and redirects handled by onDownloadFinished stay on the local route.
+        return processTorrent(source, parseResult.value(), params, parseResult.value().source());
     }
     else if (source.startsWith(u"magnet:", Qt::CaseInsensitive))
     {
@@ -242,7 +244,7 @@ bool GUIAddTorrentManager::handleLocalDuplicate(const QString &source, const Bit
 
 bool GUIAddTorrentManager::processTorrent(const QString &source
         , const BitTorrent::TorrentDescriptor &torrentDescr, const BitTorrent::AddTorrentParams &params
-        , const QString &inputFile)
+        , const QString &interactiveSource)
 {
     const bool hasMetadata = torrentDescr.info().has_value();
     const BitTorrent::InfoHash infoHash = torrentDescr.infoHash();
@@ -260,13 +262,14 @@ bool GUIAddTorrentManager::processTorrent(const QString &source
     }
 
     SessionPanel *sessions = app()->mainWindow()->sessionPanel();
-    const bool chooseDestination = !inputFile.isEmpty() && sessions && !sessions->profiles().isEmpty()
+    const bool chooseDestination = !interactiveSource.isEmpty() && sessions && !sessions->profiles().isEmpty()
             && Remote::isEnabled(Remote::Feature::Adds);
     // A duplicate on this computer may be new on the chosen server.
     if (!chooseDestination && handleLocalDuplicate(source, torrentDescr))
         return false;
 
-    if (!hasMetadata)
+    // A server-bound magnet must never start local peer discovery.
+    if (!hasMetadata && !chooseDestination)
         btSession()->downloadMetadata(torrentDescr);
 
 #ifdef Q_OS_MACOS
@@ -287,7 +290,7 @@ bool GUIAddTorrentManager::processTorrent(const QString &source
     m_dialogs[infoHash] = dlg;
     if (chooseDestination)
     {
-        dlg->setDestinations(sessions, inputFile);
+        dlg->setDestinations(sessions, interactiveSource);
         connect(dlg, &AddNewTorrentDialog::remoteDestinationSelected, this, [this, source]
         {
             // A server choice must never trigger the local .torrent auto-delete policy.
