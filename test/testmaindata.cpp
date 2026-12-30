@@ -159,6 +159,23 @@ private slots:
         QCOMPARE(snapshot.serverState, ServerState {});
     }
 
+    void repeatedFields()
+    {
+        MainData data;
+        const QJsonObject rows {{A, torrent(u"same"_s)}};
+        QVERIFY(data.stage(encode({{u"rid"_s, 1}, {u"full_update"_s, true}, {u"torrents"_s, rows}})));
+        data.commit();
+        const auto initial = data.snapshot().torrents.value(A);
+        QVERIFY(!data.stage(encode({{u"rid"_s, 2}, {u"torrents"_s, rows}, {u"torrents_removed"_s, QJsonArray {A}}})));
+        QVERIFY(data.stage(encode({{u"rid"_s, 3}, {u"torrents"_s, rows}})));
+        QVERIFY(data.pending()->torrents.isEmpty());
+        data.commit();
+        QCOMPARE(data.snapshot().rid, 3);
+        QVERIFY(data.snapshot().torrents.value(A) == initial);
+        QVERIFY(data.stage(encode({{u"rid"_s, 4}, {u"full_update"_s, true}, {u"torrents"_s, rows}})));
+        QVERIFY(data.pending()->torrents.contains(A));
+    }
+
     void rejectWithoutMutation()
     {
         MainData data;

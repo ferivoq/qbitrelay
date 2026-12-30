@@ -1968,6 +1968,53 @@ private slots:
         QVERIFY(requests.last().line.startsWith("POST /proxy/qbt/api/v2/auth/logout "));
     }
 
+    void foregroundRecovery()
+    {
+        Fixture f;
+        QVERIFY(f.init());
+        const Response full {200, R"({"rid":24,"full_update":true,"server_state":{"refresh_interval":5000}})"};
+        f.server.responses = {LOGIN, API, APP, full, {200, R"({"rid":25})", {}, 80}, full};
+        ConnectionOptions options;
+        options.maxSnapshotAgeMs = 1000;
+        Connection connection {f.profiles, nullptr, options};
+        QSignalSpy grants {&connection, &Connection::controlsRevoked};
+        SyncToken committed;
+        int frames = 0;
+        connect(&connection, &Connection::mainDataReceived, this, [&](const SyncToken &token, const MainDataUpdate &)
+        {
+            committed = token;
+            ++frames;
+            connection.acknowledge(token, true);
+        });
+        connection.open(f.profile.id, f.password);
+        QTRY_COMPARE(connection.status().state, State::Negotiated);
+        connection.setBackground(true);
+        connection.startSync();
+        QTRY_COMPARE(connection.status().state, State::Ready);
+        connection.setControlsEnabled(true);
+        connection.setBackground(false);
+        connection.setBackground(false);
+        connection.refresh();
+        QTRY_COMPARE(frames, 2);
+        QCOMPARE(f.server.requests.size(), 5);
+        QVERIFY(f.server.requests.last().line.contains("maindata?rid=24 "));
+        QVERIFY(connection.controlsEnabled());
+        connection.setBackground(true);
+        QTest::qWait(1100);
+        QSignalSpy changes {&connection, &Connection::commandChanged};
+        QVERIFY(connection.submit(committed, {Action::AddMagnet, {}, 0, u"magnet:?xt=urn:btih:"_s + QString(40, u'd')}));
+        QTRY_COMPARE(changes.size(), 2);
+        QCOMPARE(changes.last().first().value<CommandResult>().outcome, Outcome::Invalid);
+        QCOMPARE(f.server.requests.size(), 5);
+        connection.setBackground(false);
+        QTRY_COMPARE(frames, 3);
+        QTRY_COMPARE(connection.status().state, State::Ready);
+        QVERIFY(f.server.requests.last().line.contains("maindata?rid=0 "));
+        QCOMPARE(f.server.requests.size(), 6);
+        QCOMPARE(grants.size(), 1);
+        QVERIFY(!connection.controlsEnabled());
+    }
+
     void syncAcknowledgement()
     {
         Fixture f;

@@ -415,11 +415,16 @@ bool MainData::stage(const QByteArray &body, const bool requireFull)
     {
         const QString key = it.key();
         const auto object = it.value().toObject();
-        auto torrent = before.torrents.value(key);
-        if (!validID(key) || !it.value().isObject()
+        const auto previous = before.torrents.constFind(key);
+        auto torrent = (previous == before.torrents.cend()) ? TorrentData {} : previous.value();
+        if (!validID(key) || !it.value().isObject() || update.removedTorrents.contains(key)
                 || (object.contains(u"hash") && (object.value(u"hash").toString() != key))
                 || !merge(object, torrent))
             return false;
+        // A server can repeat values or send fields this client does not display.
+        // Advance the cursor without rebuilding identical rows in the GUI.
+        if ((previous != before.torrents.cend()) && (torrent == previous.value()))
+            continue;
         if (!torrent.incarnation)
             torrent.incarnation = m_revision + 1;
         update.torrents.insert(key, std::move(torrent));

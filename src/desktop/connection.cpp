@@ -143,6 +143,7 @@ namespace Remote
             m_options.timeoutMs = std::clamp(options.timeoutMs, 1, 120000);
             m_options.initialBackoffMs = std::clamp(options.initialBackoffMs, 1, MAX_BACKOFF_MS);
             m_options.maxRetries = std::clamp(options.maxRetries, 0, 8);
+            m_options.maxSnapshotAgeMs = std::clamp(options.maxSnapshotAgeMs, 500, 300000);
             m_retry->setSingleShot(true);
             m_retry->setTimerType(Qt::PreciseTimer);
             connect(m_retry, &QTimer::timeout, this, &ConnectionWorker::beginAttempt);
@@ -184,16 +185,22 @@ namespace Remote
 
         void setBackground(const bool background)
         {
+            if (m_background == background)
+                return;
             m_background = background;
-            if (m_poll->isActive())
+            if (!m_poll->isActive())
+                return; // A read or a GUI acknowledgement is still outstanding.
+            if (background)
                 schedulePoll();
+            else
+                refresh();
         }
 
         void acknowledge(const SyncToken &token, const bool applied)
         {
             if (!m_sync || !m_data.pending() || (token != currentToken()))
                 return;
-            if (!applied)
+            if (!applied || expired(m_snapshotTime))
                 return recover();
 
             const bool first = !m_data.snapshot().rid || m_recovering;
@@ -228,7 +235,7 @@ namespace Remote
             CommandResult result {id, command.action, Outcome::Invalid,
                     std::max(1, static_cast<int>(command.targets.size()))};
             const auto &snapshot = m_data.snapshot();
-            if (!*permission || m_operation || !m_sync || m_recovering || !m_negotiated || m_data.pending()
+            if (!*permission || m_operation || !m_sync || m_recovering || !m_negotiated || m_data.pending() || expired(m_snapshotTime)
                     || (!command.add.priorities.isEmpty() && !supportsFileSelection(m_info.apiVersion))
                     || (token != m_committed) || !supportsCommand(command.action, m_info.apiVersion, snapshot.serverState))
             {
@@ -461,6 +468,9 @@ namespace Remote
 
         void postCommand()
         {
+            // The desktop may have slept during a review, metadata parse or preflight.
+            if (expired(m_snapshotTime) || !*m_operation->permission)
+                return finishCommand(Outcome::Invalid);
             auto &submission = m_operation->submission;
             auto request = makeRequest(m_profile.endpoint.resolved(QUrl(u"api/v2/" + submission.resource)), false);
             request.setTransferTimeout(m_options.timeoutMs);
@@ -689,14 +699,24 @@ namespace Remote
             m_poll->start(m_background ? 10000 : static_cast<int>(std::clamp<qint64>(hint, 500, 5000)));
         }
 
+        bool expired(const qint64 started) const
+        {
+            // Wall time includes suspend on platforms where monotonic clocks pause.
+            const qint64 age = QDateTime::currentMSecsSinceEpoch() - started;
+            return (age < 0) || (age > m_options.maxSnapshotAgeMs);
+        }
+
         void poll()
         {
             Q_ASSERT(m_sync && !m_reply && !m_data.pending());
+            if (!m_recovering && m_data.snapshot().rid && expired(m_snapshotTime))
+                return recover(Failure::Timeout);
+            m_pollTime = QDateTime::currentMSecsSinceEpoch();
             ++m_sequence;
             request(Request::MainData);
         }
 
-        void recover()
+        void recover(const Failure reason = Failure::UnexpectedResponse)
         {
             finishCommand(Outcome::Unknown);
             cancelInspection();
@@ -707,7 +727,7 @@ namespace Remote
 
             // Keep the committed state until the replacement is acknowledged.
             m_recovering = true;
-            publish(State::Synchronizing, Failure::UnexpectedResponse);
+            publish(State::Synchronizing, reason);
             poll();
         }
 
@@ -827,7 +847,7 @@ namespace Remote
 
         void readDetail()
         {
-            if (m_detailId.isEmpty() || m_detailReply || !m_sync || m_recovering || m_data.pending())
+            if ((m_background && !m_operation) || m_detailId.isEmpty() || m_detailReply || !m_sync || m_recovering || m_data.pending())
                 return;
             if (!m_data.snapshot().torrents.contains(m_detailId))
                 return unavailable();
@@ -1003,10 +1023,13 @@ namespace Remote
 
             if (m_request == Request::MainData)
             {
+                if (expired(m_pollTime))
+                    return recover(Failure::Timeout);
                 const bool valid = m_data.stage(m_body, m_recovering);
                 m_body.clear();
                 if (!valid)
                     return recover();
+                m_snapshotTime = m_pollTime;
                 emit mainDataReceived(currentToken(), *m_data.pending());
                 return;
             }
@@ -1051,6 +1074,8 @@ namespace Remote
         QTimer *const m_retry;
         QTimer *const m_poll;
         MainData m_data;
+        qint64 m_snapshotTime = 0;
+        qint64 m_pollTime = 0;
         SyncToken m_committed;
         std::optional<Operation> m_operation;
         QNetworkReply *m_inspection = nullptr;

@@ -103,6 +103,7 @@ namespace Remote
         int timeoutMs = 10000;
         int initialBackoffMs = 1000;
         int maxRetries = 4;
+        int maxSnapshotAgeMs = 30000;
     };
 
     struct SyncToken

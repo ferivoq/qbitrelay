@@ -372,7 +372,7 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
     m_selector->setAccessibleName(tr("Session"));
     m_selector->setMinimumContentsLength(14);
     m_retry->setIcon(UIThemeManager::instance()->getIcon(u"view-refresh"_s));
-    m_retry->setToolTip(tr("Reconnect to the selected server"));
+    m_retry->setObjectName(u"refreshServer"_s);
     m_selector->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_status->setObjectName(u"sessionStatus"_s);
     m_notice->setObjectName(u"sessionNotice"_s);
@@ -395,7 +395,15 @@ SessionPanel::SessionPanel(IGUIApplication *app, QWidget *local, QWidget *parent
     {
         select(m_selector->itemData(index).toUuid());
     });
-    connect(m_retry, &QPushButton::clicked, this, [this] { select(m_active->status().profileId); });
+    connect(m_retry, &QPushButton::clicked, this, [this]
+    {
+        if (!m_active || m_candidate)
+            return;
+        if (m_active->status().state == State::Ready)
+            m_active->refresh();
+        else if (m_active->status().state == State::Failed)
+            select(m_active->status().profileId);
+    });
     connect(m_cancel, &QPushButton::clicked, this, [this]
     {
         stop(m_candidate);
@@ -890,6 +898,13 @@ void SessionPanel::refresh()
     m_controls->setChecked(m_active && m_active->controlsEnabled());
     m_controls->setText(m_controls->isChecked() ? tr("Controls enabled") : tr("Enable controls"));
     const bool ready = m_active && !m_candidate && (m_active->status().state == State::Ready);
+    const auto refreshText = ready ? tr("Refresh") : tr("Reconnect");
+    if (m_retry->text() != refreshText)
+        m_retry->setText(refreshText);
+    if (m_retry->shortcut().isEmpty())
+        m_retry->setShortcut(Qt::Key_F5);
+    m_retry->setEnabled(ready || (m_active && (m_active->status().state == State::Failed)));
+    m_retry->setToolTip(ready ? tr("Refresh the server list (F5)") : tr("Reconnect after automatic retries finish (F5)"));
     m_controls->setEnabled(ready && supportsControls(m_active->status().server.apiVersion));
     if (!Remote::isEnabled(Feature::Controls))
         m_controls->setToolTip(tr("Remote controls are disabled for this launch."));
@@ -907,13 +922,20 @@ void SessionPanel::refresh()
     else
     {
         const auto &status = m_active->status();
-        const auto state = (status.state == State::Ready) ? tr("Connected")
-                : ((status.state == State::Failed) ? tr("Stale — %1").arg(failureText(status.failure)) : tr("Stale — reconnecting"));
+        auto state = tr("Stale — reconnecting");
+        if (status.state == State::Ready)
+            state = tr("Connected");
+        else if (status.state == State::Failed)
+            state = tr("Stale — %1").arg(failureText(status.failure));
+        else if (status.state == State::Synchronizing)
+            state = tr("Stale — refreshing the full list");
+        else if (status.state == State::Backoff)
+            state = tr("Stale — retry in %1 s").arg((status.retryAfterMs + 999) / 1000);
         m_status->setText((ready && !m_controls->isChecked()) ? tr("Connected · Read only") : state);
         m_status->setToolTip(status.state == State::Ready
                 ? tr("qBittorrent %1 · Web API %2 · Updated %3\nLocal transfers continue running. Select Local to manage saved servers.")
                         .arg(status.server.applicationVersion.toHtmlEscaped(), status.server.apiVersion.toString(), m_page->lastUpdate())
-                : tr("Updates have stopped. Changes are disabled until reconnection."));
+                : tr("Last update %1. Changes are disabled until reconnection.").arg(m_page->lastUpdate()));
     }
     if (m_candidate)
     {
